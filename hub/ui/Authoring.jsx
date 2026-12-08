@@ -171,7 +171,7 @@ function DraftEvidence({ detail }) {
         <Status value={evidenceRetest ? 'untested' : item.completed && item.requestsMatched &&
           item.invocationsMatched !== false && item.waitsMatched !== false ? 'passed' : 'failed'} />
         {item.waits?.length > 0 && <span className="hub-evidence-meta">
-          {item.waits.map(wait => `${wait.node}: ${wait.elapsedMs ?? 'unrecorded'}${wait.elapsedMs === undefined ? '' : ' ms'}`).join(' · ')}
+          {item.waits.map(({ node, elapsedMs }) => `${node}: ${elapsedMs === undefined ? 'unrecorded' : `${elapsedMs} ms`}`).join(' · ')}
         </span>}
         {item.executionId && <code>{item.executionId}</code>}
       </li>)}</ul>}

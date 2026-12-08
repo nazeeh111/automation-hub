@@ -131,8 +131,9 @@ deterministic Codex response for reproducibility. To use the signed-in Codex
 CLI to create the artifact as well, add `HUB_STUDIO_PROOF_CODEX=1`.
 The polling proof uses the public Studio draft and test API, a deterministic
 proposal, and the pinned n8n runtime. It verifies completion, early terminal
-failure, exhaustion, short Wait duration, and rejection of wrong request order
-and unsupported Wait modes.
+failure, exhaustion, short Wait duration, and rejection of wrong request order,
+excess requests and unsupported Wait modes. Build the production UI and add
+`HUB_STUDIO_PROOF_BROWSER=1` to also verify the rendered polling evidence.
 
 Run `HUB_STUDIO_CONTEXT_PROOF=1 node --test checks/studio-source-context.test.mjs`
 to check the exact prompt at a local deterministic model receiver. It uses

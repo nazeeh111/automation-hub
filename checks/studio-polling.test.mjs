@@ -174,6 +174,22 @@ fs.writeFileSync(process.argv[process.argv.indexOf('--output-last-message') + 1]
   }
   assert.deepEqual(evidence.checks.map(({ actual, invocation, passed }) => [actual, invocation, passed]),
     checks.map(({ expected }) => [expected, 0, true]));
+  if (process.env.HUB_STUDIO_PROOF_BROWSER === '1') {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(`${hub.origin}/#session=${token}`);
+      await page.goto(`${hub.origin}/#automations?view=authoring&request=${reviewed.id}`);
+      const rendered = page.getByRole('region', { name: 'Draft and test evidence' });
+      await rendered.getByText('Isolated run passed', { exact: true }).waitFor();
+      await rendered.getByText(/Wait 1: \d+ ms · Wait 2: \d+ ms/).first().waitFor();
+      await rendered.getByText('Review fixture inputs', { exact: true }).click();
+      await rendered.getByText(/"httpOrder":/).first().waitFor();
+    } finally {
+      await browser.close();
+    }
+  }
 
   const wrongOrder = { ...complete, httpOrder: ['Submit job', 'Poll 2', 'Poll 1', 'Poll 3'] };
   const negative = await draft(pollingProposal(origin, [wrongOrder], checks.filter(entry => entry.case === 'Complete')));
