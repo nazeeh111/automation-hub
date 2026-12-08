@@ -1,0 +1,72 @@
+# Connect local n8n
+
+Import `connectRoute` from `hub/connect/service.mjs`. Dispatch the existing
+authenticated `/api/connect/*` routes with `{ path, method, body, directory,
+role }`; `directory` is the Hub data directory and `role` must be `ui`. The
+function returns a JSON-compatible object or throws a public `{ status, code }`
+error in the Hub service convention. Unknown operations return `undefined`.
+
+- `GET /api/connect/status` discovers the managed Compose engine and returns an
+  opaque `revision`, `state`, and (only after Docker verification) `editorUrl`.
+  States: `ready`, `unavailable`, `configured`, `restart_required`.
+- `POST /api/connect/save` accepts `{ revision, readKey }`. It checks the same
+  deployment and settings revision, verifies read access on the attested
+  loopback origin, and saves once. A competing
+  writer or stale revision gets `409`. A successful save returns
+  `{ state: "restart_required", restartRequired: true }`. Responses never
+  contain credentials.
+
+For live Connection settings, render `<ConnectionSettings api={api}
+resource={inventory} />` from `hub/connect/ConnectionSettings.jsx`, where
+`api` is the authenticated Hub API function and `inventory` is the shared
+`/api/n8n` resource. Scope diagnostics describe operations from the existing
+discovery result. Worker and authoring setup use their existing checks on
+demand. Backup and restore instructions do not inspect local snapshots.
+
+`GET /api/deployment` is UI-role-only on the loopback operator Hub. It returns
+`{ deployment: "local" }` for the default service. The remote worker host
+supplies `{ deployment: "remote", runtime, observedAt, monthlyEstimate }`.
+`runtime` reports the in-process HTTPS listener and the current Hub worker
+recovery state. It is not an external TLS reachability or native execution
+check. `monthlyEstimate` is `{ currency, amount }` from the optional remote
+environment settings, or `null` if absent/invalid. It is not provider billing.
+The TLS worker gateway does not forward this route. The reporting instructions
+specify how to verify the separate receiver; this route does not read bridge
+secrets, state or receipts.
+
+For a standalone wizard, render `<ConnectN8n api={api}
+onConnected={callback} />` from `hub/connect/ConnectN8n.jsx`. The optional
+callback receives the save receipt, which does **not** indicate that the
+running process has loaded the credentials. Leave the wizard mounted to
+display the restart handoff.
+
+macOS uses its existing launcher lifecycle: quit the open Hub window, then run
+`bash mac/hub stop` followed by `bash mac/hub open` from the checkout. The
+existing startup loader reads `service.env`; the
+wizard does not change live process settings, restart n8n, or start/stop the
+Hub. In development, restart the Hub with its private `service.env` (for
+example, using Node's existing `--env-file` entry point).
+
+Docker supplies the native editor URL before the wizard accepts a key. n8n
+API discovery verifies exactly the workflow and execution list/read scopes.
+Read-only Public API requests check both lists. Use the native n8n editor to
+manage workflows, executions, owner setup, and keys.
+If the running image matches the exact pinned Compose digest, first setup
+records `HUB_N8N_SCHEDULE_VERSION=2.49.8` for the workflow detail’s native
+interval projections.
+Any operator value is preserved; unknown versions leave the setting unset.
+The native app’s install-time editor port must match the Compose port to open
+the owner setup link in the browser.
+The wizard never rewrites existing operator credentials or unrelated settings.
+
+Verification:
+
+- `node --test checks/connect.test.mjs`
+- `npm run build && node checks/connect-ui.mjs` (fresh launch, Automations
+  navigation and connection setup, including a phone-width viewport; uses a
+  disposable Hub with fixture responses).
+- `node checks/connect-live.mjs` (requires a local Docker socket and the cached
+  managed n8n image; uses a random Compose project, port, volume, and private
+  Hub directory; verifies healthy workflow, graph, schedule and execution
+  detail reads after the macOS startup loader runs in a new process). Add
+  `--browser` after building to open the same workflow and run in the visualizer.

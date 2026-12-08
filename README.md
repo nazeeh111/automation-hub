@@ -1,139 +1,46 @@
 # Automation Hub
 
-**A local internship application workbench for macOS.** Save roles, review résumés and employer questions, and see which posting a prepared document used.
+A local-first macOS workspace for n8n. Describe the outcome in Studio, review the isolated test and approve the exact revision. n8n owns the triggers and runs. The Hub shows the result, the next projected start and the items waiting for you.
 
-## The posting changed. The PDF didn’t.
+[![Recorded dispatch workflow with an execution overlay and node evidence](docs/screenshots/dispatch-dark.png)](docs/verification.md)
 
-In this synthetic run, the posting changed its preferred skills and deadline. The old review returned **409 / posting_changed**. A fresh review approved the same PDF bytes against the updated posting. The campaign stayed off, with zero model calls or submissions.
+*Recorded n8n execution, isolated sample workspace. The live library starts empty.*
 
-[Inspect the two posting records and PDF](docs/presentation/README.md) · [Download the offline reader](https://raw.githubusercontent.com/nazeeh111/automation-hub/f3cab2df853056b68c1b2c5d209b0b2c97d49d0b/docs/presentation/retained-review.zip)
+## Open on your Mac
 
-<picture><source media="(max-width: 600px)" srcset="docs/presentation/posting-phone.png"><img src="docs/presentation/posting-desktop.png" alt="Actual Automation Hub review showing the older posting used for the saved document, the changed posting, and the Prepare updated posting action." width="100%"></picture>
-
-The screenshot shows the hold in the running app with fictional data and a local employer fixture. The green approval belongs to the earlier posting. [Run locally](#run-locally) · [Take the fixture tour](docs/DEMO.md)
-
-## One role. Its whole story.
-
-A promising opening becomes a saved role. A selected role gets a document, questions and a history. When the employer changes the posting, the earlier source and prepared file remain available for comparison. When a submission outcome is uncertain, that uncertainty remains visible.
-
-1. **Discover.** Read public Greenhouse, Lever and Ashby employer boards. Search retained openings, check US location evidence and save a shortlist without a résumé, account connection or enabled campaign.
-2. **Prepare.** Choose a finished résumé or explicitly enable optional reasoning. Keep originals and inspect the exact prepared document alongside the posting it uses.
-3. **Review.** Resolve the employer's specific questions, check requirements and approve the actual document. Missing facts, changed sources and unfamiliar controls become explicit review work.
-4. **Track.** Keep preparation, dispatch, uncertain outcomes and matching employer evidence separate. Return to the exact application when a question or source needs another look.
-
-Saving a role does not submit an application. Campaigns start off; application work follows the campaign rules and required reviews.
-
-## What makes the workspace useful
-
-**A posting has a history.** Compare the source used for a document with the latest retained observation, including changed text. A newer posting holds use of an older package until the current source and document are reviewed. Failed preparation preserves the earlier file.
-
-**The question stays with the application.** Needs You opens the exact saved employer question. Answers and writing reviews belong to the current candidate, posting and document context. Changed context requires renewed review. Current unsaved answers survive navigation within the same UI session.
-
-**The original stays an original.** The document library keeps finished résumés, supporting evidence and prepared versions distinct, with full previews. Choosing an existing finished résumé does not require model reasoning.
-
-**Progress has evidence.** Application review brings source, requirements, document readiness and receipt checks together. Its history records what happened; an unknown external outcome requires reconciliation before another attempt.
-
-See the [guided fixture tour](docs/DEMO.md) for a reproducible walkthrough and the [design decisions](docs/PRODUCT_DECISIONS.md) for the implementation rationale.
-
-## Run locally
-
-Use **macOS and Node.js 24.14 or newer**. Clone the source, install the locked dependencies and browser engines, then build and start:
+With Node.js 24.14+ and the Xcode Command Line Tools installed, run:
 
 ```sh
-git clone https://github.com/nazeeh111/automation-hub.git
-cd automation-hub
-npm ci --ignore-scripts
-npm run browser:install
-npm run build
-npm start
+bash mac/hub install
+bash mac/hub open
 ```
 
-The launcher opens a private authenticated browser session on `127.0.0.1:4317`. Keep its terminal open; **Ctrl+C** stops a source-launched server. `Start Hub.command` is an alternative after setup.
+The installer places **Automation Hub Next** in `~/Applications`. The local observer keeps running when the window closes.
 
-Start with **Internships → Settings → Open fixture workspace**. Synthetic candidates, employer forms and receipts stay separate from real applications. Follow the [tour](docs/DEMO.md) before entering personal data.
+- **Explore a recording:** open the sample workspace to inspect a workflow and its recorded executions without connecting an account. It is separate from the live library.
+- **Connect your workflows:** open **Connection settings** to check the observer, its read scopes, Studio and the worker catalog. Use the [connection guide](engine/README.md) for an existing instance or a clean Docker engine. The observer key is read-only; Studio publishing and worker execution use separate credentials.
+- **Inspect a run:** find a workflow by purpose, favorite or status. Its summary separates the n8n outcome, terminal-node output and linked worker checkpoints. Select a node or recorded attempt for the evidence. Large graphs have a **Jump to node** control that restores readable scale. Choose **Published workflow** or an individual execution in **Snapshot** to inspect that exact graph.
+- **Build an automation:** choose **Add automation** and record the trigger, desired result and success criteria. [Studio](hub/studio/README.md) uses Codex and the installed n8n SDK to generate a draft. Review the diff, fixture substitutions and native execution evidence before authorizing that exact version for publication. [Authoring, repair and rollback](hub/author/CONTRACT.md).
+- **Resolve a handoff:** **Needs you** opens the exact blocked item. Inspect the receipt before retrying an uncertain action. In the [320-item rehearsal](checks/batch/evidence.json), both n8n executions succeeded while one item deliberately failed. Eight completed items survived cancellation without rerunning.
+- **Start with a recipe:** choose opportunities, research, inbox follow-up, newsletters, saved ideas or project monitoring. Fill in a Studio request or [export the runnable native workflow](docs/studio-recipes.md). Each export starts inactive, with editable inputs and rules.
+- **Report to Grokbot:** configure the [outbound reporting bridge](docs/reporting.md) with a read-only feed and a receiver that acknowledges delivery keys. For unattended operation, see [remote workers over TLS](hub/remote/README.md).
 
-**Document rendering.** DOCX preview and rendering require [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/). PDF, Markdown and plain-text imports remain available without it. For the usual macOS installation:
+## Give an agent an outcome
 
-```sh
-export HUB_SOFFICE_BIN="/Applications/LibreOffice.app/Contents/MacOS/soffice"
-```
+In **Add automation**, try: “Every weekday at 09:00 America/New_York, check my project tracker for overdue open tasks. Put their links in a review list. Don’t change the tracker.” Add a check such as “One overdue open task and one closed task produce exactly one review item, linked to the open task.” Set the source and bind its credential in n8n. Review the draft’s substitutions and timing before approving the tested revision.
 
-Set this before starting the app if `soffice` is not on your PATH. The project does not download a renderer automatically.
+For agents working directly with n8n, use the [project-local MCP and official skills setup](engine/README.md#optional-use-codex-or-opencode-with-native-n8n-mcp). The Hub observes those native edits and runs too. A custom workflow can use any integration available in your n8n editor; Studio’s isolated test runner supports a narrower [set of nodes and fixtures](hub/studio/README.md#read-the-test-evidence). Uncovered behavior stays explicit at review.
 
-**Private storage.** Data defaults to `~/Library/Application Support/Automation Hub`, outside the checkout. An absolute `HUB_DATA_DIR` selects another private, user-owned directory. Backups, restore requirements and tool-path configuration are documented in [operation and recovery](docs/OPERATIONS.md).
+## Details
 
-## Current scope
-
-This is an early, single-person, macOS-first project. It ships source and a locally buildable Mac shell.
-
-| Area | Supported scope |
+| | |
 | --- | --- |
-| Discovery | Public Greenhouse, Lever and Ashby employer boards; manually requested checks |
-| Application adapters | Bounded Greenhouse and Lever form paths, exercised with local fixtures; employer customizations need separate validation |
-| Ashby applications | Manual completion; discovery support does not imply submission support |
-| Geography and dates | Employer-supplied evidence; ambiguous locations and missing dates remain visible |
-| Documents | Original retention, previews and source-bound prepared packages; LibreOffice required for DOCX rendering |
-| Platforms | macOS; Linux and Windows are not certified |
+| [Workflow and execution data](hub/n8n/README.md) | Discovery, versions, node evidence, projected triggers, freshness and optional controls |
+| [Architecture](docs/architecture.md) | Local service, data owners, credentials and offline behavior |
+| [Scoped workers](hub/workers/CONTRACT.md) | API, browser, script and Codex steps; item-level progress and reconciliation |
+| [macOS setup](mac/README.md) | Installation, service settings and lifecycle |
+| [Backup and restore](maintenance/README.md) | Separate, verified recovery of Hub state and n8n data |
+| [Reporting](docs/reporting.md) | Authenticated, redacted, replayable events for another local client |
+| [Verification and screenshots](docs/verification.md) | Reproduce the running interface and its n8n evidence |
 
-Search and season shortcuts match available employer text. They do not establish eligibility or a hiring cycle. Partial feeds can omit descriptions; stale and failed checks retain earlier observations with their status. Read the full employer posting before deciding.
-
-Unsupported controls, account challenges, uncertain consent and missing facts remain manual or require review. Local fixtures do not establish compatibility with every live employer. A prepared file, synthetic receipt or passing test suite does not establish a real submission or hiring outcome.
-
-## Optional connections
-
-The workspace runs without these connections:
-
-| Connection | What it adds |
-| --- | --- |
-| Codex CLI | Explicitly enabled résumé reasoning using an existing ChatGPT sign-in, selected model preferences and a saved call limit. API-key and unknown sign-in modes are rejected. Existing account limits and terms apply. |
-| Gmail | Read-only observation with your own Google OAuth Desktop client and consent. The hub does not send Gmail messages. |
-| n8n | Read-only status and metadata for selected workflows. n8n keeps execution and schedule ownership. |
-
-Employer sessions and optional service secrets belong in the app-owned encrypted vault. Configure only the connections needed for the work you choose.
-
-## How it fits together
-
-![A private browser or Mac shell connects to a loopback Node service and local SQLite ledger. The service explicitly reads public employer boards and uses bounded employer-form adapters after campaign and review checks.](docs/media/architecture.svg)
-
-React supplies the review workspace. A loopback Node.js service owns sessions, the SQLite ledger, retained documents and fixed preparation/application methods. Playwright handles supported browser paths. The optional Swift/WebKit shell opens the same local workspace.
-
-State and review checks live in the service. A model cannot direct a general-purpose tool executor. Dispatch intent is recorded before an external action; unresolved external outcomes remain held for reconciliation.
-
-| Code | Responsibility |
-| --- | --- |
-| [`web/`](web/) | Workspace, discovery, application review and document previews |
-| [`server/`](server/) | Local API, durable ledger, documents, adapters and action checks |
-| [`native/`](native/) | Mac shell, launch recovery and completed-download saving |
-| [`tests/`](tests/) | Isolated service, document, employer-form and browser fixtures |
-
-Read the [architecture](docs/ARCHITECTURE.md) for source bindings, transaction boundaries and recovery behavior.
-
-## Verify a change
-
-Install Xcode command-line tools and LibreOffice on macOS, complete the source setup above, then run:
-
-```sh
-export HUB_SOFFICE_BIN="/Applications/LibreOffice.app/Contents/MacOS/soffice"
-npm run check
-```
-
-The check runs Node service tests, a production build and Chromium/Firefox UI tests. Native filesystem checks compile Swift on macOS. Synthetic candidates, employer pages, mailboxes and provider responses keep the suite independent of real accounts and paid model calls. [GitHub Actions](https://github.com/nazeeh111/automation-hub/actions/workflows/check.yml) runs fixture checks on macOS.
-
-## Use the Mac shell
-
-After a production build:
-
-```sh
-npm run app:build
-npm run app:open
-```
-
-This creates `~/Applications/Automation Hub.app` for the current Mac architecture. The build requires Xcode command-line tools and a self-contained official Node.js distribution with its complete root `LICENSE`; `HUB_NODE_LICENSE` can point to that regular file. The app is locally ad-hoc signed and is not notarized. No prebuilt binaries are published. Browser engines, LibreOffice and optional Codex stay external.
-
-Closing the native window or choosing **Quit** leaves its user-started worker running. Use campaign **Pause/Stop** to change application work. For maintenance, use **Automation Hub → Shut Down Background Worker…** or `npm run service:stop` with the same data directory. No login item or system daemon is installed. Follow the [shutdown and restore instructions](docs/OPERATIONS.md) before restoring private data.
-
-## Contribute
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development and reporting guidance, and [SECURITY.md](SECURITY.md) for private vulnerability reporting.
-
-Original project code is [MIT licensed](LICENSE). Dependencies retain their own licenses; builds generate third-party notices from installed license files. No upstream application runtime or research corpus is distributed here.
+Original Hub code is MIT licensed. n8n retains its own license.

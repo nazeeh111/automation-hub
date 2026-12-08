@@ -1,0 +1,19 @@
+[Unit]
+Description=Automation Hub remote worker host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=automation-hub
+Group=automation-hub
+UMask=0077
+WorkingDirectory=/opt/automation-hub
+EnvironmentFile=/etc/automation-hub-remote/service.env
+ExecStart=/usr/bin/node hub/remote/service.mjs
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

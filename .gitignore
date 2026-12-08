@@ -24,11 +24,16 @@ live/
 rehearsal/
 backups/
 runtime/
-
-# Local synthetic review captures produced by UI checks
-docs/experience-pass-2026-11-16/
-
-docs/competitive-pass-2026-11-16/
-docs/ai-automation-pass-2026-11-16/
-docs/design-revision-2026-11-16/
-docs/product-depth-2026-11-16/
+.taste-skill/
+.work/
+*.token
+*.env
+checks/.n8n-backup-proof-*/
+checks/.n8n-empty-proof-*/
+checks/.n8n-upgrade-proof-*/
+checks/.connect-ui-*/
+checks/.hub-backup-proof-*/
+checks/review-ui/
+mac/.build/
+endpoint.json
+*.raw

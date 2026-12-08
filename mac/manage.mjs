@@ -1,0 +1,409 @@
+import { spawnSync } from 'node:child_process';
+import { createHmac, randomBytes } from 'node:crypto';
+import {
+  closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync,
+  readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const mac = dirname(fileURLToPath(import.meta.url));
+const project = dirname(mac);
+const name = 'Automation Hub Next';
+const identifier = 'local.automationhub.next';
+const label = `${identifier}.service`;
+const home = homedir();
+const applications = join(home, 'Applications');
+const agents = join(home, 'Library', 'LaunchAgents');
+const installedBundle = join(applications, `${name}.app`);
+const installedPlist = join(agents, `${label}.plist`);
+const defaultDataDirectory = join(home, 'Library', 'Application Support', name);
+const buildRoot = join(mac, '.build');
+const domain = `gui/${process.getuid?.()}`;
+const target = `${domain}/${label}`;
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, { stdio: 'inherit', ...options });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`${command} failed (${result.status ?? result.signal}).`);
+  return result.stdout;
+}
+
+function loaded() {
+  return spawnSync('/bin/launchctl', ['print', target], { stdio: 'ignore' }).status === 0;
+}
+
+async function bootout() {
+  run('/bin/launchctl', ['bootout', target]);
+  const deadline = Date.now() + 5000;
+  while (loaded() && Date.now() < deadline) await setTimeout(150);
+  if (loaded()) throw new Error(`LaunchAgent is still unloading: ${target}`);
+}
+
+async function bootstrap() {
+  const deadline = Date.now() + 5000;
+  do {
+    const result = spawnSync('/bin/launchctl', ['bootstrap', domain, installedPlist], { encoding: 'utf8' });
+    if (result.error) throw result.error;
+    if (result.status === 0) return;
+    if (result.status !== 5 || loaded() || Date.now() >= deadline) {
+      throw new Error(result.stderr.trim() || `launchctl bootstrap failed (${result.status}).`);
+    }
+    await setTimeout(250);
+  } while (true);
+}
+
+function stat(path) {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function privateDirectory(path) {
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const entry = lstatSync(path);
+  if (!entry.isDirectory() || entry.uid !== process.getuid() || (entry.mode & 0o077) !== 0) {
+    throw new Error(`Expected a private, user-owned directory (0700): ${path}`);
+  }
+}
+
+function prepareLogs(directory) {
+  for (const stream of ['out', 'err']) {
+    const path = join(directory, `service.${stream}.log`);
+    const fd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT |
+      constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    try {
+      const file = fstatSync(fd);
+      if (!file.isFile() || file.uid !== process.getuid() || (file.mode & 0o077) !== 0) {
+        throw new Error(`Expected a private, user-owned log file (0600): ${path}`);
+      }
+    } finally {
+      closeSync(fd);
+    }
+  }
+}
+
+function configuration() {
+  const rawDirectory = process.env.HUB_DATA_DIR ?? defaultDataDirectory;
+  const rawPort = process.env.HUB_PORT ?? '4321';
+  const editorPort = process.env.HUB_MAC_N8N_EDITOR_PORT ?? '5678';
+  if (!isAbsolute(rawDirectory)) throw new Error('HUB_DATA_DIR must be an absolute path.');
+  if (!/^(0|[1-9]\d{0,4})$/.test(rawPort) || Number(rawPort) > 65535) {
+    throw new Error('HUB_PORT must be a port from 0 through 65535.');
+  }
+  if (!/^[1-9]\d{0,4}$/.test(editorPort) || Number(editorPort) > 65535) {
+    throw new Error('HUB_MAC_N8N_EDITOR_PORT must be a port from 1 through 65535.');
+  }
+  const dataDirectory = resolve(rawDirectory);
+  return { dataDirectory, port: rawPort, editorPort };
+}
+
+function trustedExecutable(path) {
+  if (!isAbsolute(path)) return null;
+  try {
+    const resolved = realpathSync(path);
+    const entry = statSync(resolved);
+    if (entry.isFile() && (entry.mode & 0o111) && !(entry.mode & 0o022) &&
+        [0, process.getuid()].includes(entry.uid)) return resolved;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  return null;
+}
+
+function serviceTools() {
+  const search = ['/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin',
+    '/Applications/Docker.app/Contents/Resources/bin', dirname(process.execPath)];
+  const path = [...new Set(search)].filter(directory => {
+    if (!existsSync(directory)) return false;
+    const entry = statSync(directory);
+    return entry.isDirectory() && !(entry.mode & 0o022) && [0, process.getuid()].includes(entry.uid);
+  });
+  for (const directory of path) {
+    const executable = trustedExecutable(join(directory, 'docker'));
+    if (!executable) continue;
+    const ordered = [directory, ...path.filter(entry => entry !== directory)];
+    return { HOME: home, PATH: ordered.join(':'), HUB_MAC_DOCKER_DEFAULT: executable };
+  }
+  return { HOME: home, PATH: path.join(':') };
+}
+
+function xml(value) {
+  return value.replace(/[<>&"']/g, character => ({
+    '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;',
+  })[character]);
+}
+
+function plist(path, contents) {
+  writeFileSync(path, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+${contents}
+</dict></plist>
+`, { mode: 0o600 });
+  run('/usr/bin/plutil', ['-lint', '-s', path]);
+}
+
+function infoPath(bundle) {
+  return join(bundle, 'Contents', 'Info.plist');
+}
+
+function requireManaged(path, key, expected) {
+  const entry = stat(path);
+  if (!entry) return false;
+  if (entry.isSymbolicLink() || entry.uid !== process.getuid()) {
+    throw new Error(`Refusing to replace an unmanaged installation: ${path}`);
+  }
+  const file = entry.isDirectory() ? infoPath(path) : path;
+  const result = spawnSync('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', file], { encoding: 'utf8' });
+  if (result.status !== 0 || result.stdout.trim() !== expected) {
+    throw new Error(`Refusing to replace an unmanaged installation: ${path}`);
+  }
+  return true;
+}
+
+function stageBundle(bundle, settings) {
+  const contents = join(bundle, 'Contents');
+  const executables = join(contents, 'MacOS');
+  const resources = join(contents, 'Resources');
+  mkdirSync(executables, { recursive: true });
+  mkdirSync(resources);
+  plist(infoPath(bundle), `  <key>CFBundleIdentifier</key><string>${identifier}</string>
+  <key>CFBundleName</key><string>${name}</string>
+  <key>CFBundleDisplayName</key><string>${name}</string>
+  <key>CFBundleExecutable</key><string>AutomationHubNext</string>
+  <key>CFBundleIconFile</key><string>AutomationHubNext</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>HubDataDirectory</key><string>${xml(settings.dataDirectory)}</string>
+  <key>HubN8NEditorPort</key><integer>${settings.editorPort}</integer>`);
+  const iconset = join(dirname(bundle), 'AutomationHubNext.iconset');
+  mkdirSync(iconset);
+  run('/usr/bin/swift', [join(mac, 'Icon.swift'), iconset]);
+  run('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'AutomationHubNext.icns')]);
+  run('/usr/bin/swiftc', [
+    '-O', '-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos13.0`,
+    '-o', join(executables, 'AutomationHubNext'),
+    join(mac, 'Endpoint.swift'), join(mac, 'main.swift'),
+  ]);
+  cpSync(join(project, 'hub'), join(resources, 'hub'), {
+    recursive: true, filter: source => basename(source) !== 'node_modules',
+  });
+  cpSync(join(project, 'dist'), join(resources, 'dist'), { recursive: true });
+  cpSync(join(mac, 'service-environment.mjs'), join(resources, 'service-environment.mjs'));
+  for (const file of ['package.json', 'package-lock.json']) {
+    cpSync(join(project, file), join(resources, file));
+  }
+  run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: resources });
+  run('/usr/bin/codesign', ['--force', '--sign', '-', bundle]);
+  run('/usr/bin/codesign', ['--verify', '--strict', bundle]);
+}
+
+function buildWeb() {
+  if (!existsSync(join(project, 'hub', 'service.mjs'))) {
+    throw new Error('The checkout is missing hub/service.mjs.');
+  }
+  if (spawnSync('npm', ['ls', '--depth=0', '--include=dev'], { cwd: project, stdio: 'ignore' }).status !== 0) {
+    run('npm', ['ci', '--include=dev', '--no-audit', '--no-fund'], { cwd: project });
+  }
+  run('npm', ['run', 'build'], { cwd: project });
+}
+
+function stageAgent(path, settings) {
+  const resources = join(installedBundle, 'Contents', 'Resources');
+  const log = stream => xml(join(settings.dataDirectory, `service.${stream}.log`));
+  const tools = Object.entries(serviceTools())
+    .map(([key, value]) => `    <key>${key}</key><string>${xml(value)}</string>`).join('\n');
+  plist(path, `  <key>Label</key><string>${label}</string>
+  <key>ProgramArguments</key><array>
+    <string>${xml(process.execPath)}</string>
+    <string>--import</string>
+    <string>${xml(pathToFileURL(join(resources, 'service-environment.mjs')).href)}</string>
+    <string>${xml(join(resources, 'hub', 'service.mjs'))}</string>
+  </array>
+  <key>WorkingDirectory</key><string>${xml(resources)}</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>HUB_DATA_DIR</key><string>${xml(settings.dataDirectory)}</string>
+    <key>HUB_PORT</key><string>${settings.port}</string>
+${tools}
+  </dict>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>5</integer>
+  <key>Umask</key><string>077</string>
+  <key>StandardOutPath</key><string>${log('out')}</string>
+  <key>StandardErrorPath</key><string>${log('err')}</string>`);
+}
+
+function publish(staged, destination, existed) {
+  const previous = join(dirname(staged), 'previous');
+  if (existed) renameSync(destination, previous);
+  try {
+    renameSync(staged, destination);
+  } catch (error) {
+    if (existed) renameSync(previous, destination);
+    throw error;
+  }
+  return () => {
+    renameSync(destination, staged);
+    if (existed) renameSync(previous, destination);
+  };
+}
+
+function stageIn(parent) {
+  return mkdtempSync(join(parent, '.automation-hub-next-'));
+}
+
+function build() {
+  const settings = configuration();
+  mkdirSync(buildRoot, { recursive: true });
+  const stage = stageIn(buildRoot);
+  try {
+    const bundle = join(stage, `${name}.app`);
+    const destination = join(buildRoot, `${name}.app`);
+    buildWeb();
+    stageBundle(bundle, settings);
+    publish(bundle, destination, requireManaged(destination, 'CFBundleIdentifier', identifier));
+    console.log(destination);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+async function waitForService({ dataDirectory, port }) {
+  const deadline = Date.now() + 15_000;
+  do {
+    try {
+      const { origin } = JSON.parse(readFileSync(join(dataDirectory, 'endpoint.json'), 'utf8'));
+      if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) ||
+          (port !== '0' && new URL(origin).port !== port)) throw new Error();
+      const tokenFile = join(dataDirectory, 'ui.token');
+      const metadata = lstatSync(tokenFile);
+      if (!metadata.isFile() || metadata.uid !== process.getuid() || (metadata.mode & 0o7777) !== 0o600) {
+        throw new Error();
+      }
+      const token = readFileSync(tokenFile, 'utf8').trim();
+      if (!/^[A-Za-z0-9_-]{32,256}$/.test(token)) throw new Error();
+      const challenge = randomBytes(32).toString('hex');
+      const options = () => ({ redirect: 'error', signal: AbortSignal.timeout(1000) });
+      const identity = await fetch(`${origin}/api/identity?challenge=${challenge}`, options());
+      const expected = createHmac('sha256', token).update(`hub-v1:${origin}:${challenge}`).digest('hex');
+      if (!identity.ok || (await identity.json()).proof !== expected) throw new Error();
+      const health = await fetch(`${origin}/api/health`, {
+        ...options(), headers: { Authorization: `Bearer ${token}` },
+      });
+      if (health.ok && (await health.json()).status === 'online') return;
+    } catch {
+      // The independent process may still be opening its private state.
+    }
+    await setTimeout(250);
+  } while (Date.now() < deadline);
+  throw new Error(`LaunchAgent did not become healthy. See ${join(dataDirectory, 'service.err.log')}.`);
+}
+
+async function install() {
+  const settings = configuration();
+  const hadBundle = requireManaged(installedBundle, 'CFBundleIdentifier', identifier);
+  const hadPlist = requireManaged(installedPlist, 'Label', label);
+  const wasLoaded = loaded();
+  if (wasLoaded && !hadPlist) throw new Error(`LaunchAgent label already in use: ${target}`);
+  privateDirectory(settings.dataDirectory);
+  prepareLogs(settings.dataDirectory);
+  buildWeb();
+  const bundleStage = stageIn(applications);
+  let agentStage;
+  let stopped = false;
+  let undoBundle;
+  let undoAgent;
+  let keepStaging = false;
+  try {
+    agentStage = stageIn(agents);
+    const bundle = join(bundleStage, `${name}.app`);
+    const agent = join(agentStage, `${label}.plist`);
+    stageBundle(bundle, settings);
+    stageAgent(agent, settings);
+    if (wasLoaded) {
+      await bootout();
+      stopped = true;
+    }
+    undoBundle = publish(bundle, installedBundle, hadBundle);
+    undoAgent = publish(agent, installedPlist, hadPlist);
+    await bootstrap();
+    await waitForService(settings);
+    console.log(installedBundle);
+  } catch (error) {
+    try {
+      if (undoAgent && loaded()) await bootout();
+      undoAgent?.();
+      undoBundle?.();
+      if (stopped) await bootstrap();
+    } catch (rollbackError) {
+      keepStaging = true;
+      throw new Error(`${error.message}\nRollback failed: ${rollbackError.message}\nStaged files: ${bundleStage}, ${agentStage}`);
+    }
+    throw error;
+  } finally {
+    if (!keepStaging) {
+      rmSync(bundleStage, { recursive: true, force: true });
+      if (agentStage) rmSync(agentStage, { recursive: true, force: true });
+    }
+  }
+}
+
+async function withInstallationLock(action) {
+  run('/bin/launchctl', ['print', domain], { stdio: 'ignore' });
+  mkdirSync(applications, { recursive: true });
+  mkdirSync(agents, { recursive: true });
+  const lock = join(agents, `.${label}.install`);
+  try {
+    mkdirSync(lock, { mode: 0o700 });
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new Error(`Installation is locked: ${lock}`);
+    throw error;
+  }
+  try {
+    await action();
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
+async function openApp() {
+  if (!requireManaged(installedBundle, 'CFBundleIdentifier', identifier) ||
+      !requireManaged(installedPlist, 'Label', label)) {
+    await install();
+  } else if (!loaded()) {
+    await bootstrap();
+  }
+  run('/usr/bin/open', ['-a', installedBundle]);
+}
+
+try {
+  if (process.platform !== 'darwin' || process.getuid() === 0) {
+    throw new Error('Run the app tools as your regular user in macOS.');
+  }
+  const [command = 'open', ...args] = process.argv.slice(2);
+  if (args.length) throw new Error('Usage: mac/hub {build|install|open|stop}');
+  switch (command) {
+    case 'build': build(); break;
+    case 'install': await withInstallationLock(install); break;
+    case 'open': await withInstallationLock(openApp); break;
+    case 'stop':
+      await withInstallationLock(async () => {
+        if (requireManaged(installedPlist, 'Label', label) && loaded()) await bootout();
+      });
+      break;
+    default: throw new Error('Usage: mac/hub {build|install|open|stop}');
+  }
+} catch (error) {
+  console.error(`Automation Hub Next: ${error.message}`);
+  process.exitCode = 1;
+}

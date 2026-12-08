@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+import { createDeploymentRoute, localDeploymentRoute } from '../hub/connect/deployment.mjs';
+import { startHub } from '../hub/service.mjs';
+
+async function openWorkspace(browser, origin, token) {
+  const page = await browser.newPage({ viewport: { width: 1200, height: 820 } });
+  // The launcher opens the workspace root with only a session fragment.
+  await page.goto(`${origin}/#session=${token}`);
+  return page;
+}
+
+export async function verifyVisualizer(origin, token, workflowName, executionId) {
+  const browser = await chromium.launch();
+  try {
+    const page = await openWorkspace(browser, origin, token);
+    const sidebar = page.getByRole('complementary', { name: /index/ });
+    await sidebar.getByRole('link', { name: workflowName, exact: true }).click();
+    await page.getByRole('heading', { name: workflowName, exact: true }).waitFor();
+    const diagram = page.getByRole('region', { name: /workflow diagram/i });
+    await diagram.getByRole('button', { name: /^Review,/ }).waitFor();
+    await sidebar.getByRole('link', { name: 'Run monitor', exact: true }).click();
+    await page.getByRole('button', { name: 'Recent runs', exact: true }).click();
+    await page.getByRole('main').getByRole('link', { name: new RegExp(`Execution ${executionId}(?: |$)`) }).click();
+    await page.getByRole('heading', { name: 'Execution graph', exact: true }).waitFor();
+    assert.equal(await page.getByRole('combobox',{name:'Snapshot'}).inputValue(), `run:${executionId}`);
+    await diagram.getByRole('button', { name: /^Review,/ }).click();
+    const evidence = page.getByRole('complementary', { name: 'Review', exact: true });
+    await evidence.getByText('Output items', { exact: true }).waitFor();
+    await page.getByRole('link', { name: /open in n8n/i }).waitFor();
+    console.log('Built visualizer: sidebar workflow graph, recent run, node output, and native link passed.');
+  } finally {
+    await browser.close();
+  }
+}
+
+async function verifyWizard() {
+  const directory = await mkdtemp(fileURLToPath(new URL('./.connect-ui-', import.meta.url)));
+  const editorUrl = 'http://127.0.0.1:5678';
+  const revision = 'local-fixture-revision';
+  const fixtureKey = 'disposable-browser-fixture';
+  let hub, browser, submissions = 0;
+  let engineRunning = false;
+  let configured = false;
+  let refreshed = 0;
+  let workerChecks = 0;
+  let authorChecks = 0;
+  let deploymentRoute = localDeploymentRoute;
+  try {
+    hub = await startHub({
+      directory, port: 0,
+      modules: {
+        deployment: { deploymentRoute: args => deploymentRoute(args) },
+        n8n: {
+          n8nRoute({ path, method }) {
+            if (path === '/api/n8n/refresh') {
+              assert.equal(method, 'POST');
+              refreshed += 1;
+            }
+            if (path.startsWith('/api/n8n/runs')) return { runs: [] };
+            if (!configured) return { connection: { state: 'unconfigured' }, workflows: [] };
+            return {
+              connection: { state: refreshed ? 'ready' : 'unavailable', baseUrl: editorUrl, reason: refreshed ? null : 'N8N_AUTH' },
+              capabilities: {
+                api: refreshed ? { state: 'ready', operations: ['getWorkflows'] } : { state: 'unavailable', operations: [] },
+                mcp: { state: 'unconfigured', tools: [] },
+              },
+              coverage: { executions: 'unavailable' },
+              workflows: [],
+            };
+          },
+        },
+        workers: {
+          workerRoute({ path, method }) {
+            assert.equal(method, 'GET');
+            if (path === '/api/workers/needs-you') return { items: [] };
+            assert.equal(path, '/api/workers/catalog');
+            workerChecks += 1;
+            return workerChecks === 1
+              ? { mode: 'production', setup: 'missing_policy', workers: [] }
+              : { mode: 'production', setup: 'ready', workers: [
+                { id: 'fixture.review', kind: 'browser', setup: 'chromium_setup_required' },
+                { id: 'fixture.summarize', kind: 'codex', setup: 'codex_budget_setup_required' },
+              ] };
+          },
+        },
+        author: {
+          authorRoute({ path, method, query }) {
+            assert.equal(path, '/api/author');
+            assert.equal(method, 'GET');
+            assert.equal(query.get('view'), 'capabilities');
+            authorChecks += 1;
+            return { capabilities: {
+              configured: authorChecks >= 3,
+              publicationReady: authorChecks >= 2,
+              publicationTarget: authorChecks >= 2 ? 'fixture' : null,
+              reason: authorChecks === 1 ? 'Configure the dedicated loopback n8n publication engine.' : null,
+            } };
+          },
+        },
+        connect: {
+          connectRoute({ path, body, role }) {
+            assert.equal(role, 'ui');
+            if (path.endsWith('/status')) {
+              return engineRunning ? { state: 'ready', editorUrl, revision } : { state: 'unavailable', revision };
+            }
+            assert.deepEqual(Object.keys(body).sort(), ['readKey', 'revision']);
+            assert.ok(body.revision === revision && body.readKey === fixtureKey);
+            submissions += 1;
+            return { state: 'restart_required', restartRequired: true };
+          },
+        },
+      },
+    });
+    const token = await readFile(join(directory, 'ui.token'), 'utf8');
+    browser = await chromium.launch();
+    const page = await openWorkspace(browser, hub.origin, token);
+    const sidebar = page.getByRole('complementary', { name: /index/ });
+    await sidebar.getByRole('link', { name: 'Connection settings', exact: true }).click();
+    const wizard = page.getByRole('region', { name: 'Connect local n8n' });
+    const entry = page.getByText('Set up connection', { exact: true });
+    if (await entry.isVisible()) await entry.click();
+    const checkAgain = wizard.getByRole('button', { name: 'Check again' });
+    await checkAgain.waitFor();
+    assert.equal(await wizard.getByRole('link', { name: 'Open n8n editor' }).count(), 0);
+    await wizard.getByText('Advanced setup', { exact: true }).click();
+    await wizard.getByText('docker compose -p automation-hub-engine-local -f engine/compose.yaml up -d --wait').waitFor();
+    engineRunning = true;
+    await checkAgain.click();
+    await wizard.getByText('Local engine verified', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 320, height: 740 });
+    assert.equal(await wizard.getByRole('link', { name: 'Open n8n editor' }).getAttribute('href'), editorUrl);
+    const masked = wizard.getByLabel('Read key', { exact: true });
+    assert.equal(await masked.getAttribute('type'), 'password');
+    assert.equal(await wizard.locator('input').count(), 1);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'wizard fits a 320px viewport');
+    await masked.fill(fixtureKey);
+    await wizard.getByRole('button', { name: 'Verify and save' }).click();
+    await wizard.getByText('Settings saved. Restart the Hub to connect.', { exact: true }).waitFor();
+    assert.equal(submissions, 1);
+    assert.equal(await masked.count(), 0);
+    assert.ok((await wizard.innerText()).includes('bash mac/hub stop'));
+
+    configured = true;
+    await page.reload();
+    const workspace = page.getByRole('region', { name: 'n8n workspace' });
+    await workspace.getByText(/n8n denied the inventory read/).waitFor();
+    assert.equal(await wizard.count(), 0);
+    assert.equal(await workspace.getByRole('link', { name: 'Open n8n editor' }).getAttribute('href'), `${editorUrl}/`);
+    await workspace.getByText('Review or change private settings', { exact: true }).click();
+    await workspace.getByText('HUB_N8N_API_KEY', { exact: true }).waitFor();
+    await workspace.getByRole('button', { name: 'Refresh n8n' }).click();
+    await workspace.getByText('Connected', { exact: true }).waitFor();
+    assert.equal(refreshed, 1);
+    await workspace.getByText('Observer scope diagnostics', { exact: true }).click();
+    await workspace.getByText('Read operation reported', { exact: true }).waitFor();
+    assert.equal(await workspace.getByText('Read operation not reported. Review this scope in n8n.', { exact: true }).count(), 3);
+    assert.equal(workerChecks, 0);
+    const workers = page.getByRole('region', { name: 'Worker setup' });
+    await workers.getByRole('button', { name: 'Check worker setup', exact: true }).click();
+    await workers.getByText(/To install workers, create workers-policy.json/).waitFor();
+    await workers.getByRole('button', { name: 'Check worker setup again' }).click();
+    await workers.getByText(/Install the project’s Chromium/).waitFor();
+    await workers.getByText(/Review the pinned model, price expiry, and per-item and daily spending limits/).waitFor();
+    assert.equal(workerChecks, 2);
+    assert.equal(await page.locator('input[type=password]').count(), 0);
+
+    assert.equal(authorChecks, 0);
+    const studio = page.getByRole('region', { name: 'Studio and publication' });
+    await studio.getByRole('button', { name: 'Check authoring setup', exact: true }).click();
+    await studio.getByText('Not checked', { exact: true }).waitFor();
+    await studio.getByText('Configure the dedicated loopback n8n publication engine.', { exact: false }).waitFor();
+    await studio.getByText('Set up the publication connection', { exact: true }).click();
+    await studio.getByText('HUB_AUTHOR_N8N_API_KEY', { exact: true }).waitFor();
+    await studio.getByText('Set up Build and test', { exact: true }).click();
+    await studio.getByRole('link', { name: 'Open Studio' }).waitFor();
+    const checkAuthor = studio.getByRole('button', { name: 'Check authoring setup again' });
+    await checkAuthor.click();
+    await studio.getByText('Verified fixture target', { exact: true }).waitFor();
+    await studio.getByText('Unavailable', { exact: true }).waitFor();
+    await checkAuthor.click();
+    await studio.getByText('Isolated runtime verified', { exact: true }).waitFor();
+    assert.equal(authorChecks, 3);
+
+    const backup = page.getByRole('region', { name: 'Backup and restore' });
+    await backup.getByText(/does not report whether a snapshot exists/).waitFor();
+    await backup.getByText('Back up and rehearse a Hub restore', { exact: true }).click();
+    await backup.getByText(/restore-hub "\$SNAPSHOT" "\$REHEARSAL"/).waitFor();
+    await backup.getByText('Back up and rehearse an n8n restore', { exact: true }).click();
+    await backup.getByText(/restore-n8n "\$SNAPSHOT"/).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'configured settings fit a 320px viewport');
+
+    const workerOrigin = () => 'https://workers.example.test:8443';
+    deploymentRoute = createDeploymentRoute({ workerOrigin });
+    configured = false;
+    await page.reload();
+    const deployment = page.getByRole('region', { name: 'Remote deployment' });
+    await deployment.getByText('Listening on the remote host', { exact: true }).waitFor();
+    await deployment.getByText(workerOrigin(), { exact: true }).waitFor();
+    await deployment.getByText('Unknown', { exact: true }).waitFor();
+    assert.ok(await deployment.locator('time').getAttribute('datetime'));
+    assert.equal(await wizard.count(), 0);
+    assert.equal(await studio.count(), 0);
+    await workspace.getByText('Use an existing n8n workspace', { exact: true }).click();
+    await workspace.getByText('/etc/automation-hub-remote/service.env', { exact: true }).waitFor();
+    deploymentRoute = createDeploymentRoute({ workerOrigin, amount: '12.50', currency: 'USD' });
+    await deployment.getByRole('button', { name: 'Refresh deployment status' }).click();
+    await deployment.getByText('USD 12.50 / month', { exact: true }).waitFor();
+    await deployment.getByText(/no billing data from a provider/).waitFor();
+    const reporting = page.getByRole('region', { name: 'Reporting bridge' });
+    await reporting.getByText(/does not observe bridge process or delivery status/).waitFor();
+    await reporting.getByText('Set up or verify the reporting handoff', { exact: true }).click();
+    await reporting.getByText('systemctl is-active automation-hub-grokbot', { exact: true }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'remote settings fit a 320px viewport');
+    console.log('Built visualizer: connection onboarding, diagnostics, recovery, and remote estimate and reporting handoff at 320px passed.');
+  } finally {
+    await browser?.close();
+    await hub?.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await verifyWizard();

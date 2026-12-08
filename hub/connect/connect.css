@@ -1,0 +1,87 @@
+.hub-connect {
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--hub-line);
+  border-radius: 12px;
+  background: var(--hub-surface);
+}
+
+.hub-connect-heading { display: flex; align-items: flex-start; gap: 12px; }
+.hub-connect-mark {
+  display: grid;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  color: var(--hub-accent);
+  background: var(--hub-accent-pale);
+  border-radius: 8px;
+}
+.hub-connect :is(p, h2, h3, h4, pre) { margin: 0; }
+.hub-connect-heading :is(h2, h3) { font-size: 18px; font-weight: 600; }
+.hub-connect-heading p, .hub-connect-field > span, .hub-connect-form footer > span { color: var(--hub-muted); }
+.hub-connect-address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--hub-raised);
+  color: var(--hub-muted);
+  font-size: 13px;
+}
+.hub-connect-address > span { display: flex; align-items: center; gap: 8px; color: var(--hub-good); }
+.hub-connect-address > span::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.hub-connect-form { display: grid; gap: 16px; }
+.hub-connect-form ol { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; counter-reset: hub-connect-step; }
+.hub-connect-form li { position: relative; display: grid; gap: 8px; padding-left: 36px; counter-increment: hub-connect-step; }
+.hub-connect-form li::before {
+  content: counter(hub-connect-step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--hub-line);
+  border-radius: 50%;
+  color: var(--hub-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.hub-connect .hub-button { justify-self: start; width: fit-content; text-decoration: none; }
+.hub-connect-field { display: grid; gap: 4px; min-width: 0; max-width: 36rem; }
+.hub-connect-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--hub-control);
+  border-radius: var(--hub-radius);
+  background: var(--hub-surface);
+  color: var(--hub-text);
+  font: inherit;
+}
+.hub-connect :is(code, pre) { overflow-wrap: anywhere; white-space: pre-wrap; }
+.hub-connect-field > span, .hub-connect-form footer > span { font-size: 13px; }
+.hub-connect-details { border-top: 1px solid var(--hub-line); padding-top: 8px; }
+.hub-connect-details summary { cursor: pointer; color: var(--hub-accent); font-weight: 600; }
+.hub-connect-details[open] > :not(summary) { margin-top: 8px; }
+.hub-connect-form footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-left: 36px; }
+.hub-connect-note { display: grid; gap: 8px; }
+.hub-connect pre { padding: 8px 12px; background: var(--hub-raised); border-radius: 8px; }
+.hub-connect .hub-connect-error { color: var(--hub-bad); background: var(--hub-bad-pale); padding: 8px 12px; border-radius: 8px; }
+.hub-connect-instructions { padding-inline-start: 22px; }
+.hub-connect-instructions li + li { margin-top: 6px; }
+.hub-connect-diagnostics { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.hub-connect-diagnostics > * { padding: 8px 12px; background: var(--hub-raised); border-radius: 8px; }
+.hub-connect-diagnostics dd { margin: 2px 0 0; color: var(--hub-secondary); }
+.hub-connect-diagnostics dt { font-weight: 600; }
+
+@media (max-width: 480px) {
+  .hub-connect { padding: 12px; }
+  .hub-connect-form footer { padding-left: 0; }
+}
