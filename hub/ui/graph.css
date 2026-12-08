@@ -139,6 +139,7 @@
 
 .hub-graph-edges text {
   fill: var(--hub-muted);
+  text-anchor: middle;
   stroke: var(--graph-canvas);
   stroke-width: 5px;
   stroke-linejoin: round;
@@ -478,7 +479,7 @@
   .hub-graph-toggle .hub-icon:last-child { margin-inline-start: auto; }
   .hub-graph-toggle[aria-expanded="true"] .hub-icon:last-child { transform: rotate(90deg); }
   .hub-graph-layout[data-expanded="false"] .hub-graph-graphic { display: none; }
-  .hub-workflow-graph[data-spacious="true"] .hub-graph-viewport { height: min(400px, 45vh); }
+  .hub-workflow-graph[data-spacious="true"] .hub-graph-viewport { height: min(360px, 42vh); }
   .hub-graph-overview { width: 104px; }
   .hub-graph-dock { flex-wrap: wrap; }
   .hub-graph-trace { flex-basis: 100%; }

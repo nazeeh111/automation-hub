@@ -38,9 +38,9 @@ async function checkGraph(page, heading) {
   assert.deepEqual(await graph.locator('.hub-graph-node strong').allTextContents(), ['Schedule', 'Data', 'Report']);
   assert.equal(await graph.locator('svg.hub-graph-edges > path').count(), 2);
   await page.getByText('Nodes and connections in text', { exact: true }).click();
-  const connections = page.getByText('Connects to Data', { exact: true });
+  const connections = page.getByText(/^Connects to Data(?:$| ·)/);
   await connections.waitFor();
-  assert.equal(await page.getByText('Connects to Report', { exact: true }).isVisible(), true);
+  assert.equal(await page.getByText(/^Connects to Report(?:$| ·)/).isVisible(), true);
   await page.getByText('Nodes and connections in text', { exact: true }).click();
 }
 
@@ -415,6 +415,7 @@ try {
         const graphShot = await page.screenshot({ fullPage: true, animations: 'disabled' });
         await execution.click();
         await page.getByRole('heading', { name: finalName, exact: true }).waitFor();
+        await page.getByRole('heading', { name:'Execution graph',exact:true }).waitFor();
         await page.getByRole('combobox',{name:'Snapshot'}).waitFor();
         assert.equal(await page.getByRole('combobox',{name:'Snapshot'}).inputValue(),`run:${externalRun.executionId}`);
         const metadata = page.locator('.hub-evidence').filter({ has: page.getByRole('heading', { name: 'Execution metadata', exact: true }) });

@@ -1,0 +1,25 @@
+{
+  "status": "passed",
+  "fixtureRun": "97165ee6-6e71-47dd-8359-69507e6742fd",
+  "command": "npm run build && node checks/author-proof.mjs --fixture-codex --browser",
+  "runtime": {
+    "n8n": "2.49.8",
+    "publication": "disposable loopback n8n with fresh state",
+    "tests": "separate network-disabled n8n containers",
+    "author": "actual Codex CLI with local deterministic Responses fixture",
+    "codexFixtureRequests": 4
+  },
+  "verified": [
+    "The rendered Studio UI queued a build, closed, reopened its saved diff and test evidence, and required explicit publication confirmation.",
+    "Matching request and build IDs replayed without a duplicate build; conflicting requirements were refused.",
+    "Startup dispatched a saved queued test without a browser request. A simulated interrupted test required explicit retry using the same draft revision, with no extra Codex request.",
+    "Isolated cases verified both heartbeat branches and numeric output before approval. The publication target remained empty through build and test.",
+    "Lost create and publish replies reconciled against the original operation and the exact native version. Expired replay and stale approval were refused.",
+    "An approved repair published a separate sibling while preserving the original active version. A lost rollback reply reconciled by readback without a second unpublish.",
+    "Monitor reported an outside edit as drift and refused stale publication and rollback. A separate real scheduled execution was observed as healthy and its workflow was then unpublished."
+  ],
+  "limits": [
+    "The Responses fixture verifies the CLI and authoring lifecycle, not live model quality.",
+    "No operator n8n instance was used."
+  ]
+}

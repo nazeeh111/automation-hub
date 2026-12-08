@@ -27,17 +27,20 @@ export async function localDockerSocket(env = process.env) {
   return socket;
 }
 
-const inspectContainer = async (socket, container) =>
-  JSON.parse(await run('docker', ['--host', socket, 'inspect', '--type=container', container], { timeout: 10_000 }))[0];
+async function inspectContainer(socket, container) {
+  const { DOCKER_CONTEXT, DOCKER_HOST, ...env } = process.env;
+  return JSON.parse(await run('docker', ['--host', socket, 'inspect', '--type=container', container],
+    { timeout: 10_000, env }))[0];
+}
 
 async function attestPublication(config) {
   if (config.target === 'production') {
     const manifest = await attestEngine(managedProject, process.env);
-    if (!manifest || manifest.origin !== config.origin) return null;
+    if (!manifest || manifest.origin !== config.origin || manifest.scheduleVersion !== verifiedVersion) return null;
     const [socket, instance, volumeCreatedAt] = manifest.identity;
     return {
       instance, identity: fingerprint({ project: managedProject, socket, volumeCreatedAt }),
-      idempotencyVerified: manifest.scheduleVersion === verifiedVersion,
+      idempotencyVerified: true,
     };
   }
   const socket = await localDockerSocket();
@@ -48,8 +51,8 @@ async function attestPublication(config) {
   if (!inspection.State.Running || inspection.Name !== `/${config.container}` ||
     inspection.Config.Labels?.['com.automation-hub.author.isolated'] !== 'true' ||
     binds.length !== 1 || binding?.HostIp !== '127.0.0.1' || binding.HostPort !== config.port ||
-    !inspection.Config.Image.startsWith('docker.n8n.io/n8nio/n8n:')) return null;
-  return { instance: inspection.Id, identity: inspection.Id, idempotencyVerified: inspection.Config.Image === verifiedImage };
+    inspection.Config.Image !== verifiedImage) return null;
+  return { instance: inspection.Id, identity: inspection.Id, idempotencyVerified: true };
 }
 
 export async function isolatedN8n(config) {

@@ -431,6 +431,19 @@ async function repair(record, body, nativeFor, store, lock, queueLock) {
     const native = await nativeFor(record);
     await monitor(record, native, store);
     child.monitorEvidence = record.monitor;
+    const failed = record.monitor.executions.find(failedExecution);
+    if (failed) {
+      try {
+        const execution = await native.execution(failed.id);
+        const lastNode = execution.data?.resultData?.lastNodeExecuted;
+        child.monitorEvidence = { ...record.monitor, failure: {
+          executionId: failed.id, node: typeof lastNode === 'string' ? lastNode.slice(0, 100) : null,
+        } };
+      } catch (error) {
+        // n8n may prune an execution between the list and detail reads.
+        if (error.code !== 'native_not_found') throw error;
+      }
+    }
     child.instance = native.identity;
     return detail(child, await queueLock(() => queueBuild(child, { operationId }, store)));
   });

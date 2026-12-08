@@ -53,7 +53,7 @@ function routeEdge(from, to, output, input) {
   if (tx >= x + 24) {
     const bend = (tx - x) / 2;
     return { path: `M${x} ${y} C${x + bend} ${y} ${tx - bend} ${ty} ${tx} ${ty}`,
-      labelX: x + Math.min(28, bend), labelY: y };
+      labelX: x + bend, labelY: y };
   }
   const toBelow = to.y > from.y;
   const lane = toBelow ? to.y + nodeHeight + 22 + input / 4 : to.y - 22 - input / 4;
@@ -62,7 +62,7 @@ function routeEdge(from, to, output, input) {
   const sign = Math.sign(lane - y);
   return {
     path: `M${x} ${y} Q${a} ${y} ${a} ${y + sign * 12} V${lane - sign * 8} Q${a} ${lane} ${a - 8} ${lane} H${b + 8} Q${b} ${lane} ${b} ${lane - sign * 8} V${ty + sign * 12} Q${b} ${ty} ${tx} ${ty}`,
-    labelX: x + Math.min(28, (tx - x) / 2), labelY: lane,
+    labelX: (x + tx) / 2, labelY: lane,
   };
 }
 
@@ -528,6 +528,7 @@ function GraphCanvas({ graph, result, results, execution, snapshot, schedules })
   const drag = useRef(null);
   const zoomAnchor = useRef(null);
   const didFrame = useRef(false);
+  const lastViewportSize = useRef(null);
   const [opened, setOpened] = useState(false);
   const [panning, setPanning] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -591,7 +592,12 @@ function GraphCanvas({ graph, result, results, execution, snapshot, schedules })
     const framing = selected === initial ? opening : openingFrame(selected, small);
     const x = insetX + (framing.left + framing.right) / 2 * scale;
     const y = insetY + (framing.top + framing.bottom) / 2 * scale;
-    if (canPan) element.scrollTo(x - size.width / 2, y - size.height / 2);
+    const keepVisible = (preferred, start, extent, frame) =>
+      Math.min(start - 8, Math.max(preferred, start + extent - frame + 8));
+    if (canPan) element.scrollTo(
+      keepVisible(x - size.width / 2, insetX + selected.x * scale, nodeWidth * scale, size.width),
+      keepVisible(y - size.height / 2, insetY + selected.y * scale, nodeHeight * scale, size.height),
+    );
   }, [size, selected, initial, scale, insetX, insetY, opening, canPan, small]);
 
   function select(id, button) {
@@ -604,6 +610,10 @@ function GraphCanvas({ graph, result, results, execution, snapshot, schedules })
     const { node, key } = event;
     select(node.id, button);
     setTraceKey(key);
+    revealNode(node);
+  }
+
+  function revealNode(node) {
     const canvas = viewport.current;
     const left = insetX + node.x * scale;
     const top = insetY + node.y * scale;
@@ -614,6 +624,13 @@ function GraphCanvas({ graph, result, results, execution, snapshot, schedules })
     canvas.scrollTo(center(left, nodeWidth * scale, canvas.scrollLeft, size.width),
       center(top, nodeHeight * scale, canvas.scrollTop, size.height));
   }
+
+  useLayoutEffect(() => {
+    const previous=lastViewportSize.current;
+    lastViewportSize.current=size;
+    if (previous?.width && size.width && size.height && selected &&
+        (previous.width!==size.width || previous.height!==size.height)) revealNode(selected);
+  }, [size.width,size.height,selected,scale,insetX,insetY]);
 
   function clear(returnFocus) {
     setSelectedId(null);

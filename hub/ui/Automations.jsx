@@ -13,8 +13,7 @@ import './automations.css';
 const defaults={theme:'system',sidebarCollapsed:false,favorites:[],collapsedGroups:[]};
 
 function Studio({api,route}) {
-  const resource=useResource(api,'/api/author?view=library&limit=100');
-  return <Authoring api={api} resource={resource} openNew={route.get('new')==='1'} requestId={route.get('request')} workflowId={route.get('workflow')}/>;
+  return <Authoring api={api} openNew={route.get('new')==='1'} requestId={route.get('request')} workflowId={route.get('workflow')}/>;
 }
 
 function RunMonitor({api,sample}) {

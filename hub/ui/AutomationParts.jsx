@@ -57,20 +57,20 @@ export function safeLink(value) {
 }
 
 export function useResource(api, path, pollMs = 0) {
-  const [state, setState] = useState({ data: null, error: '', loading: true });
+  const [state, setState] = useState({ api, path, data: null, error: '', loading: true });
   const request = useRef(null);
   const refresh = useCallback(async ({ quiet = false } = {}) => {
     if (quiet && request.current) return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    if (!quiet) setState(previous => ({ ...previous, error: '', loading: true }));
+    if (!quiet) setState(previous => ({ api, path, data: previous.api===api && previous.path===path ? previous.data : null, error: '', loading: true }));
     try {
       const data = await api(path, { signal: controller.signal });
-      if (!controller.signal.aborted) setState({ data, error: '', loading: false });
+      if (!controller.signal.aborted) setState({ api, path, data, error: '', loading: false });
     } catch (error) {
       if (!controller.signal.aborted) {
-        setState(previous => ({ ...previous, error: error.message, loading: false }));
+        setState(previous => ({ api, path, data: previous.api===api && previous.path===path ? previous.data : null, error: error.message, loading: false }));
       }
     } finally {
       if (request.current === controller) request.current = null;
@@ -88,5 +88,5 @@ export function useResource(api, path, pollMs = 0) {
       window.removeEventListener('online', refresh);
     };
   }, [refresh, pollMs]);
-  return { ...state, refresh };
+  return state.api===api && state.path===path ? { ...state, refresh } : { data:null,error:'',loading:true,refresh };
 }

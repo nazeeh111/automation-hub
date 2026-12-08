@@ -40,6 +40,12 @@ test('real recording: select and inspect nodes, favorite and filter, monitor run
     await rail.getByRole('searchbox').fill('');
     await rail.getByRole('button',{name:'Collapse sidebar'}).click();
     await expect(rail.getByRole('searchbox')).toBeHidden();
+    await expect.poll(()=>diagram.evaluate(canvas=>{
+      const selected=canvas.querySelector('button[aria-pressed=true]');
+      if(!selected) return false;
+      const frame=canvas.getBoundingClientRect(),node=selected.getBoundingClientRect();
+      return node.left>=frame.left-1 && node.right<=frame.right+1 && node.top>=frame.top-1 && node.bottom<=frame.bottom+1;
+    })).toBe(true);
     await rail.getByRole('button',{name:'Expand sidebar'}).click();
     await expect(rail.getByRole('searchbox')).toBeVisible();
     if (screenshots) await mkdir(screenshots,{recursive:true});

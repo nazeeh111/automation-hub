@@ -169,6 +169,7 @@ test('the production graph preserves execution topology, safe node evidence, and
     await exact(inspector(page), 'Queue checked').waitFor();
     assert.equal(await nodeButton(page, 'Queue summary').getAttribute('aria-pressed'), 'true');
     assert.match(await inspector(page).textContent(), /Execution 42 · Version v1/);
+    assert.equal(await page.getByRole('group', { name: 'Recorded execution trace' }).count(), 0);
     assert.equal(await viewport(page).getByText('Current draft summary').count(), 0);
     assert.equal(await viewport(page).locator('svg.hub-graph-edges > path[data-incident="true"]').count(), 1);
 
@@ -265,11 +266,31 @@ test('the production graph preserves execution topology, safe node evidence, and
     assert.equal(await nodeButton(page, 'Summarize release').getAttribute('aria-pressed'), 'true');
     assert.equal(await viewport(page).locator('svg.hub-graph-edges > path[data-observed="true"]').count(), recorded.result.edges.length);
     await assertNodesInFrame(page, ['Receipt matches\\?', 'Summarize release', 'Count short receipts']);
+    const trace = page.getByRole('group', { name: 'Recorded execution trace' });
+    const timed = recorded.result.nodes.flatMap(node => node.attempts).filter(attempt => Number.isFinite(attempt.startTime)).length;
+    assert.equal(await trace.locator('[data-trace-index]').count(), timed);
     for (const theme of ['light', 'dark']) {
       await setTheme(page, theme);
       contrastErrors.push(...(await verifyContrast(page)).map(sample => ({ theme, source: 'recorded', ...sample })));
       await capture(page, `recorded-execution-${theme}`);
     }
+    await trace.getByRole('button', { name: 'Previous recorded attempt' }).click();
+    await inspector(page).getByRole('heading', { name: 'Build release CSV' }).waitFor();
+    await exact(inspector(page), 'Attempt 1').first().waitFor();
+    assert.equal(await nodeButton(page, 'Build release CSV').getAttribute('aria-pressed'), 'true');
+    await capture(page, 'recorded-execution-trace');
+    await trace.getByRole('button', { name: 'Next recorded attempt' }).click();
+    await inspector(page).getByRole('heading', { name: 'Summarize release' }).waitFor();
+    const point = await trace.locator('[data-trace-index="4"]').evaluate(line => {
+      const x = (Number(line.getAttribute('x1')) + Number(line.getAttribute('x2'))) / 2;
+      const y = Number(line.getAttribute('y1'));
+      const point = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+      return [point.x, point.y];
+    });
+    await page.mouse.click(...point);
+    await inspector(page).getByRole('heading', { name: 'Total pieces by depot' }).waitFor();
+    await trace.getByRole('button', { name: /^Recorded attempt timeline/ }).press('End');
+    await inspector(page).getByRole('heading', { name: 'Prepare recheck queue' }).waitFor();
 
     for (const width of [768, 390, 320]) {
       const mobile = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: 'dark', hasTouch: true });
@@ -290,6 +311,20 @@ test('the production graph preserves execution topology, safe node evidence, and
       await nodeButton(touch, 'Every weekday').tap();
       await exact(inspector(touch), 'No evidence was returned for this node.').waitFor();
       await assertFittedPage(touch);
+      if (width === 390) {
+        await touch.goto(`${hub.origin}/#automations?source=sample`);
+        await touch.getByRole('button', { name: 'Workflow graph', exact: true }).tap();
+        await nodeButton(touch, 'Summarize release').waitFor();
+        await touch.waitForFunction(() => {
+          const button = document.querySelector('.hub-graph-node[aria-pressed="true"]');
+          if (!button) return false;
+          const frame = button.closest('.hub-graph-viewport').getBoundingClientRect();
+          const node = button.getBoundingClientRect();
+          return node.left >= frame.left && node.right <= frame.right;
+        });
+        await capture(touch, 'recorded-execution-touch-390');
+        await assertFittedPage(touch);
+      }
       await mobile.close();
     }
     assert.deepEqual(contrastErrors, []);

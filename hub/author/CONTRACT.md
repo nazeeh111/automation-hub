@@ -123,8 +123,8 @@ Monitor loads recent executions of the published workflow on demand.
 - `HUB_AUTHOR_N8N_URL`: the new dedicated engine's `http://127.0.0.1:<port>` address.
 - `HUB_AUTHOR_N8N_CONTAINER=automation-hub-engine-local-n8n-1`: the exact
   container from the [engine setup](../../engine/README.md). Author checks
-  the local Docker context, Compose project/service, exclusive loopback port,
-  and Compose-bound `automation-hub-engine-local_data` volume. The data
+   the local Docker context, Compose project/service, pinned image digest,
+   exclusive loopback port, and Compose-bound `automation-hub-engine-local_data` volume. The data
   binding survives a normal container replacement using the same volume.
   A fixture container instead needs an `automation-hub-author-*` name and
   the label `com.automation-hub.author.isolated=true`.

@@ -1,7 +1,9 @@
 # Studio: author and test n8n workflows
 
 Studio turns an automation request and its acceptance criteria into a native n8n
-graph. The Hub's authoring page is the entry point. Studio uses the installed
+graph. Open **Studio** from the Hub workflow sidebar. **Build and test** can
+continue after the window closes; reopen the request there for the draft, test
+evidence, and approval. Studio uses the installed
 Codex CLI for the proposal and the official Workflow SDK bundled with the
 project's pinned n8n image for compilation and validation. It supplies Codex
 with the installed SDK reference and versioned node definitions, then validates
@@ -18,7 +20,7 @@ native n8n JSON, rather than a separate execution language.
    `HUB_AUTHOR_CODEX_BIN` to its absolute path in the Hub's private service
    environment.
 3. Configure the separate n8n publication connection according to the
-   Authoring API setup. Drafting and testing do not pass its URL, API key,
+    [Authoring API setup](../author/CONTRACT.md#host-configuration). Studio does not pass its URL, API key,
    profile, credentials, or database to Codex or the fixture engine.
 
 Codex receives the request, criterion text, and relevant draft context. Keep

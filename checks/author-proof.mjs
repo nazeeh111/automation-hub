@@ -16,7 +16,6 @@ const proofId = randomUUID();
 const proofRoot = resolve('.data/author-fixture');
 await mkdir(proofRoot, { recursive: true, mode: 0o700 });
 const directory = await mkdtemp(join(proofRoot, 'proof-'));
-process.env.HUB_AUTHOR_PROOF_RUN_ID = proofId;
 
 const name = `automation-hub-author-proof-${proofId}`;
 const proofLabel = 'com.automation-hub.author.proof-run';
@@ -65,7 +64,7 @@ async function bootstrap() {
     method: 'POST', headers: { ...headers, cookie },
     body: JSON.stringify({
       label: 'Disposable Author proof', expiresAt: Math.floor(Date.now() / 1_000) + 3_600,
-      scopes: ['workflow:create', 'workflow:read', 'workflow:list', 'workflow:update', 'workflow:delete', 'workflow:activate',
+      scopes: ['workflow:create', 'workflow:read', 'workflow:list', 'workflow:update', 'workflow:activate',
         'workflow:deactivate', 'execution:list', 'execution:read'],
     }),
   });

@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { authorConfig } from '../hub/author/n8n.mjs';
 import { createAuthor, createAuthorRoute } from '../hub/author/service.mjs';
+import { nativeRevision } from '../hub/author/support.mjs';
 
 test('publication configuration accepts only a dedicated loopback n8n container', () => {
   const env = {
@@ -63,9 +64,9 @@ async function setup(t) {
   await mkdir(root, { recursive: true, mode: 0o700 });
   const directory = await mkdtemp(join(root, 'build-test-'));
   t.after(() => rm(directory, { force: true, recursive: true }));
-  const open = studio => {
+  const open = (studio, native = {}) => {
     const { authorRoute, startAuthor } = createAuthor(studio,
-      async () => ({ instance: publicationInstance, identity: 'publication' }));
+      async () => ({ instance: publicationInstance, identity: 'publication', ...native }));
     const call = (method, path = '', body, search) => authorRoute({
       method, path: `/api/author${path}`, body, directory, query: new URLSearchParams(search), role: 'ui',
     });
@@ -120,6 +121,46 @@ test('a detached build deduplicates both IDs and parks the exact draft and evide
   assert.equal(review.publication, null);
   assert.equal((await call('POST', `/${id}/build`, { operationId })).operation.state, 'succeeded');
   assert.deepEqual([drafts, tests], [1, 1]);
+});
+
+test('repair deduplicates queued work and drafts from execution metadata', async t => {
+  const { directory, open } = await setup(t);
+  const workflow = { ...makeDraft().workflow, id: 'published', active: true,
+    versionId: 'native-version', activeVersionId: 'native-version' };
+  let executionReads = 0;
+  let repairContext;
+  const { call } = open({
+    createStudioDraft(context) { repairContext = context; return makeDraft(); },
+    testStudioDraft() { return isolatedEvidence; },
+  }, {
+    get: async () => workflow,
+    getOrNull: async () => workflow,
+    executions: async () => [{ id: '1', status: 'error', startedAt: new Date().toISOString() }],
+    execution: async () => {
+      executionReads++;
+      return { data: { resultData: { lastNodeExecuted: 'Emit heartbeat', error: { message: 'private payload' } } } };
+    },
+  });
+
+  const parent = await call('POST', '', request);
+  parent.status = 'published';
+  parent.instance = 'publication';
+  parent.publication = { workflowId: workflow.id, revision: nativeRevision(workflow),
+    publishedAt: new Date().toISOString() };
+  await writeFile(join(directory, 'author', `${parent.id}.json`), JSON.stringify(parent));
+
+  const input = { id: randomUUID(), build: { operationId: randomUUID() }, criteria: ['Preserve the original workflow.'] };
+  const action = body => call('POST', `/${parent.id}/repair`, body);
+  const queued = await action(input);
+  assert.equal(queued.parentId, parent.id);
+  assert.equal(queued.operation.state, 'queued');
+  assert.equal((await action(input)).operation.id, input.build.operationId);
+  await assert.rejects(action({ ...input, request: 'Different repair' }), { status: 409 });
+  const repaired = await until(() => call('GET', `/${queued.id}`), record => record.operation.state === 'succeeded');
+  assert.equal(repaired.draft.baselineActive, true);
+  assert.deepEqual(repaired.criteria, [...request.criteria, ...input.criteria]);
+  assert.deepEqual(repairContext.monitorEvidence.failure, { executionId: '1', node: 'Emit heartbeat' });
+  assert.equal(executionReads, 1);
 });
 
 test('build capacity, exact cancellation and Codex quota are visible in durable receipts', async t => {

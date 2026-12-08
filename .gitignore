@@ -30,11 +30,7 @@ runtime/
 *.env
 checks/.n8n-backup-proof-*/
 checks/.hub-backup-proof-*/
-checks/calendar-state-*/
 checks/review-ui/
-checks/calendar-design-fixture-*/
 mac/.build/
 endpoint.json
 *.raw
-
-checks/calendar-ui-*/
