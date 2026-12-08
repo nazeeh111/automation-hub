@@ -105,8 +105,6 @@ try {
   await page.evaluate(hash => { location.hash = hash; },
     automationLink(null, { workflow: previewFlow.id, execution: originId, instance: provider.instanceId }));
   const batch = page.getByRole('region', { name: 'Related worker batches' });
-  const summary = batch.getByText('Worker batch details', { exact: true });
-  await summary.click();
   await batch.getByText(/verified in n8n/).waitFor();
   const link = batch.getByRole('link', { name: new RegExp(`${runId} / application`) });
   assert.equal(await link.getAttribute('href'), workerLink(runId, 'application'));

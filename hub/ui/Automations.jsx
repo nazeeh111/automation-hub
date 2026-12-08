@@ -14,7 +14,8 @@ import './automations.css';
 const defaults={theme:'system',sidebarCollapsed:false,favorites:[],collapsedGroups:[]};
 
 function Studio({api,route}) {
-  return <Authoring api={api} openNew={route.get('new')==='1'} requestId={route.get('request')} workflowId={route.get('workflow')}/>;
+  return <Authoring api={api} openNew={route.get('new')==='1'} requestId={route.get('request')} workflowId={route.get('workflow')}
+    sourceInstance={route.get('instance')} baseVersion={route.get('baseVersion')} from={route.get('from')}/>;
 }
 
 function RunMonitor({api,sample}) {

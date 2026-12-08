@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
+import CriterionPicker from './CriterionPicker.jsx';
+import CriterionEvidence from './CriterionEvidence.jsx';
 import { Empty, Failure, Loading, Status, Timestamp, useResource } from './AutomationParts.jsx';
 import { authoringRecipes } from './authoring-recipes.mjs';
 import { automationLink } from './routes.mjs';
@@ -8,29 +10,48 @@ import { recipeFilename, recipeWorkflowJson } from '../recipes/workflows.mjs';
 const activeBuild = operation => ['queued', 'running', 'canceling'].includes(operation?.state);
 const newBuild = () => ({ operationId: crypto.randomUUID() });
 
-function RequestForm({ busy, configured, onSubmit, onCancel, workflowId }) {
+function RequestForm({ busy, capabilities, onSubmit, onCancel, workflowId, sourceInstance, baseVersion, brief }) {
   const input = useRef(null);
   const [recipeId, setRecipeId] = useState('');
-  const [request, setRequest] = useState('');
-  const [criteria, setCriteria] = useState('');
+  const [request, setRequest] = useState(brief?.request ?? '');
+  const [criteria, setCriteria] = useState(brief?.criteria.join('\n') ?? '');
+  const [targetId, setTargetId] = useState(workflowId ?? '');
+  const localBuild = capabilities?.localDraftReady && !targetId.trim();
+  const canBuild = capabilities?.configured || localBuild;
   const recipe = authoringRecipes.find(item => item.id === recipeId);
   const hasText = Boolean(request || criteria);
+  const lines = criteria.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const criteriaError = lines.length > 12 ? 'Use at most 12 criteria.' :
+    lines.some(line => line.length > 600) ? 'Keep each criterion within 600 characters.' : '';
   useEffect(() => { input.current?.focus(); }, []);
   return <form className="hub-auto-form" onSubmit={event => {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const workflowId = fields.get('workflowId').trim();
+    const build = event.nativeEvent.submitter?.value === 'build';
+    if (build && !canBuild) return;
     onSubmit({
       request: fields.get('request').trim(),
       criteria: fields.get('criteria').split(/\r?\n/).map(line => line.trim()).filter(Boolean),
       ...(workflowId && { workflowId }),
-    }, event.nativeEvent.submitter?.value === 'build');
+      ...(workflowId && sourceInstance && { observedWorkflow: { instanceId: sourceInstance, versionId: baseVersion } }),
+    }, build);
   }}>
     <header className="hub-desk-heading">
-      <p className="hub-record-kind"><Icon name="document" /> {workflowId ? 'Proposed revision' : 'Hub request'}</p>
       <h1>{workflowId ? 'Propose a revision' : 'New automation'}</h1>
-      <p>Describe the trigger, the work, and what will prove it succeeded.</p>
     </header>
+    <label>What should the workflow do?
+      <textarea ref={input} name="request" required maxLength={4000} rows={5} placeholder="Trigger, inputs and intended result"
+        value={request} onChange={event => setRequest(event.target.value)} />
+    </label>
+    <label>Acceptance criteria
+      <textarea name="criteria" required rows={4} placeholder="One verifiable outcome per line"
+        aria-invalid={Boolean(criteriaError)} aria-describedby={criteriaError ? 'criteria-error' : undefined}
+        value={criteria} onChange={event => setCriteria(event.target.value)} />
+    </label>
+    {criteriaError && <p role="alert" id="criteria-error">{criteriaError}</p>}
+    <CriterionPicker criteria={criteria} onChange={setCriteria} disabled={busy}/>
+    <details className="hub-disclosure"><summary>Use a workflow recipe</summary>
     <label>Recipe starter (optional)
       <select value={recipeId} onChange={event => setRecipeId(event.target.value)} disabled={busy}
         aria-describedby={recipe ? 'hub-recipe-help' : undefined}>
@@ -61,30 +82,49 @@ function RequestForm({ busy, configured, onSubmit, onCancel, workflowId }) {
         <code className="hub-request-text">node "$HOME/Applications/Automation Hub Next.app/Contents/Resources/hub/recipes/materialize.mjs" {recipe.id} &gt; {recipeFilename(recipe.id)}</code>
       </details>
     </>}
-    <label>What should the workflow do?
-      <textarea ref={input} name="request" required maxLength={4000} rows={5} placeholder="Describe the trigger and what should happen"
-        value={request} onChange={event => setRequest(event.target.value)} />
-    </label>
-    <label>Acceptance criteria
-      <textarea name="criteria" required rows={4} placeholder="One verifiable outcome per line"
-        value={criteria} onChange={event => setCriteria(event.target.value)} />
-    </label>
-    <label>Existing n8n workflow ID (optional)<input name="workflowId" type="text" maxLength={36}
-      pattern="[A-Za-z0-9_\-]+" defaultValue={workflowId ?? ''} /></label>
+    </details>
+    {workflowId && sourceInstance && baseVersion && <a className="hub-button hub-button-plain"
+      href={automationLink(null,{workflow:workflowId,instance:sourceInstance,version:baseVersion})}>
+      Inspect selected version <Icon name="arrow" /></a>}
+    <details className="hub-disclosure"><summary>{workflowId ? 'Revision target' : 'Target a workflow by ID'}</summary>
+      <label>Existing n8n workflow ID (optional)<input name="workflowId" type="text" maxLength={36}
+        pattern="[A-Za-z0-9_\-]+" value={targetId} onChange={event => setTargetId(event.target.value)}
+        readOnly={Boolean(sourceInstance && workflowId)} /></label>
+      <small>{sourceInstance && baseVersion ? `Selected version: ${baseVersion}` : 'Use an ID from the Studio publication engine.'}</small>
+    </details>
+    <p className="hub-evidence-meta">Build and test sends your request and criteria to Codex. Describe private behavior without pasting secrets or live payloads.</p>
+    {localBuild && <p className="hub-evidence-meta">Build and test uses local fixtures. To publish later, set up a publication engine, then bind and retest the draft.</p>}
     <div className="hub-actions">
-      {configured && <button className="hub-button hub-button-primary" disabled={busy} value="build">Build and test</button>}
-      <button className="hub-button" disabled={busy}>Record request</button>
+      {canBuild && <button className="hub-button hub-button-primary" disabled={busy || Boolean(criteriaError)} value="build">Build and test</button>}
+      <button className="hub-button" disabled={busy || Boolean(criteriaError)}>Record request</button>
       <button className="hub-button" type="button" onClick={onCancel} disabled={busy}>Cancel</button>
     </div>
   </form>;
 }
 
+function ReusedBrief({ api, id, ...form }) {
+  const { data, error, refresh } = useResource(api, `/api/author/${encodeURIComponent(id)}?view=brief`);
+  if (error) return <Failure error={error} retry={refresh} />;
+  if (!data) return <Loading>Loading saved brief…</Loading>;
+  return <RequestForm {...form} brief={data} />;
+}
+
 function DraftEvidence({ detail }) {
-  const { draft, diff, test } = detail;
+  const { draft, diff, test, evidenceRetest } = detail;
   if (!draft) return null;
+  const currentTest = draft.revision != null && test?.revision === draft.revision ? test : null;
   return <section className="hub-evidence" aria-label="Draft and test evidence">
     <h3>Draft revision {draft.revision}</h3>
     <p>{draft.summary}</p>
+    {draft.sourceReview && <div className="hub-notice">
+      <strong>Source configuration withheld from Codex</strong>
+      <p>Isolated tests cover this draft only. They do not verify that withheld behavior was preserved. Review the workflow changes and inspect the source in the native n8n editor before approving a replacement.</p>
+      <ul>
+        {draft.sourceReview.nodes.map(({ node, fields }) => <li key={node}>{node} (source order): {fields.join(', ')}</li>)}
+        {draft.sourceReview.workflow.map(field => <li key={field}>{field}</li>)}
+      </ul>
+      {detail.sourceEditorUrl && <a href={detail.sourceEditorUrl} target="_blank" rel="noreferrer">Open source workflow in n8n</a>}
+    </div>}
     {draft.workflow?.nodes?.length > 0 && (
       <ol className="hub-node-path" aria-label="Workflow nodes">
         {draft.workflow.nodes.map(node => <li key={node.id ?? node.name}>{node.name}</li>)}
@@ -105,48 +145,36 @@ function DraftEvidence({ detail }) {
         </section>
       ))}
     </details>}
-    {draft.checks?.length > 0 && <details className="hub-disclosure">
-      <summary>Assertions for the native test</summary>
-      <ul className="hub-checks">{draft.checks.map((check, index) => <li key={index}>
-        <span>{detail.criteria[check.criterion - 1] ?? `Criterion ${check.criterion}`}</span>
-        <small>{check.node} · {check.field?.join('.')}</small>
-        <small>Expected <code>{JSON.stringify(check.expected)}</code></small>
-      </li>)}</ul>
-    </details>}
+    <CriterionEvidence criteria={detail.criteria} draft={draft} test={currentTest} />
     {draft.cases?.length > 0 && <details className="hub-disclosure">
       <summary>Review fixture inputs</summary>
-      {draft.cases.map(({ name, input, http, stubs }) => <section key={name}>
+      {draft.cases.map(({ name, input, http, httpOrder, stubs }) => <section key={name}>
         <h4>{name}</h4>
         <pre className="hub-item-result">{JSON.stringify({ input,
-          ...(http?.length && { http }), ...(stubs?.length && { stubs }) }, null, 2)}</pre>
+          ...(http?.length && { http }), ...(httpOrder && { httpOrder }), ...(stubs?.length && { stubs }) }, null, 2)}</pre>
       </section>)}
     </details>}
-    {draft.untestedCriteria?.length > 0 && <div className="hub-run-evidence">
-      <h4>Criteria to verify separately</h4>
-      <ul className="hub-criteria">{draft.untestedCriteria.map(criterion => <li key={criterion.criterion}>{criterion.text}</li>)}</ul>
-    </div>}
-    {test && <div className="hub-run-evidence">
+    {test && !currentTest && <p className="hub-evidence-meta">The recorded test is for a different revision.</p>}
+    {currentTest && <div className="hub-run-evidence">
       <h4>Test evidence</h4>
-      <div className="hub-evidence-meta"><Status value={test.passed ? 'passed' : 'failed'} />
-        <Timestamp value={test.testedAt} />
+      <div className="hub-evidence-meta"><Status value={evidenceRetest ? 'untested' : currentTest.passed ? 'passed' : 'failed'}>
+        {evidenceRetest ? `${evidenceRetest === 'http' ? 'HTTP request' : 'Invocation'} evidence needs a retest`
+          : currentTest.passed ? 'Isolated run passed' : 'Isolated run failed'}
+      </Status>
+        <Timestamp value={currentTest.testedAt} />
       </div>
-      {test.executionId && <p>Execution <code>{test.executionId}</code></p>}
-      {test.method && <p>{test.method}</p>}
-      {test.diagnostic && <p>{test.diagnostic}</p>}
-      {test.cases?.length > 0 && <ul className="hub-compact-rows">{test.cases.map(item => <li key={item.name}>
+      {currentTest.executionId && <p>Execution <code>{currentTest.executionId}</code></p>}
+      {currentTest.method && <p>{currentTest.method}</p>}
+      {currentTest.diagnostic && <p>{currentTest.diagnostic}</p>}
+      {currentTest.cases?.length > 0 && <ul className="hub-compact-rows">{currentTest.cases.map(item => <li key={item.name}>
         <span>{item.name}</span>
-        <Status value={item.completed && item.requestsMatched ? 'passed' : 'failed'} />
+        <Status value={evidenceRetest ? 'untested' : item.completed && item.requestsMatched &&
+          item.invocationsMatched !== false && item.waitsMatched !== false ? 'passed' : 'failed'} />
+        {item.waits?.length > 0 && <span className="hub-evidence-meta">
+          {item.waits.map(wait => `${wait.node}: ${wait.elapsedMs ?? 'unrecorded'}${wait.elapsedMs === undefined ? '' : ' ms'}`).join(' · ')}
+        </span>}
         {item.executionId && <code>{item.executionId}</code>}
       </li>)}</ul>}
-      {test.checks?.length > 0 && <ul className="hub-checks">{test.checks.map((check, index) => (
-        <li key={`${check.criterion}-${index}`}>
-          <Status value={check.passed ? 'passed' : 'failed'} />
-          <span>{detail.criteria[check.criterion - 1] ?? `Criterion ${check.criterion}`}</span>
-          <small>{check.node} · {check.field?.join('.')}</small>
-          <small>Expected <code>{JSON.stringify(check.expected) ?? '—'}</code>
-            {' · '}Observed <code>{JSON.stringify(check.actual) ?? '—'}</code></small>
-        </li>
-      ))}</ul>}
     </div>}
   </section>;
 }
@@ -247,7 +275,7 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
       else onChanged(next.id);
     } catch (error) {
       setFailure(error.message);
-      if (error.status === 409 || ['publish', 'rollback', 'reconcile'].includes(operation)) {
+      if (error.status === 409 || ['stage', 'publish', 'rollback', 'reconcile'].includes(operation)) {
         setConfirmation(null);
       }
       if (operation === 'repair' && body?.id && !error.status) {
@@ -276,7 +304,18 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
 
   const canEdit = detail && !building && ['requested', 'drafted', 'tested', 'test_failed'].includes(detail.status);
   const retryable = ['failed', 'canceled', 'interrupted'].includes(detail?.operation?.state);
-  const canPublish = canEdit && detail.test?.passed === true && detail.test.revision === detail.draft?.revision;
+  const evidenceRetest = detail?.evidenceRetest;
+  const testedDraft = canEdit && !evidenceRetest && detail.test?.passed === true && detail.test.revision === detail.draft?.revision;
+  const localDraft = detail?.draft?.publicationBound === false;
+  const testedForPublication = testedDraft && !localDraft;
+  const credentialReadiness = detail?.credentialReadiness;
+  const staged = credentialReadiness?.stage;
+  const binding = credentialReadiness?.reviews.at(-1);
+  const credentialReady = !credentialReadiness ||
+    (Boolean(binding) && !credentialReadiness.held.length && capabilities?.credentialBindingReady);
+  const canPublish = testedForPublication && credentialReady;
+  const bindingApproval = binding && { bindingRevision: binding.revision, workflowId: binding.workflowId,
+    nativeVersionId: binding.nativeVersionId };
   const canManage = detail?.status === 'published';
   const sibling = detail?.draft?.publicationMode === 'sibling';
   const dualRun = sibling && detail.draft.baselineActive === true;
@@ -285,15 +324,21 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
   const recovery = detail?.status === 'recovery_required' ? detail.recovery : null;
   const rebuilding = Boolean(loading || error || pending);
   const buildDisabled = rebuilding || !capabilities?.configured;
+  const canBuildLocally = localDraft ? capabilities?.studioReady :
+    !detail?.draft && !detail?.workflowId && !detail?.parentId && capabilities?.localDraftReady;
   const nativeDisabled = rebuilding || !capabilities?.publicationReady;
   const recoveringCutover = Boolean(recovery?.original || (canManage && detail.publication?.original));
   const cutoverDisabled = nativeDisabled || !capabilities?.cutoverReady;
+  const firstLine = detail?.request?.split('\n', 1)[0] ?? '';
+  const title = detail?.draft?.workflow?.name || (firstLine.length > 100 ? `${firstLine.slice(0, 97)}…` : firstLine);
   return <>
     <header className="hub-desk-heading">
       <button type="button" className="hub-button hub-button-plain" onClick={back}>All requests</button>
-      <p className="hub-record-kind"><Icon name="document" /> Hub request</p>
-      <h1 className="hub-detail-title" tabIndex={-1} ref={heading}>{detail?.request ?? 'Automation request'}</h1>
-      {detail && <div className="hub-evidence-meta"><Status value={detail.status} /><Timestamp value={detail.updatedAt} /></div>}
+      <h1 className="hub-detail-title" tabIndex={-1} ref={heading}>{title || 'Automation request'}</h1>
+      {detail && <div className="hub-evidence-meta"><Status value={detail.status} /><Timestamp value={detail.updatedAt} />
+        <a href={automationLink('authoring',{new:'1',from:id})}>Reuse brief</a></div>}
+      {detail && title !== detail.request && <details className="hub-disclosure"><summary>Original request</summary>
+        <p className="hub-request-text">{detail.request}</p></details>}
     </header>
     {loading && !detail && <Loading>Loading request…</Loading>}
     {error && <Failure error={error} retry={refresh} />}
@@ -301,20 +346,67 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
       <ol className="hub-stage-line" aria-label="Request lifecycle">
         <li data-complete="true">Request</li>
         <li data-complete={Boolean(detail.draft)}>Draft</li>
-        <li data-complete={detail.test?.passed === true && detail.test.revision === detail.draft?.revision}>Test</li>
+        <li data-complete={!evidenceRetest && detail.test?.passed === true && detail.test.revision === detail.draft?.revision}>Test</li>
         <li data-complete={Boolean(detail.publication)}>Publication</li>
       </ol>
-      <section className="hub-evidence">
+      {(detail.parentId || (!detail.draft && detail.criteria.length > 0)) && <section className="hub-evidence">
         {detail.parentId && <p>Repair of request <button className="hub-button hub-button-plain" type="button"
           onClick={() => onChanged(detail.parentId)} disabled={Boolean(pending)}>{detail.parentId}</button></p>}
-        {detail.criteria.length > 0 && <>
+        {!detail.draft && detail.criteria.length > 0 && <>
           <h3>Acceptance criteria</h3>
           <ol className="hub-criteria">{detail.criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ol>
         </>}
-      </section>
+      </section>}
       <BuildReceipts detail={detail} />
       <DraftEvidence detail={detail} />
+      {localDraft && <p className="hub-notice">
+        This draft has no publication target. Bind it to the verified engine and rerun the isolated tests before approving publication.
+      </p>}
       <PublishedEvidence detail={detail} />
+      {credentialReadiness && <section className="hub-evidence">
+        <h3>Credential readiness</h3>
+        {credentialReadiness.requirements.length > 0 && <ul className="hub-compact-rows">
+          {credentialReadiness.requirements.map(item => <li key={item.nodeId}>
+            <strong>{item.node}</strong> <code>{item.type}</code>
+          </li>)}
+        </ul>}
+        {credentialReadiness.held.length > 0 && <>
+          <p>Publication is held because Studio cannot verify every credential dependency.</p>
+          <ul className="hub-compact-rows">{credentialReadiness.held.map(item => <li key={item.node}>
+            <strong>{item.node}</strong> {item.reason}
+          </li>)}</ul>
+        </>}
+        {!detail.publication && !credentialReadiness.held.length && <>
+          <p>{staged
+            ? 'Open the staged workflow in n8n. Use each listed node’s credential picker and save. Leave the workflow inactive and keep the reviewed definition intact.'
+            : 'Stage the passing draft as an inactive workflow before selecting credentials in n8n.'}</p>
+          {capabilities?.publicationReady && !capabilities.credentialBindingReady &&
+            <p>The Studio publication key needs credential metadata read access.</p>}
+        </>}
+        {staged && <dl className="hub-facts">
+          <div><dt>Staged workflow</dt><dd>{credentialReadiness.editorUrl
+            ? <a href={credentialReadiness.editorUrl} target="_blank" rel="noreferrer">Open {staged.workflowId} in n8n</a>
+            : <code>{staged.workflowId}</code>}</dd></div>
+          <div><dt>Unbound native version</dt><dd><code>{staged.nativeVersionId}</code></dd></div>
+          <div><dt>Stage receipt</dt><dd><code>{staged.operationId}</code></dd></div>
+          {binding && <div><dt>Verified native version</dt><dd><code>{binding.nativeVersionId}</code> · <Timestamp value={binding.verifiedAt} /></dd></div>}
+        </dl>}
+        {binding && <p>Studio checked the saved references and the binding-only definition change. The isolated test used fixtures for the requests.</p>}
+        {credentialReadiness.reviews.length > 1 && <details>
+          <summary>Binding review history</summary>
+          <ul className="hub-compact-rows">{credentialReadiness.reviews.map(review => <li key={review.revision}>
+            <code>{review.nativeVersionId}</code> <Timestamp value={review.verifiedAt} />
+          </li>)}</ul>
+        </details>}
+        {testedForPublication && !credentialReadiness.held.length && <div className="hub-actions">
+          {staged ? <button className="hub-button" type="button"
+            disabled={nativeDisabled || !capabilities?.credentialBindingReady || Boolean(confirmation)}
+            onClick={() => action('verify-bindings', { revision: detail.draft.revision, workflowId: staged.workflowId })}>Verify saved bindings</button>
+            : <button className="hub-button hub-button-primary" type="button"
+              disabled={nativeDisabled || !capabilities?.credentialBindingReady || Boolean(confirmation)}
+              onClick={() => confirm('stage', detail.draft.revision)}>Review inactive staging</button>}
+        </div>}
+      </section>}
       {recovery && <section className="hub-evidence">
         <h3>Publication needs reconciliation</h3>
         <p>{recovery.message}</p>
@@ -347,17 +439,23 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
       <div className="hub-actions">
         {building && detail.operation.state !== 'canceling' && <button className="hub-button" disabled={rebuilding}
           onClick={() => action('cancel', { operationId: detail.operation.id })}>Cancel build</button>}
-        {canEdit && <button className={`hub-button${canPublish ? '' : ' hub-button-primary'}`}
-          disabled={buildDisabled || Boolean(confirmation)}
+        {!building && ((canEdit && (evidenceRetest || (staged && !testedDraft))) || recovery?.canRetest) &&
+          <button className="hub-button" disabled={buildDisabled || Boolean(confirmation)}
+            onClick={() => action('test', { revision: detail.draft.revision })}>Retest reviewed draft</button>}
+        {canEdit && !staged && <button className={`hub-button${testedDraft ? '' : ' hub-button-primary'}`}
+           disabled={rebuilding || (!capabilities?.configured && !canBuildLocally) || Boolean(confirmation)}
           onClick={() => enqueue('build', retryable ? { retryOf: detail.operation.id } : undefined)}>
-          {retryable ? 'Retry build' : canPublish ? 'Rebuild and test' : 'Build and test'}
-        </button>}
+           {retryable ? 'Retry build' : testedDraft ? 'Rebuild and test' : 'Build and test'}
+         </button>}
+        {localDraft && canEdit && capabilities?.publicationReady && <button className="hub-button hub-button-primary"
+          type="button" disabled={buildDisabled || Boolean(confirmation)}
+          onClick={() => enqueue('build', { bindRevision: detail.draft.revision })}>Bind and retest for publication</button>}
         {canPublish && cutover && <button className="hub-button hub-button-primary"
           disabled={cutoverDisabled || Boolean(confirmation)}
-          onClick={() => confirm('publish', detail.draft.revision, { strategy: 'cutover', original: cutover })}>Review cutover</button>}
+          onClick={() => confirm('publish', detail.draft.revision, { strategy: 'cutover', original: cutover, bindingApproval })}>Review cutover</button>}
         {canPublish && <button className={`hub-button${cutover ? '' : ' hub-button-primary'}`} disabled={nativeDisabled || Boolean(confirmation)}
-          onClick={() => confirm('publish', detail.draft.revision, strategy ? { strategy } : undefined)}>
-          {dualRun ? 'Review dual-run publication' : 'Publish revision'}
+          onClick={() => confirm('publish', detail.draft.revision, { strategy, bindingApproval })}>
+          {dualRun ? 'Review dual-run publication' : binding ? 'Review bound publication' : 'Publish revision'}
         </button>}
         {canManage && <>
           <button className="hub-button" disabled={nativeDisabled || Boolean(confirmation)} onClick={() => action('monitor')}>Check published workflow</button>
@@ -370,8 +468,11 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
         </>}
       </div>
       {confirmation && <div className="hub-confirm" role="group" aria-label={`${confirmation.operation} confirmation`}>
+        {confirmation.operation === 'stage' && <p>Create an inactive n8n workflow from tested revision <strong>{confirmation.revision}</strong> for credential binding?</p>}
         {confirmation.operation === 'publish' && <>
           <p>Publish tested revision <strong>{confirmation.revision}</strong> to n8n?</p>
+          {detail.draft?.sourceReview && <p>Confirm only after reviewing the source settings withheld from Codex. An isolated pass applies to this replacement draft.</p>}
+          {confirmation.bindingApproval && <p>Approve the credential selections you reviewed in n8n for workflow <code>{confirmation.bindingApproval.workflowId}</code>, native version <code>{confirmation.bindingApproval.nativeVersionId}</code>.</p>}
           {confirmation.strategy === 'cutover' && <>
             <p>Pause <strong>{confirmation.original.name}</strong> at version <code>{confirmation.original.versionId}</code>, then activate the tested replacement only after n8n confirms the original is inactive.</p>
             <p>Triggers may be briefly unavailable. Executions already running can continue.</p>
@@ -393,11 +494,12 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
         <div className="hub-actions">
           <button className={`hub-button ${confirmation.operation === 'rollback' ? 'hub-button-danger' : 'hub-button-primary'}`}
              disabled={confirmation.original || recoveringCutover ? cutoverDisabled : nativeDisabled} onClick={() => {
-              const { operation, revision, strategy, operationId, restoreOriginal } = confirmation;
-              action(operation, { revision, approved: true, ...(strategy && { strategy }),
-                ...(operationId && { operationId }), ...(restoreOriginal && { restoreOriginal }) });
+               const { operation, revision, strategy, operationId, restoreOriginal, bindingApproval } = confirmation;
+               action(operation, { revision, approved: true, ...(strategy && { strategy }),
+                 ...(operationId && { operationId }), ...(restoreOriginal && { restoreOriginal }), ...bindingApproval });
             }}>
-            {confirmation.restoreOriginal ? 'Confirm restore original'
+             {confirmation.operation === 'stage' ? 'Create inactive workflow'
+               : confirmation.restoreOriginal ? 'Confirm restore original'
               : confirmation.operation === 'reconcile' ? 'Confirm reconciliation'
               : confirmation.operation === 'rollback' ? 'Confirm rollback'
                 : confirmation.strategy === 'cutover' ? 'Pause original and activate replacement'
@@ -457,8 +559,8 @@ function RequestLibrary({ api, openCreate, select }) {
   </>;
 }
 
-export default function Authoring({ api, openNew = false, requestId, workflowId }) {
-  const { data, loading, error, refresh } = useResource(api, '/api/author?view=capabilities');
+export default function Authoring({ api, openNew = false, requestId, workflowId, sourceInstance, baseVersion, from }) {
+  const { data, loading, error, refresh } = useResource(api, openNew || requestId ? '/api/author?view=capabilities' : null);
   const capabilities = data?.capabilities;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
@@ -495,8 +597,10 @@ export default function Authoring({ api, openNew = false, requestId, workflowId 
   return <section className="hub-auto hub-auto-section" aria-label="Authoring">
     {requestId ? <RequestDetail key={requestId} id={requestId} api={api} capabilities={capabilities} back={list}
       onChanged={select} /> : openNew ? <>
-      <RequestForm key={workflowId ?? ''} workflowId={workflowId} onSubmit={create}
-        onCancel={list} busy={busy} configured={capabilities?.configured} />
+      {from ? <ReusedBrief key={from} api={api} id={from} onSubmit={create} onCancel={list} busy={busy} capabilities={capabilities}/> :
+        <RequestForm key={`${workflowId ?? ''}:${sourceInstance ?? ''}:${baseVersion ?? ''}`} workflowId={workflowId}
+        sourceInstance={sourceInstance} baseVersion={baseVersion} onSubmit={create}
+        onCancel={list} busy={busy} capabilities={capabilities} />}
       {failure && <Failure error={failure} />}
     </> : <RequestLibrary api={api} openCreate={openCreate} select={select} />}
     {(openNew || requestId) && loading && <Loading>Checking authoring runtimes…</Loading>}

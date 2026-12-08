@@ -7,6 +7,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { authorConfig } from '../hub/author/n8n.mjs';
 import { createAuthor, createAuthorRoute } from '../hub/author/service.mjs';
 import { nativeRevision } from '../hub/author/support.mjs';
+import { httpRequestEvidenceVersion } from '../hub/studio/http.mjs';
+import { invocationEvidenceVersion } from '../hub/studio/invocations.mjs';
+import { configuration as observerConfig } from '../hub/n8n/client.mjs';
 
 test('publication configuration accepts only a dedicated loopback n8n container', () => {
   const env = {
@@ -83,6 +86,167 @@ async function until(probe, accept) {
   }
   assert.fail('Timed out waiting for the authoring receipt.');
 }
+
+test('local drafting stays isolated until the exact draft is bound, retested and approved', async t => {
+  const { directory } = await setup(t);
+  const config = {
+    HUB_AUTHOR_N8N_URL: 'http://127.0.0.1:15971',
+    HUB_AUTHOR_N8N_CONTAINER: 'automation-hub-author-local-build',
+    HUB_AUTHOR_N8N_API_KEY: 'local-build-fixture',
+  };
+  const previous = Object.fromEntries(Object.keys(config).map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  process.env.HUB_AUTHOR_N8N_URL = config.HUB_AUTHOR_N8N_URL;
+  process.env.HUB_AUTHOR_N8N_CONTAINER = config.HUB_AUTHOR_N8N_CONTAINER;
+  delete process.env.HUB_AUTHOR_N8N_API_KEY;
+  let studioReady = true;
+  let attested = true;
+  let identity = 'publication';
+  let draftCalls = 0;
+  let testEvidence = isolatedEvidence;
+  let current;
+  const writes = [];
+  const { authorRoute, startAuthor } = createAuthor({
+    studioCapabilities: () => ({ configured: studioReady, reason: studioReady ? undefined : 'Docker unavailable' }),
+    createStudioDraft() { draftCalls++; return makeDraft(); },
+    testStudioDraft: () => testEvidence,
+  }, async config => {
+    if (!config) throw Object.assign(new Error('Missing publication setup.'), { status: 503, code: 'authoring_unconfigured' });
+    if (!attested) throw Object.assign(new Error('Publication engine could not be verified.'), { status: 503, code: 'authoring_unavailable' });
+    return {
+      identity, instance: publicationInstance,
+      async create(workflow) {
+        writes.push('create');
+        current = { ...workflow, id: 'new-workflow', versionId: 'native-version', active: false, activeVersionId: null };
+        return current;
+      },
+      assertDefinition: async () => current,
+      async publish(id, version) {
+        writes.push('publish');
+        assert.equal(id, current.id);
+        current = { ...current, active: true, activeVersionId: version };
+      },
+    };
+  });
+  const stop = await startAuthor({ directory });
+  try {
+    const call = (method, path = '', body, search) => authorRoute({
+      method, path: `/api/author${path}`, body, directory, query: new URLSearchParams(search), role: 'ui',
+    });
+    const capabilities = async () => (await call('GET', '', undefined, 'view=capabilities')).capabilities;
+    assert.equal((await capabilities()).studioReady, true);
+    assert.equal((await capabilities()).localDraftReady, true);
+    assert.equal((await capabilities()).publicationReady, false);
+    studioReady = false;
+    assert.equal((await capabilities()).localDraftReady, false);
+    studioReady = true;
+    const terminal = record => ['succeeded', 'failed'].includes(record.operation.state);
+    const targeted = await call('POST', '', { ...request, workflowId: 'native', build: { operationId: randomUUID() } });
+    const held = await until(() => call('GET', `/${targeted.id}`), terminal);
+    assert.equal(held.operation.error.code, 'authoring_unconfigured');
+    assert.equal(draftCalls, 0);
+    const parent = await call('POST', '', request);
+    parent.instance = identity;
+    parent.publication = { workflowId: 'published' };
+    await writeFile(join(directory, 'author', `${parent.id}.json`), JSON.stringify(parent));
+    await assert.rejects(call('POST', `/${parent.id}/repair`, { id: randomUUID(), build: { operationId: randomUUID() } }),
+      { code: 'authoring_unconfigured' });
+
+    const queued = await call('POST', '', { ...request, build: { operationId: randomUUID() } });
+    const path = `/${queued.id}`;
+    const action = (verb, body) => call('POST', `${path}/${verb}`, body);
+    const completed = () => until(() => call('GET', path), terminal);
+    const local = await completed();
+    assert.equal(local.operation.state, 'succeeded');
+    assert.equal(local.draft.publicationBound, false);
+    assert.equal(local.test.revision, local.draft.revision);
+    const localApproval = { revision: local.draft.revision, approved: true };
+    await assert.rejects(action('publish', localApproval), { code: 'publication_binding_required' });
+    const bind = { operationId: randomUUID(), bindRevision: local.draft.revision };
+    await assert.rejects(action('build', bind), { code: 'authoring_unconfigured' });
+    Object.assign(process.env, config);
+    attested = false;
+    assert.equal((await capabilities()).studioReady, true);
+    assert.equal((await capabilities()).localDraftReady, false);
+    const unavailable = await call('POST', '', request);
+    await assert.rejects(call('POST', `/${unavailable.id}/draft`), { code: 'authoring_unavailable' });
+    await assert.rejects(action('build', bind), { code: 'authoring_unavailable' });
+    attested = true;
+    assert.equal((await capabilities()).configured, true);
+    assert.equal((await capabilities()).localDraftReady, false);
+    await assert.rejects(action('stage', localApproval), { code: 'publication_binding_required' });
+    await assert.rejects(action('publish', localApproval), { code: 'publication_binding_required' });
+    assert.equal((await action('test', localApproval)).draft.publicationBound, false);
+    await action('build', { operationId: randomUUID() });
+    assert.equal((await completed()).draft.publicationBound, false);
+    await assert.rejects(action('build', { ...bind, bindRevision: 'stale' }), { status: 409 });
+    testEvidence = { ...isolatedEvidence, instanceId: publicationInstance, cases: [{ instanceId: publicationInstance }] };
+    const bound = await action('build', bind);
+    assert.equal(bound.operation.phase, 'test');
+    assert.equal(bound.test, null);
+    assert.equal(bound.draft.publicationBound, true);
+    assert.notEqual(bound.draft.revision, local.draft.revision);
+    assert.deepEqual(bound.draft.workflow, local.draft.workflow);
+    assert.equal((await action('build', bind)).operation.id, bind.operationId);
+    await assert.rejects(action('build', { operationId: bind.operationId }), { code: 'operation_id_conflict' });
+    assert.match((await completed()).operation.error.message, /separate from publication/);
+    await assert.rejects(action('publish', { revision: bound.draft.revision, approved: true }), /Run a passing isolated test/);
+    testEvidence = isolatedEvidence;
+    identity = 'different-publication';
+    const retry = await action('build', { operationId: randomUUID(), retryOf: bind.operationId });
+    assert.equal(retry.operation.draftRevision, bound.draft.revision);
+    assert.match((await completed()).operation.error.message, /different n8n publication data binding/);
+    identity = 'publication';
+    await action('build', { operationId: randomUUID(), retryOf: retry.operation.id });
+    const retested = await completed();
+    assert.equal(retested.operation.state, 'succeeded');
+    assert.equal(retested.test.revision, bound.draft.revision);
+    assert.equal(draftCalls, 2, 'Binding and retesting do not regenerate the graph');
+    await assert.rejects(action('publish', localApproval), { status: 409 });
+    await assert.rejects(action('publish', { revision: retested.draft.revision }), { code: 'approval_required' });
+    assert.deepEqual(writes, []);
+    const published = await action('publish', { revision: retested.draft.revision, approved: true });
+    assert.equal(published.publication.draftRevision, retested.draft.revision);
+    assert.deepEqual(writes, ['create', 'publish']);
+  } finally {
+    await stop();
+  }
+});
+
+test('a library revision stays bound to the selected observer, workflow and version', async t => {
+  const overrides = {
+    HUB_N8N_URL:'http://127.0.0.1:15970', HUB_N8N_API_KEY:'observer-fixture',
+    HUB_AUTHOR_N8N_URL:'http://127.0.0.1:15971', HUB_AUTHOR_N8N_API_KEY:'author-fixture',
+    HUB_AUTHOR_N8N_CONTAINER:'automation-hub-author-fixture',
+  };
+  const previous = Object.fromEntries(Object.keys(overrides).map(key => [key,process.env[key]]));
+  Object.assign(process.env,overrides);
+  t.after(() => { for (const [key,value] of Object.entries(previous)) {
+    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  } });
+  const selected = {instanceId:observerConfig(process.env).instanceId,versionId:'selected-version'};
+  const workflow = {...makeDraft().workflow,id:'shared-id',versionId:'changed-version',active:false};
+  let reads=0, drafts=0;
+  const {open} = await setup(t);
+  const {call} = open({createStudioDraft() {drafts++;return makeDraft();}},
+    {get: async () => {reads++;return workflow;}});
+  const input={...request,id:randomUUID(),workflowId:workflow.id,observedWorkflow:selected};
+  await call('POST','',input);
+  await assert.rejects(call('POST','',{...input,observedWorkflow:{...selected,versionId:'another-version'}}),{code:'request_id_conflict'});
+  await assert.rejects(call('POST',`/${input.id}/draft`),/not on the configured Studio publication engine/);
+  assert.equal(reads,0);
+  process.env.HUB_AUTHOR_N8N_URL = process.env.HUB_N8N_URL;
+  await assert.rejects(call('POST',`/${input.id}/draft`),/version changed/);
+  assert.equal(drafts,0);
+  workflow.versionId = selected.versionId;
+  const drafted = await call('POST',`/${input.id}/draft`);
+  assert.equal(drafted.status,'drafted');
+  assert.equal(drafts,1);
+});
 
 test('a detached build deduplicates both IDs and parks the exact draft and evidence for review', async t => {
   const { connect } = await setup(t);
@@ -418,4 +582,148 @@ test('restart dispatches queued builds, holds interrupted tests and paginates li
   assert.equal(drafts, 1, 'Only unstarted queued work regenerates a draft after reconnect.');
   assert.equal(JSON.parse(await readFile(join(directory, 'author', `${archived.id}.json`), 'utf8'))
     .operations[0].state, 'interrupted');
+});
+
+test('older passing HTTP evidence cannot authorize a new native publication', async t => {
+  const { open } = await setup(t);
+  const draft = makeDraft();
+  draft.workflow.nodes.push({ name: 'Send POST', type: 'n8n-nodes-base.httpRequest',
+    parameters: { method: 'POST', url: 'https://fixture.invalid/write' } });
+  let evidence = isolatedEvidence;
+  let creates = 0;
+  const { call } = open({
+    createStudioDraft: () => draft,
+    testStudioDraft: () => evidence,
+  }, {
+    create: () => {
+      creates++;
+      throw new Error('Stop after reaching native create');
+    },
+  });
+  const { id } = await call('POST', '', request);
+  const { draft: { revision } } = await call('POST', `/${id}/draft`, {});
+  await call('POST', `/${id}/test`, { revision });
+  const publish = () => call('POST', `/${id}/publish`, { revision, approved: true });
+  await assert.rejects(publish(), { status: 409, message: /verify its exact HTTP requests/ });
+  assert.equal(creates, 0);
+  // The earlier exact matcher was sufficient for a static URL with no embedded query.
+  evidence = { ...isolatedEvidence, httpRequestEvidenceVersion: 1 };
+  await call('POST', `/${id}/test`, { revision });
+  await assert.rejects(publish(), /Stop after reaching native create/);
+  assert.equal(creates, 1);
+});
+
+test('only legacy receipts for invocation-sensitive checks require a retest before publication', async t => {
+  const { open } = await setup(t);
+  const edge = node => ({ node, type: 'main', index: 0 });
+  const graph = () => {
+    const draft = makeDraft();
+    draft.workflow.connections = {
+      Start: { main: [[edge('Left'), edge('Right')]] },
+      Left: { main: [[edge('Shared')]] },
+      Right: { main: [[edge('Shared')]] },
+      Shared: { main: [[edge('After shared')]] },
+    };
+    return draft;
+  };
+  let draft = graph();
+  let evidence = isolatedEvidence;
+  let creates = 0;
+  const { call } = open({
+    createStudioDraft: () => draft,
+    testStudioDraft: () => evidence,
+  }, {
+    create: () => {
+      creates++;
+      throw new Error('Stop after reaching native create');
+    },
+  });
+  async function prepare(node) {
+    draft = { ...graph(), checks: [{ node }] };
+    const { id } = await call('POST', '', request);
+    const { draft: { revision } } = await call('POST', `/${id}/draft`, {});
+    const retest = () => call('POST', `/${id}/test`, { revision });
+    await retest();
+    return { retest, publish: () => call('POST', `/${id}/publish`, { revision, approved: true }) };
+  }
+  const repeated = await prepare('After shared');
+  await assert.rejects(repeated.publish(), { status: 409, message: /verify the asserted node invocations/ });
+  assert.equal(creates, 0);
+  const single = await prepare('Left');
+  await assert.rejects(single.publish(), /Stop after reaching native create/);
+  assert.equal(creates, 1);
+  evidence = { ...isolatedEvidence, invocationEvidenceVersion };
+  await repeated.retest();
+  await assert.rejects(repeated.publish(), /Stop after reaching native create/);
+  assert.equal(creates, 2);
+});
+
+test('pending HTTP publication can safely retest its exact draft before activation and still reconcile an attempted activation', async t => {
+  const { directory, open } = await setup(t);
+  const draft = makeDraft();
+  draft.workflow.nodes.push({
+    id: 'post', name: 'Send POST', type: 'n8n-nodes-base.httpRequest',
+    parameters: { method: 'POST', url: 'https://fixture.invalid/write?source=old' },
+  });
+  const currentEvidence = { ...isolatedEvidence, httpRequestEvidenceVersion };
+  let evidence = currentEvidence;
+  const creates = [];
+  const activations = [];
+  let replacement;
+  const lost = Object.assign(new Error('The native write response was lost.'), { status: 503, code: 'receipt_lost' });
+  const { call } = open({
+    createStudioDraft: () => draft,
+    testStudioDraft: () => evidence,
+  }, {
+    idempotencyVerified: true, credentialFingerprint: 'fixture',
+    create(workflow, key) {
+      creates.push(key);
+      replacement ??= { ...workflow, id: 'replacement', versionId: 'version', active: false, activeVersionId: null };
+      if (creates.length === 1) throw lost;
+      return replacement;
+    },
+    assertDefinition: () => structuredClone(replacement),
+    publish(id, versionId, key) {
+      activations.push(key);
+      Object.assign(replacement, { active: true, activeVersionId: versionId });
+      throw lost;
+    },
+  });
+  const { id } = await call('POST', '', request);
+  const { draft: { revision } } = await call('POST', `/${id}/draft`, {});
+  const action = (name, fields = {}) => call('POST', `/${id}/${name}`, { revision, ...fields });
+  await action('test');
+  await assert.rejects(action('publish', { approved: true }), { code: 'receipt_lost' });
+  const path = join(directory, 'author', `${id}.json`);
+  async function ageEvidence() {
+    const record = JSON.parse(await readFile(path, 'utf8'));
+    record.test.httpRequestEvidenceVersion = 1;
+    await writeFile(path, JSON.stringify(record));
+    return call('GET', `/${id}`);
+  }
+  const { recovery, evidenceRetest } = await ageEvidence();
+  const reconcile = () => action('reconcile', { approved: true, operationId: recovery.operationId });
+  assert.equal(recovery.phase, 'create');
+  assert.equal(recovery.canRetest, true);
+  assert.equal(evidenceRetest, 'http');
+  await assert.rejects(reconcile(), { status: 409, message: /verify its exact HTTP requests/ });
+  await assert.rejects(action('test', { revision: 'wrong' }), { status: 409 });
+  evidence = { ...currentEvidence, passed: false };
+  const failed = await action('test');
+  assert.equal(failed.recovery.canRetest, true);
+  assert.equal(failed.recovery.operationId, recovery.operationId);
+  assert.deepEqual([creates.length, activations.length], [1, 0]);
+  evidence = currentEvidence;
+  const retested = await action('test');
+  assert.equal(retested.test.revision, revision);
+  assert.equal(retested.recovery.canRetest, undefined);
+  assert.equal(retested.recovery.operationId, recovery.operationId);
+  await assert.rejects(reconcile(), { code: 'receipt_lost' });
+  assert.deepEqual(creates, [`${recovery.operationId}:create`, `${recovery.operationId}:create`]);
+  const attempted = await ageEvidence();
+  assert.equal(attempted.recovery.phase, 'publish');
+  assert.equal(attempted.recovery.canRetest, undefined);
+  await assert.rejects(action('test'), { status: 409 });
+  assert.equal((await reconcile()).publication.operationId, recovery.operationId);
+  assert.deepEqual(activations, [`${recovery.operationId}:publish`]);
 });

@@ -14,33 +14,44 @@ export function checkId(value, label) {
   return value;
 }
 
-export async function queueBuild(record, body, store) {
+export async function queueBuild(record, body, store, queueLock, bindTarget) {
   const id = checkId(body?.operationId, 'Build operation ID');
   const retryOf = body?.retryOf === undefined ? null : checkId(body.retryOf, 'Original operation ID');
+  const bindRevision = body?.bindRevision ?? null;
+  if (bindRevision !== null && (typeof bindRevision !== 'string' || retryOf || !bindTarget)) {
+    fail(400, 'invalid_build_binding', 'Use a separate build operation to bind the reviewed local draft.');
+  }
   const existing = record.operations?.find(candidate => candidate.id === id);
   if (existing) {
-    if (existing.retryOf !== retryOf) fail(409, 'operation_id_conflict', 'This build ID already belongs to a different command.');
+    if (existing.retryOf !== retryOf || (existing.bindRevision ?? null) !== bindRevision) {
+      fail(409, 'operation_id_conflict', 'This build ID already belongs to a different command.');
+    }
     return existing;
   }
-  if (record.pending || record.publication || record.rollback || activeOperation(currentOperation(record))) {
+  if (record.pending || record.credentialStage || record.publication || record.rollback || activeOperation(currentOperation(record))) {
     fail(409, 'build_unavailable', 'Resolve the current operation or create a repair request before starting a build.');
   }
   const prior = retryOf && record.operations?.find(candidate => candidate.id === retryOf);
   if (retryOf && !retryable.has(prior?.state)) {
     fail(409, 'build_retry_unavailable', 'Choose a failed, canceled, or interrupted build to retry.');
   }
-  if ((await store.list()).filter(entry => activeOperation(currentOperation(entry))).length >= maxOutstanding) {
-    fail(429, 'author_build_capacity', 'The build queue is full. Wait for a build to finish or cancel a queued build.');
-  }
-  const retryTest = prior?.phase === 'test' && prior.draftRevision && prior.draftRevision === record.draft?.revision;
-  const operation = {
-    id, retryOf, state: 'queued', phase: retryTest ? 'test' : 'draft',
-    draftRevision: retryTest ? prior.draftRevision : null, executionId: null,
-    createdAt: now(), startedAt: null, finishedAt: null, error: null,
-  };
-  (record.operations ??= []).push(operation);
-  await store.save(record);
-  return operation;
+  if (bindRevision !== null) await bindTarget(record, bindRevision);
+  return queueLock(async () => {
+    if ((await store.list()).filter(entry => activeOperation(currentOperation(entry))).length >= maxOutstanding) {
+      fail(429, 'author_build_capacity', 'The build queue is full. Wait for a build to finish or cancel a queued build.');
+    }
+    const testOnly = bindRevision !== null ||
+      (prior?.phase === 'test' && prior.draftRevision && prior.draftRevision === record.draft?.revision);
+    const operation = {
+      id, retryOf, state: 'queued', phase: testOnly ? 'test' : 'draft',
+      ...(bindRevision !== null && { bindRevision }),
+      draftRevision: testOnly ? record.draft.revision : null, executionId: null,
+      createdAt: now(), startedAt: null, finishedAt: null, error: null,
+    };
+    (record.operations ??= []).push(operation);
+    await store.save(record);
+    return operation;
+  });
 }
 
 export async function cancelBuild(record, body, store) {

@@ -117,7 +117,9 @@ function ItemDetail({ api, runId, id, close, onChanged }) {
     try {
       const result = await api(`${path}/${operation}`, { method: 'POST', body });
       setUpdated(result.item);
-      setNotice(localBrowserNotice(operation, result.item) ?? (result.item.revision === body.revision ? 'The item has not changed. Review its current state.'
+      const transferNotice = operation === 'transfer-resume' && result.item.status === 'queued'
+        ? 'Transfer checkpoint verified. Resume the exact run and item in n8n.' : null;
+      setNotice(transferNotice ?? localBrowserNotice(operation, result.item) ?? (result.item.revision === body.revision ? 'The item has not changed. Review its current state.'
         : operation === 'input' ? 'Answer recorded.'
           : operation === 'retry' ? 'Retry requested. n8n owns the next step.' : 'Receipt check recorded.'));
       onChanged();
@@ -147,6 +149,8 @@ function ItemDetail({ api, runId, id, close, onChanged }) {
           onClick={() => save('retry', { revision: item.revision })}>Queue retry</button>}
         {item.status === 'needs_reconciliation' && <button className="hub-button hub-button-primary" disabled={Boolean(pending || error)}
           onClick={() => save('reconcile', { revision: item.revision })}>Check durable receipt</button>}
+        {item.transferHold && <button className="hub-button" disabled={Boolean(pending || error)}
+          onClick={() => save('transfer-resume', { revision: item.revision })}>Verify checkpoint and queue continuation</button>}
         {pending && <Loading>Saving item state…</Loading>}
       </section>
       {(item.status === 'waiting_input' || item.browserSession) && !error

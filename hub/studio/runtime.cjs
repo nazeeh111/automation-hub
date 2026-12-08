@@ -96,7 +96,7 @@ function runN8n(args) {
   });
 }
 
-async function execute({ workflow, fixtureCase, boundaries }) {
+async function execute({ workflow, fixtureCase, boundaries, maxFixtureRequests, httpQueries }) {
   const { networkInterfaces } = require('node:os');
   if (Object.values(networkInterfaces()).flat().some(address => !address.internal)) {
     throw new Error('Studio test runtime has a non-loopback network interface.');
@@ -105,27 +105,56 @@ async function execute({ workflow, fixtureCase, boundaries }) {
   const fixtureByNode = new Map(fixtureCase.http.map(fixture => [fixture.node, fixture]));
   const routes = new Map();
   const requests = [];
+  let requestCaptureError = null;
   const server = http.createServer(async (request, response) => {
-    const fixture = routes.get(request.url.split('?')[0]);
+    if (requests.length >= maxFixtureRequests) {
+      requestCaptureError ??= 'The isolated HTTP request transcript exceeded its limit.';
+      response.setHeader('Connection', 'close');
+      return response.writeHead(429).end();
+    }
+    const queryStart = request.url.indexOf('?');
+    const route = routes.get(queryStart === -1 ? request.url : request.url.slice(0, queryStart));
+    const fixture = route?.fixture;
+    // Reserve the receipt on arrival, even if its body finishes out of order or cannot be read.
+    const receipt = { node: fixture?.node ?? null, method: request.method };
+    requests.push(receipt);
+    if (!fixture || request.method !== fixture.method) {
+      requestCaptureError ??= 'The isolated runtime received an unexpected HTTP route or method.';
+      response.setHeader('Connection', 'close');
+      return response.writeHead(404).end();
+    }
+    const reply = fixture.responses ? fixture.responses[route.arrivals++] : fixture;
+    if (!reply) {
+      requestCaptureError ??= `${fixture.node}: the HTTP response sequence was exhausted.`;
+      response.setHeader('Connection', 'close');
+      return response.writeHead(409).end();
+    }
     let length = 0;
     const chunks = [];
     try {
       for await (const chunk of request) {
         length += chunk.length;
-        if (length > 32_000) return request.destroy();
+        if (length > 32_000) {
+          requestCaptureError ??= 'An isolated HTTP request body exceeded its size limit.';
+          return request.destroy();
+        }
         chunks.push(chunk);
       }
-      if (requests.length >= 40) return response.writeHead(429).end();
-      if (!fixture || request.method !== fixture.method) return response.writeHead(404).end();
-      const body = Buffer.concat(chunks).toString('utf8');
-      const requestBody = body && request.headers['content-type']?.includes('application/json') ?
-        JSON.parse(body) : body;
-      const query = new URL(request.url, 'http://fixture.invalid').search;
-      requests.push({ node: fixture.node, method: request.method, body: requestBody, query });
-      response.writeHead(fixture.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(fixture.response));
+      const bytes = Buffer.concat(chunks);
+      const body = bytes.toString('utf8');
+      if (!Buffer.from(body, 'utf8').equals(bytes)) throw new Error('Request body is not UTF-8.');
+      const mediaType = request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
+      receipt.body = body && mediaType === 'application/json' ? JSON.parse(body) : body;
+      receipt.query = queryStart === -1 ? '' : request.url.slice(queryStart);
+      response.writeHead(reply.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply.response));
     } catch {
+      requestCaptureError ??= 'An isolated HTTP request could not be decoded or completely captured.';
       response.writeHead(400).end();
     }
+  });
+  server.on('clientError', (_error, socket) => {
+    requestCaptureError ??= 'The isolated runtime received an invalid HTTP request.';
+    socket.destroy();
   });
   await new Promise((resolve, reject) => {
     server.once('error', reject).listen(0, '127.0.0.1', resolve);
@@ -156,11 +185,16 @@ async function execute({ workflow, fixtureCase, boundaries }) {
         delete node.webhookId;
       } else if (boundaries.http.includes(node.name)) {
         const route = `/${randomUUID()}`;
-        routes.set(route, fixtureByNode.get(node.name));
+        routes.set(route, { fixture: fixtureByNode.get(node.name), arrivals: 0 });
         node.parameters = {
-          ...node.parameters, url: `http://127.0.0.1:${fixturePort}${route}`, authentication: 'none',
+          ...node.parameters, url: `http://127.0.0.1:${fixturePort}${route}${httpQueries[node.name]}`, authentication: 'none',
           sendHeaders: false,
-          options: { response: node.parameters.options?.response, timeout: 3000, redirect: { redirect: { followRedirects: false } } },
+          options: {
+            response: node.parameters.options?.response,
+            queryParameterArrays: node.parameters.options?.queryParameterArrays,
+            timeout: 3000,
+            redirect: { redirect: { followRedirects: false } },
+          },
         };
       }
     }
@@ -190,7 +224,7 @@ async function execute({ workflow, fixtureCase, boundaries }) {
     return {
       workflowId, executionId: executionId == null ? null : String(executionId),
       completed: executionId != null && data?.status === 'success' && !!result?.runData && !result.error,
-      runData: result?.runData ?? {}, requests,
+      runData: result?.runData ?? {}, requests, requestCaptureError,
       diagnostic: result?.error?.message?.slice(0, 500) ??
         (result ? null : signal ? 'n8n execution reached its resource or time limit.' :
           `n8n did not return execution data.${stderr ? ` ${stderr.slice(-350)}` : ''}`),
@@ -201,8 +235,8 @@ async function execute({ workflow, fixtureCase, boundaries }) {
   }
 }
 
-async function main({ operation, selected, code, workflow, fixtureCase, boundaries }) {
-  if (operation === 'run') return execute({ workflow, fixtureCase, boundaries });
+async function main({ operation, selected, code, workflow, fixtureCase, boundaries, maxFixtureRequests, httpQueries }) {
+  if (operation === 'run') return execute({ workflow, fixtureCase, boundaries, maxFixtureRequests, httpQueries });
   const nodes = inventory();
   if (operation === 'catalog') {
     return {

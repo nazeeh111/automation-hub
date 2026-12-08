@@ -95,9 +95,11 @@ async function verifyWizard() {
             authorChecks += 1;
             return { capabilities: {
               configured: authorChecks >= 3,
+              studioReady: authorChecks !== 2,
+              localDraftReady: authorChecks === 1,
               publicationReady: authorChecks >= 2,
               publicationTarget: authorChecks >= 2 ? 'fixture' : null,
-              reason: authorChecks === 1 ? 'Configure the dedicated loopback n8n publication engine.' : null,
+              publicationReason: authorChecks === 1 ? 'Configure the dedicated loopback n8n publication engine.' : null,
             } };
           },
         },
@@ -171,7 +173,8 @@ async function verifyWizard() {
     assert.equal(authorChecks, 0);
     const studio = page.getByRole('region', { name: 'Studio and publication' });
     await studio.getByRole('button', { name: 'Check authoring setup', exact: true }).click();
-    await studio.getByText('Not checked', { exact: true }).waitFor();
+    await studio.getByText('Isolated runtime verified', { exact: true }).waitFor();
+    await studio.getByText(/New requests without a workflow target can build and test locally/).waitFor();
     await studio.getByText('Configure the dedicated loopback n8n publication engine.', { exact: false }).waitFor();
     await studio.getByText('Set up the publication connection', { exact: true }).click();
     await studio.getByText('HUB_AUTHOR_N8N_API_KEY', { exact: true }).waitFor();

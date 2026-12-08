@@ -197,6 +197,7 @@ export async function startInstance() {
       async openOperator(page) {
         await page.addInitScript(token => sessionStorage.setItem('automation-hub-session', token), uiToken);
         await page.goto(hubOrigin);
+        await page.getByRole('complementary', {name:'Automation index',exact:true}).waitFor();
       },
     };
   } catch (error) {

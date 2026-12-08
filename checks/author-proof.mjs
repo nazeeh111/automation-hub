@@ -10,8 +10,9 @@ import { startHub } from '../hub/service.mjs';
 import { guardStudioContainers } from './author-docker.mjs';
 import { installResponsesFixture } from './author-responses.mjs';
 
-const fixtureCodex = process.argv.includes('--fixture-codex');
-const renderBrowser = process.argv.includes('--browser');
+const firstUse = process.argv.includes('--first-use');
+const fixtureCodex = firstUse || process.argv.includes('--fixture-codex');
+const renderBrowser = firstUse || process.argv.includes('--browser');
 const proofId = randomUUID();
 const proofRoot = resolve('.data/author-fixture');
 await mkdir(proofRoot, { recursive: true, mode: 0o700 });
@@ -21,22 +22,23 @@ const name = `automation-hub-author-proof-${proofId}`;
 const proofLabel = 'com.automation-hub.author.proof-run';
 const socket = await localDockerSocket();
 const docker = (...args) => run('docker', ['--host', socket, ...args]);
-const created = (await run('docker', [
-  '--host', socket, 'run', '-d', '--pull', 'never', '--name', name, '--label', `${proofLabel}=${proofId}`,
-  '--label', 'com.automation-hub.author.isolated=true', '-p', '127.0.0.1::5678',
-  '-e', 'N8N_SECURE_COOKIE=false', '-e', 'N8N_DIAGNOSTICS_ENABLED=false',
-  '-e', 'N8N_VERSION_NOTIFICATIONS_ENABLED=false', '-e', 'GENERIC_TIMEZONE=UTC',
-  '-e', 'N8N_USE_WORKFLOW_PUBLICATION_SERVICE=false', '-e', 'N8N_SCHEDULER_ENABLED=false',
-  '-e', 'N8N_MULTI_MAIN_SETUP_ENABLED=false', verifiedImage,
-])).trim();
-let hub, tokens, config, native, broker, studioContainers, browser;
+let created, hub, tokens, config, native, broker, studioContainers, browser;
 const evidence = {
-  proofId, publicationInstance: created,
+  proofId, publicationInstance: null,
   codex: fixtureCodex ? 'actual Codex CLI with local deterministic Responses fixture' : 'live Codex CLI',
   checks: [],
 };
 
 async function bootstrap() {
+  created = (await docker(
+    'run', '-d', '--pull', 'never', '--name', name, '--label', `${proofLabel}=${proofId}`,
+    '--label', 'com.automation-hub.author.isolated=true', '-p', '127.0.0.1::5678',
+    '-e', 'N8N_SECURE_COOKIE=false', '-e', 'N8N_DIAGNOSTICS_ENABLED=false',
+    '-e', 'N8N_VERSION_NOTIFICATIONS_ENABLED=false', '-e', 'GENERIC_TIMEZONE=UTC',
+    '-e', 'N8N_USE_WORKFLOW_PUBLICATION_SERVICE=false', '-e', 'N8N_SCHEDULER_ENABLED=false',
+    '-e', 'N8N_MULTI_MAIN_SETUP_ENABLED=false', verifiedImage,
+  )).trim();
+  evidence.publicationInstance = created;
   const [inspection] = JSON.parse(await docker('inspect', created));
   assert.equal(inspection.Id, created);
   assert.equal(inspection.Name, `/${name}`);
@@ -109,7 +111,7 @@ async function verifyTest(tested) {
   assert.equal(tested.status, 'tested', JSON.stringify(tested.test));
   assert(tested.test.executionId, 'Expected a native execution id');
   assert(tested.test.instanceId, 'Expected an isolated runtime identity');
-  assert.notEqual(tested.test.instanceId, native.instance);
+  assert.notEqual(tested.test.instanceId, native?.instance);
   const owned = await studioContainers();
   assert(tested.test.cases.every(fixture => owned.has(fixture.instanceId)),
     'All test evidence must come from uniquely labeled containers launched by this proof.');
@@ -168,14 +170,23 @@ async function submitInitialBuild() {
   const page = await browserPage();
   await page.getByRole('link', { name: 'Studio', exact: true }).click();
   await page.getByRole('button', { name: 'New request', exact: true }).click();
+  const build = page.getByRole('button', { name: 'Build and test', exact: true });
+  if (firstUse) {
+    await page.getByText(/Build and test uses local fixtures/).waitFor({ timeout: 45_000 });
+    await page.getByText('Target a workflow by ID', { exact: true }).click();
+    const target = page.getByLabel('Existing n8n workflow ID (optional)');
+    await target.fill('synthetic-workflow');
+    await build.waitFor({ state: 'hidden' });
+    await target.clear();
+  }
   await page.getByLabel('What should the workflow do?').fill(spec.request);
   await page.getByLabel('Acceptance criteria').fill(spec.criteria.join('\n'));
   const response = page.waitForResponse(response =>
     response.url() === `${hub.origin}/api/author` && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Build and test', exact: true }).click({ timeout: 45_000 });
+  await build.click({ timeout: 45_000 });
   const request = await (await response).json();
   assert(request.id);
-  await page.getByRole('heading', { name: spec.request, exact: true }).waitFor();
+  await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('request') === request.id);
   await page.getByRole('region', { name: 'Build receipts' }).waitFor();
   await page.close();
   return { request, input: { ...spec, id: request.id, build: { operationId: request.operation.id } } };
@@ -444,15 +455,7 @@ async function checkCutover(original, replacement) {
   }
 }
 
-try {
-  await bootstrap();
-  studioContainers = await guardStudioContainers(directory, proofId, socket);
-  if (fixtureCodex) broker = await installResponsesFixture(directory);
-  hub = await start();
-  tokens = Object.fromEntries(await Promise.all(['ui', 'reporter'].map(async role =>
-    [role, (await readFile(join(directory, `${role}.token`), 'utf8')).trim()])));
-  await call('GET', 'author', undefined, 403, 'reporter');
-  assert((await call('GET', 'author?view=capabilities')).capabilities.configured);
+async function verifyInitialBuild() {
   const { input, request } = await submitInitialBuild();
   assert.equal(request.operation.state, 'queued');
   const duplicate = await call('POST', 'author', input);
@@ -473,6 +476,33 @@ try {
   assert(verified.draft.untestedCriteria.some(check => check.criterion === 3));
   assert.equal(verified.operation.draftRevision, verified.draft.revision);
   assert.equal(verified.operation.executionId, verified.test.executionId);
+  return { input, request, verified };
+}
+
+async function verifyFirstUse(verified) {
+  assert.equal(verified.draft.publicationBound, false);
+  assert.equal(verified.publication, null);
+  assert.equal(verified.test.revision, verified.draft.revision);
+  assert.equal(verified.test.cases.length, 2);
+  assert.equal(verified.test.checks.length, 3);
+  const page = await browserPage();
+  await page.goto(`${hub.origin}/#automations?view=authoring&request=${verified.id}`);
+  await page.getByText('Isolated run passed', { exact: true }).waitFor();
+  await page.getByText(/This draft has no publication target/).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Publish revision' }).count(), 0);
+  await page.close();
+  const denial = await action(verified, 'publish', { revision: verified.draft.revision, approved: true }, 409);
+  assert.equal(denial.code, 'publication_binding_required');
+  evidence.checks.push({
+    check: 'rendered untargeted build and test without a publication engine',
+    requestId: verified.id, buildOperationId: verified.operation.id, engineVersion: verified.draft.validation.engineVersion,
+    publicationBound: verified.draft.publicationBound, publicationRejected: denial.code,
+    cases: verified.test.cases.map(({ name, instanceId, executionId }) => ({ name, instanceId, executionId })),
+    assertions: verified.test.checks.map(({ criterion, expected, actual }) => ({ criterion, expected, actual })),
+  });
+}
+
+async function verifyPublicationLifecycle({ input, request, verified }) {
   await reviewInBrowser(verified);
   const library = await call('GET', 'author?view=library&limit=1&q=heartbeat');
   assert.equal(library.requests[0].operation.id, input.build.operationId);
@@ -544,8 +574,34 @@ try {
   assert(feed.events.some(event => event.source === 'author' && event.status === 'published'));
   evidence.checks.push({ check: 'real scheduled execution observed healthy; approved rollback unpublishes new workflow',
     workflowId: secondPub.publication.workflowId, ...scheduled, rollbackOperationId: secondRollback.rollback.operationId });
+}
+
+try {
+  if (firstUse) {
+    for (const key of ['HUB_AUTHOR_N8N_URL', 'HUB_AUTHOR_N8N_CONTAINER', 'HUB_AUTHOR_N8N_API_KEY',
+      'HUB_N8N_URL', 'HUB_N8N_API_KEY', 'HUB_N8N_MCP_TOKEN']) delete process.env[key];
+  } else {
+    await bootstrap();
+  }
+  studioContainers = await guardStudioContainers(directory, proofId, socket);
+  if (fixtureCodex) broker = await installResponsesFixture(directory, { untargeted: firstUse });
+  hub = await start();
+  tokens = Object.fromEntries(await Promise.all(['ui', 'reporter'].map(async role =>
+    [role, (await readFile(join(directory, `${role}.token`), 'utf8')).trim()])));
+  await call('GET', 'author', undefined, 403, 'reporter');
+  const { capabilities } = await call('GET', 'author?view=capabilities');
+  if (firstUse) {
+    assert.equal(capabilities.studioReady, true);
+    assert.equal(capabilities.localDraftReady, true);
+    assert.equal(capabilities.publicationReady, false);
+  } else {
+    assert(capabilities.configured);
+  }
+  const initial = await verifyInitialBuild();
+  if (firstUse) await verifyFirstUse(initial.verified);
+  else await verifyPublicationLifecycle(initial);
   if (broker) {
-    assert.equal(broker.count(), 4, 'All four drafts must traverse the local Responses fixture through Codex.');
+    assert.equal(broker.count(), firstUse ? 1 : 4, 'Each draft must traverse the local Responses fixture through Codex.');
     evidence.codexFixtureRequests = broker.count();
   }
   await writeFile(join(directory, 'evidence.json'), `${JSON.stringify(evidence, null, 2)}\n`, { mode: 0o600 });
@@ -554,7 +610,9 @@ try {
   await browser?.close();
   await hub?.close();
   await broker?.close();
-  const [inspection] = JSON.parse(await docker('inspect', created));
-  assert.equal(inspection.Config.Labels[proofLabel], proofId);
-  await docker('rm', '-f', created);
+  if (created) {
+    const [inspection] = JSON.parse(await docker('inspect', created));
+    assert.equal(inspection.Config.Labels[proofLabel], proofId);
+    await docker('rm', '-f', created);
+  }
 }

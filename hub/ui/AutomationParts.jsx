@@ -60,6 +60,7 @@ export function useResource(api, path, pollMs = 0) {
   const [state, setState] = useState({ api, path, data: null, error: '', loading: true });
   const request = useRef(null);
   const refresh = useCallback(async ({ quiet = false } = {}) => {
+    if (path === null) return;
     if (quiet && request.current) return;
     request.current?.abort();
     const controller = new AbortController();
@@ -77,6 +78,7 @@ export function useResource(api, path, pollMs = 0) {
     }
   }, [api, path]);
   useEffect(() => {
+    if (path === null) return;
     refresh();
     window.addEventListener('online', refresh);
     const poll = pollMs ? window.setInterval(() => {
@@ -88,5 +90,6 @@ export function useResource(api, path, pollMs = 0) {
       window.removeEventListener('online', refresh);
     };
   }, [refresh, pollMs]);
+  if (path === null) return { data:null,error:'',loading:false,refresh };
   return state.api===api && state.path===path ? { ...state, refresh } : { data:null,error:'',loading:true,refresh };
 }

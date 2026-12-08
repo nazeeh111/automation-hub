@@ -10,7 +10,8 @@ import { workerStartRetry } from './start-rate.mjs';
 import {
   decode, drainOutbox, findItem, now, openLedger, publicItem, publicRun, queueEvent, transact, transition,
 } from './ledger.mjs';
-import { digest, readPolicy, validText } from './policy.mjs';
+import { digest, readPolicy, readPrivateWorkerFile, validText } from './policy.mjs';
+import { isTransfer, runTransfer, transferEffectKey } from '../transfers/worker.mjs';
 import { removeSandbox, sandboxAvailable } from './sandbox.mjs';
 import { browserInstalled, executeStep, fixtureWorkers } from './steps.mjs';
 
@@ -18,6 +19,7 @@ const prefix = '/api/workers';
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const ledgerIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const claims = new Map();
+const transferChecks = new Set();
 const stepTimeout = 12_000;
 const leaseLength = 30_000;
 const capacity = 8;
@@ -204,7 +206,7 @@ function createRun(db, body, workers) {
       return { run };
     }
     for (const [id, worker, input] of values) {
-      if (!Object.hasOwn(workers, worker) || !workers[worker].valid(JSON.parse(input))) {
+      if (!Object.hasOwn(workers, worker) || !workers[worker].valid(JSON.parse(input), body.runId, id)) {
         throw invalid(`Item ${id} needs an installed worker and valid input.`);
       }
     }
@@ -220,7 +222,9 @@ function createRun(db, body, workers) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const [id, worker, input] of values) {
-      const key = workers[worker].effect ? effectKey(body.runId, id, worker) : null;
+      const key = workers[worker].kind === 'resumable-transfer'
+        ? transferEffectKey(db.prepare("SELECT value FROM metadata WHERE key = 'outbox_id'").get().value, body.runId, id)
+        : workers[worker].effect ? effectKey(body.runId, id, worker) : null;
       const metered = workers[worker].kind === 'codex' && !!workers[worker].options;
       insert.run(body.runId, id, worker, input, workers[worker].version ?? 'fixture-v1', key, Number(metered), at);
     }
@@ -497,6 +501,51 @@ async function checkBrowserReceipt(db, folder, workers, runId, itemId, body, vie
   });
 }
 
+function verifyTransferWorker(item, worker) {
+  if (worker?.kind !== 'resumable-transfer' || worker.setup !== 'ready' || worker.version !== item.worker_version) {
+    throw error(409, 'TRANSFER_POLICY_CHANGED', 'The exact approved transfer configuration or staged file changed.');
+  }
+}
+
+async function checkTransfer(db, currentWorker, action, runId, itemId, body, viewItem) {
+  mutation(body);
+  const item = getItem(db, runId, itemId);
+  if (!exactRevision(item, body.revision)) return { item: viewItem(item) };
+  if (!isTransfer(item) || item.status !== 'needs_reconciliation') throw conflict('This transfer does not need reconciliation.');
+  const resume = action === 'transfer-resume';
+  const signal = AbortSignal.timeout(stepTimeout);
+  const guard = () => {
+    signal.throwIfAborted();
+    const current = getItem(db, runId, itemId);
+    if (current.revision !== item.revision || (resume && getRun(db, runId).canceled)) {
+      throw conflict('The exact transfer is no longer ready for this action.');
+    }
+    const worker = currentWorker(item.worker);
+    verifyTransferWorker(item, worker);
+    return worker;
+  };
+  const worker = guard();
+  let receipt;
+  try {
+    receipt = await runTransfer(item, worker, {
+      signal, guard, readPrivate: readPrivateWorkerFile, writable: false,
+    });
+  } catch (failure) {
+    if (failure.status) throw failure;
+    throw failure.code?.startsWith('TRANSFER_') ? error(409, failure.code, failure.message)
+      : error(409, 'TRANSFER_CHECK_UNCONFIRMED', 'The exact transfer checkpoint could not be verified.');
+  }
+  return transact(db, () => {
+    guard();
+    if (receipt.status === 'verified') {
+      db.prepare('INSERT OR IGNORE INTO receipts VALUES (?, ?)').run(item.effect_key, JSON.stringify(receipt));
+      return { item: viewItem(transition(db, item, 'completed', { result: receipt })) };
+    }
+    if (!resume) return { item: viewItem(item) };
+    return { item: viewItem(transition(db, item, 'queued')) };
+  });
+}
+
 async function step(db, directory, runId, itemId, body, emit, workers, held, viewItem, currentWorker) {
   mutation(body);
   const token = randomUUID();
@@ -506,6 +555,7 @@ async function step(db, directory, runId, itemId, body, emit, workers, held, vie
     if (!exactRevision(item, body.revision) || run.canceled || item.status !== 'queued') return { item };
     const worker = workers[item.worker];
     if (held(item)) return { item };
+    if (isTransfer(item)) verifyTransferWorker(item, worker);
     if (!worker || (worker.version ?? 'fixture-v1') !== item.worker_version) {
       throw conflict('This item’s installed worker definition changed. Create a new run.');
     }
@@ -517,6 +567,7 @@ async function step(db, directory, runId, itemId, body, emit, workers, held, vie
     }
     if (worker.maxStartsPerMinute !== undefined) {
       const installed = currentWorker(item.worker);
+      if (isTransfer(item)) verifyTransferWorker(item, installed);
       if (installed?.version !== worker.version) {
         throw conflict('This item’s installed worker definition changed. Create a new run.');
       }
@@ -580,11 +631,23 @@ async function step(db, directory, runId, itemId, body, emit, workers, held, vie
       throw error(409, 'CODEX_RESERVATION_INACTIVE', 'The live model reservation no longer authorizes this request.');
     }
   });
+  const guardTransfer = () => {
+    signal.throwIfAborted();
+    const current = getItem(db, runId, itemId);
+    if (current.claim !== token || current.lease_until <= Date.now() || getRun(db, runId).canceled) {
+      throw conflict('The exact transfer claim no longer authorizes this request.');
+    }
+    verifyTransferWorker(item, currentWorker(item.worker));
+  };
   let outcome;
   let status;
   try {
     await drainOutbox(db, emit);
-    const data = await executeStep({
+    const data = isTransfer(item) ? {
+      result: commitReceipt(await runTransfer(item, installedWorker, {
+        signal, guard: guardTransfer, readPrivate: readPrivateWorkerFile, writable: true,
+      })),
+    } : await executeStep({
       worker: item.worker, input: decode(item.input), answer: item.answer,
       attempt: item.attempt, effectKey: item.effect_key, checkpoint: decode(item.request),
       operationId: `${runId}/${itemId}`,
@@ -604,7 +667,7 @@ async function step(db, directory, runId, itemId, body, emit, workers, held, vie
   } catch (failure) {
     status = getItem(db, runId, itemId).effect_key ? 'needs_reconciliation'
       : !item.metered && (signal.aborted || failure.retryable) ? 'retryable' : 'failed';
-    const known = /^(SCRIPT_|BROWSER_|CODEX_|NETWORK_)/.test(failure.code ?? '');
+    const known = /^(SCRIPT_|BROWSER_|CODEX_|NETWORK_|TRANSFER_)/.test(failure.code ?? '');
     const details = item.metered && (signal.aborted || failure.retryable) ? meteredError : signal.aborted
       ? { code: 'WORKER_STEP_STOPPED', message: 'The bounded worker step was stopped.' }
       : known ? { code: failure.code, message: failure.message }
@@ -628,7 +691,7 @@ async function step(db, directory, runId, itemId, body, emit, workers, held, vie
   if (workers[item.worker].kind === 'script' && workers[item.worker].options) {
     await cleanSandboxes(db, directory, token);
   }
-  return { item: publicItem(saved) };
+  return { item: viewItem(saved) };
 }
 
 export const stopWorkers = ({ directory }) => closeBrowserSessions(directory);
@@ -664,21 +727,23 @@ export async function workerRoute({ method, path, body, directory, query, emit, 
   const localAction = remote && parts.length === 5 && items === 'items' && isId(itemId)
     && (action === 'local-transfer' && ['GET', 'POST'].includes(method) || action === 'local-result' && method === 'POST');
   const itemAction = parts.length === 5 && items === 'items' && isId(itemId)
-    && ['step', 'input', 'retry', 'reconcile', 'takeover', 'browser-resume'].includes(action) && method === 'POST';
+    && ['step', 'input', 'retry', 'reconcile', 'takeover', 'browser-resume', 'transfer-resume'].includes(action) && method === 'POST';
   if (!root && !localIdentity && !attention && !scoped && (runs !== 'runs' || (!collection && !isId(runId)
        || ![collection, run, resume, runAction, exactItem, handoff, localAction, itemAction].some(Boolean)))) throw missing();
   const runtimeOnly = resume || (collection && method === 'POST') || (itemAction && action === 'step');
   const uiOnly = runAction || handoff || localIdentity || localAction
-    || (itemAction && ['input', 'takeover', 'browser-resume'].includes(action));
+    || (itemAction && ['input', 'takeover', 'browser-resume', 'transfer-resume'].includes(action));
   if (!['ui', 'runtime'].includes(role) || (runtimeOnly && role !== 'runtime') || (uiOnly && role !== 'ui')) {
     throw error(403, 'WORKER_FORBIDDEN', 'This credential cannot perform the requested worker action.');
   }
   const policy = readPolicy(directory, { remote });
   const workers = policy.fixtures ? fixtureWorkers : policy.workers;
+  const currentWorker = id => readPolicy(directory, { remote }).workers?.[id];
   const { db, folder } = openLedger(directory, policy.fixtures);
   const held = item => remote && (workers[item.worker]?.placement === 'local-only' || Boolean(transferFor(db, item)));
   const viewItem = item => ({
     ...placementView(item, held),
+    ...(!remote && item.status === 'needs_reconciliation' && isTransfer(item) ? { transferHold: true } : {}),
     ...(!remote && role === 'ui' && item.status === 'needs_reconciliation' && decode(item.request)?.browserSession
       ? { browserSession: true } : {}),
   });
@@ -714,8 +779,19 @@ export async function workerRoute({ method, path, body, directory, query, emit, 
     }
     if (localAction) return localTransfer(db, method, action, runId, itemId, body, held, viewItem);
     if (itemAction && action === 'step') {
-      const currentWorker = id => readPolicy(directory, { remote }).workers?.[id];
       return await step(db, folder, runId, itemId, body, emit, workers, held, viewItem, currentWorker);
+    }
+    if (itemAction && (action === 'transfer-resume' ||
+        (action === 'reconcile' && isTransfer(getItem(db, runId, itemId))))) {
+      if (remote) throw missing();
+      if (role !== 'ui') throw error(403, 'WORKER_FORBIDDEN', 'Only the local operator can review a pending transfer.');
+      if (transferChecks.has(folder)) throw error(429, 'TRANSFER_CHECK_CAPACITY', 'A local transfer check is already running.');
+      transferChecks.add(folder);
+      try {
+        return await checkTransfer(db, currentWorker, action, runId, itemId, body, viewItem);
+      } finally {
+        transferChecks.delete(folder);
+      }
     }
     if (itemAction && ['takeover', 'browser-resume'].includes(action)) {
       if (remote) throw missing();

@@ -1,4 +1,6 @@
-# Verify the visualizer
+# Verify Automation Hub
+
+For workflow-specific acceptance, start with the [criteria map](automation-acceptance.md) and `npm run acceptance -- --list`. Each named group exercises a different boundary on disposable instances. Pick the groups that correspond to a workflow's inputs, permissions and external effects.
 
 Run with Node 24.14+ from this repository. The browser checks use the production build and fresh local state. Docker checks create their own disposable n8n instances and synthetic credentials; do not configure them with a personal workspace.
 

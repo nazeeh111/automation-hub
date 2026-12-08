@@ -13,6 +13,7 @@ import { startHub } from '../hub/service.mjs';
 import { authoringRecipes } from '../hub/ui/authoring-recipes.mjs';
 
 const workflowId = 'project-fixture';
+const screenshots = process.env.HUB_STUDIO_SCREENSHOTS;
 const versionId = 'project-fixture-version';
 const executionId = '101';
 const definition = {
@@ -117,17 +118,37 @@ test('Studio recipe edits, exact publication approval, and instance-bound projec
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1280, height: 840 } });
     const errors = [];
+    const capabilityReads = [];
     page.on('pageerror', error => errors.push(error.message));
+    page.on('request', request => {
+      if (request.url().endsWith('/api/author?view=capabilities')) capabilityReads.push(request.url());
+    });
     await page.goto(`${hub.origin}/#session=${token}`);
     await page.getByRole('link', { name: 'Studio', exact: true }).click();
+    await expect(page.getByRole('heading',{name:'Automation requests',exact:true})).toBeVisible();
+    assert.equal(capabilityReads.length, 0, 'Browsing saved requests must not probe Docker or publication credentials.');
     await page.getByRole('button', { name: 'New request', exact: true }).click();
 
     const selector = page.getByLabel('Recipe starter (optional)');
     const request = page.getByLabel('What should the workflow do?');
     const criteria = page.getByLabel('Acceptance criteria');
-  const existingId = page.getByLabel('Existing n8n workflow ID (optional)');
+    const existingId = page.getByLabel('Existing n8n workflow ID (optional)');
     await expect(request).toHaveValue('');
     await expect(criteria).toHaveValue('');
+    await expect(selector).toBeHidden();
+    await request.fill('When a source record changes, validate the input, deliver the approved result and retain its receipt.');
+    await criteria.fill('Retain the original source record.');
+    await page.getByText('Add a test case', {exact:true}).click();
+    await page.getByLabel('Scenario',{exact:true}).selectOption('Lost write reply');
+    await page.getByRole('button',{name:'Add to criteria'}).click();
+    await expect(criteria).toHaveValue(/^Retain the original source record\.\nIf the destination commits/);
+    await expect(page.getByRole('button',{name:'Already in criteria'})).toBeDisabled();
+    if (screenshots) {
+      await page.getByText('Add a test case',{exact:true}).click();
+      await mkdir(screenshots,{recursive:true});
+      await page.screenshot({path:join(screenshots,'studio-request.png')});
+    }
+    await page.getByText('Use a workflow recipe', {exact:true}).click();
     for (const recipe of authoringRecipes) {
       await selector.selectOption(recipe.id);
       const [download] = await Promise.all([
@@ -162,6 +183,7 @@ test('Studio recipe edits, exact publication approval, and instance-bound projec
     await request.fill(opportunity.request.replace('30 days', '10 days'));
     const modifiedCriterion = 'An eligible opportunity due exactly 10 days ahead is included.';
     await criteria.fill(modifiedCriterion);
+    await page.getByText('Target a workflow by ID',{exact:true}).click();
     await existingId.fill('existing-fixture');
     await selector.selectOption('research');
     await expect(criteria).toHaveValue(modifiedCriterion);
@@ -175,9 +197,24 @@ test('Studio recipe edits, exact publication approval, and instance-bound projec
     assert.equal(requested.workflowId, 'existing-fixture');
     assert.equal(requested.operation, null);
     assert.equal(requested.publication, null);
+    await page.getByRole('link',{name:'Reuse brief'}).click();
+    await page.reload();
+    await expect(request).toHaveValue(requested.request);
+    await expect(criteria).toHaveValue(modifiedCriterion);
+    await expect(existingId).toHaveValue('');
+    await criteria.fill('Use a different acceptance condition.');
+    await page.getByRole('button',{name:'Record request'}).click();
+    await page.getByRole('heading',{name:'Acceptance criteria'}).waitFor();
+    const copyId = new URLSearchParams(page.url().split('?')[1]).get('request');
+    assert.notEqual(copyId, requested.id);
+    const copy = await api(`author/${copyId}`);
+    assert.equal(copy.workflowId, null);
+    assert.equal(copy.operation, null);
+    assert.deepEqual((await api(`author/${requested.id}?view=brief`)), {request:requested.request,criteria:requested.criteria});
 
     await page.getByRole('button', { name: 'All requests' }).click();
     await page.getByRole('button', { name: 'New request', exact: true }).click();
+    await page.getByText('Use a workflow recipe', {exact:true}).click();
     await selector.selectOption('project-monitor');
     await page.getByRole('button', { name: 'Use starter', exact: true }).click();
     await page.getByRole('button', { name: 'Build and test', exact: true }).click();
@@ -230,6 +267,17 @@ test('Studio recipe edits, exact publication approval, and instance-bound projec
       await link.click();
       assert.equal((await read).status(), 200);
       await expect(page.getByRole('region', { name: 'Workflow diagram; scroll to pan' })).toBeVisible();
+      if (!field) {
+        await page.getByRole('link', {name:'Propose revision'}).click();
+        await expect(existingId).toHaveValue(workflowId);
+        assert.equal(await existingId.isEditable(), false);
+        await request.fill('Revise the selected graph.');
+        await criteria.fill('Leave the original intact.');
+        await page.getByRole('button',{name:'Record request'}).click();
+        await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).has('request'));
+        const saved = await api(`author/${new URLSearchParams(page.url().split('?')[1]).get('request')}`);
+        assert.deepEqual(saved.observedWorkflow, {instanceId,versionId});
+      }
       await page.goto(detailUrl);
     }
     const projectedRun = await api(`n8n/workflows/${workflowId}/executions/${executionId}`);

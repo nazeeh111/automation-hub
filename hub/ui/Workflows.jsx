@@ -313,7 +313,10 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
         </div>}
       </div>
       <div className="hub-actions">
-        {!sample && data?.observationState==='observed' && <a href={automationLink('authoring',{new:'1',workflow:id})} className="hub-button">Propose revision</a>}
+        {!sample && instanceId && workflow?.versionId && data?.observationState==='observed' &&
+          data.observations?.graph?.observationState !== 'offline' && <a
+            href={automationLink('authoring',{new:'1',workflow:id,instance:instanceId,baseVersion:workflow.versionId})}
+            className="hub-button">Propose revision</a>}
         <button className="hub-button hub-icon-button" aria-label="Refresh details" title="Refresh details"
           onClick={refresh} disabled={loading || Boolean(operation)}><Icon name="refresh" /></button>
         {external && <a href={external} target="_blank" rel="noreferrer" className="hub-button"><Icon name="external" /> Edit in n8n</a>}

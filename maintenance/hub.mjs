@@ -7,7 +7,7 @@ import { BackupError, contains, copyTree, inventory, privateDirectory, publish, 
 
 const hubDirectory = join(homedir(), 'Library', 'Application Support', 'Automation Hub Next');
 const localState = ['service-lock.sqlite', 'service-lock.sqlite-journal', 'service-lock.sqlite-shm', 'service-lock.sqlite-wal',
-  'browser-sessions'];
+  'browser-sessions', 'transfer-approvals'];
 const lsofPath = process.platform === 'linux' ? '/usr/bin/lsof' : '/usr/sbin/lsof';
 
 export class BusyHub extends BackupError {}

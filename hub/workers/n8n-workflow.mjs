@@ -7,7 +7,7 @@ export const credentialName = 'Automation Hub Worker Runtime';
 
 export function workerWorkflow({
   origin, items, resumeRunId, resumeItemIds, id = workflowId, runPrefix = `workers-${id}`,
-  pollSeconds = 65, maxPasses = 75, linkNative = true, retryLimit = 3,
+  pollSeconds = 65, maxPasses = 75, linkNative = true, retryLimit = 3, approvedRunId,
 }) {
   const target = new URL(origin);
   const local = target.protocol === 'http:' && ['127.0.0.1', 'host.docker.internal'].includes(target.hostname) && target.port;
@@ -60,7 +60,7 @@ return $input.all().map(({json: response}, index) => {
  return [{json: {runId: ${JSON.stringify(resumeRunId)}, itemIds: ${JSON.stringify(resumeItemIds)}${provider}}}];
   `.trim() : `
 const items = ${JSON.stringify(items)};
- return [{json: {runId: ${JSON.stringify(`${runPrefix}-`)} + $execution.id, items${provider}}}];
+ return [{json: {runId: ${approvedRunId ? JSON.stringify(approvedRunId) : `${JSON.stringify(`${runPrefix}-`)} + $execution.id`}, items${provider}}}];
   `.trim());
   http('Create run', [440, 0], resumeRunId && !linkNative ? 'GET' : 'POST',
     resumeRunId ? `={{ "${base}/runs/" + $json.runId + "${linkNative ? '/resume' : '?limit=1'}" }}` : `${base}/runs`,
@@ -105,6 +105,7 @@ for (const {item, startRate, rateRead} of responses) {
     continue;
   }
   if (item.status === 'failed') throw Error('Worker ' + item.id + ' failed: ' + item.error?.code);
+  if (item.transferHold) throw Error('Local transfer ' + item.id + ' requires operator review: ' + route + ' (' + item.error?.code + ')');
   if (item.status === 'completed' || item.status === 'canceled') continue;
   if (item.status === 'retryable' && item.attempt >= ${retryLimit}) throw Error('Attempt budget exhausted for ' + item.id);
   const action = {
@@ -174,12 +175,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const linkNative = args[0] !== '--unlinked';
   const [worker, text, ...ids] = linkNative ? args : args.slice(1);
   const validId = value => /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value ?? '');
-  if (!origin || !worker || (worker === '--resume' && (!validId(text) || ids.length === 0 || !ids.every(validId)))) {
-    console.error('Usage: node hub/workers/n8n-workflow.mjs HUB_ORIGIN [--unlinked] (WORKER_ID [TEXT] | --fixtures | --resume RUN_ID ITEM_ID [...])');
+  if (!origin || !worker || (worker === '--resume' && (!validId(text) || ids.length === 0 || !ids.every(validId))) ||
+      (worker === '--approved-run' && (!validId(text) || ids.length !== 2 || !validId(ids[0]) || !/^[a-z][a-z0-9_.-]{0,59}$/.test(ids[1])))) {
+    console.error('Usage: node hub/workers/n8n-workflow.mjs HUB_ORIGIN [--unlinked] (WORKER_ID [TEXT] | --fixtures | --resume RUN_ID ITEM_ID [...] | --approved-run RUN_ID ITEM_ID WORKER_ID)');
     process.exitCode = 1;
   } else {
     const options = worker === '--resume'
       ? { resumeRunId: text, resumeItemIds: [...new Set(ids)] }
+      : worker === '--approved-run' ? { approvedRunId: text, items: [{ id: ids[0], worker: ids[1], input: {} }] }
       : worker === '--fixtures' ? { items: fixtureItems(), pollSeconds: 1, maxPasses: 45 } : {
         items: [{ id: 'one', worker, input: text === undefined ? {} : { text } }],
       };

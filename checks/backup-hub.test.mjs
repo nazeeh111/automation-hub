@@ -80,6 +80,9 @@ test('a quiescent Hub snapshot restores workflow preferences and redacted n8n ob
     hub = null;
     await mkdir(join(source, 'browser-sessions'), { mode: 0o700 });
     await writeFile(join(source, 'browser-sessions', 'synthetic-cookie'), 'local account session', { mode: 0o600 });
+    const approval = join(source, 'transfer-approvals', 'transfer.example');
+    await mkdir(approval, { recursive: true, mode: 0o700 });
+    await writeFile(join(approval, 'destination.token'), 'local transfer token', { mode: 0o600 });
 
     const lease = new DatabaseSync(join(source, 'service-lock.sqlite'));
     try {
@@ -107,6 +110,7 @@ test('a quiescent Hub snapshot restores workflow preferences and redacted n8n ob
     await backupHub(source, snapshot);
     await assert.rejects(lstat(join(snapshot, 'data', 'service-lock.sqlite')), { code: 'ENOENT' });
     await assert.rejects(lstat(join(snapshot, 'data', 'browser-sessions')), { code: 'ENOENT' });
+    await assert.rejects(lstat(join(snapshot, 'data', 'transfer-approvals')), { code: 'ENOENT' });
     await restoreHub(snapshot, restored);
     await assert.rejects(restoreHub(snapshot, restored), { code: 'EEXIST' });
     assert.equal((await lstat(join(restored, 'ui.token'))).mode & 0o777, 0o600);
