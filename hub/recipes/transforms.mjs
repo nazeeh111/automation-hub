@@ -1,15 +1,15 @@
 // These snippets are shipped as readable JavaScript in each exported Code node.
-const validation = String.raw`function requiredInteger(value, name) {
+const integerRules = String.raw`function requiredInteger(value, name) {
   if (!Number.isSafeInteger(value) || value < 0) throw Error(name + ' must be a nonnegative integer.');
   return value;
-}
+}`;
 
-function requiredText(value, name) {
+const textRules = String.raw`function requiredText(value, name) {
   if (typeof value !== 'string' || !value.trim()) throw Error(name + ' must be nonempty text.');
   return value.trim();
-}
+}`;
 
-function requiredList(value, name) {
+const listRules = String.raw`function requiredList(value, name) {
   if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !item.trim())) {
     throw Error(name + ' must be a list of nonempty strings.');
   }
@@ -37,7 +37,7 @@ const links = String.raw`function readUrl(value) {
 }`;
 
 export const transforms = {
-  opportunities: [validation, dates, links, String.raw`const categories = requiredList(rules.categories, 'rules.categories');
+  opportunities: [integerRules, textRules, listRules, dates, links, String.raw`const categories = requiredList(rules.categories, 'rules.categories');
 const eligibilityTag = requiredText(rules.eligibilityTag, 'rules.eligibilityTag');
 const firstDay = asOfDay(asOf);
 const through = firstDay + requiredInteger(rules.daysAhead, 'rules.daysAhead');
@@ -66,7 +66,7 @@ for (const entry of eligible) {
 }
 return { count: Math.min(byUrl.size, limit), shortlist: [...byUrl.values()].slice(0, limit), exceptions };`],
 
-  research: [validation, dates, links, String.raw`const phrase = requiredText(rules.phrase, 'rules.phrase').toLowerCase();
+  research: [integerRules, textRules, dates, links, String.raw`const phrase = requiredText(rules.phrase, 'rules.phrase').toLowerCase();
 const newest = asOfDay(asOf);
 const oldest = newest - requiredInteger(rules.daysBack, 'rules.daysBack');
 const limit = requiredInteger(rules.limit, 'rules.limit');
@@ -93,7 +93,7 @@ for (const entry of matches) {
 }
 return { count: Math.min(byPaper.size, limit), digest: [...byPaper.values()].slice(0, limit) };`],
 
-  inbox: [validation, dates, String.raw`const tag = requiredText(rules.relationshipTag, 'rules.relationshipTag');
+  inbox: [integerRules, textRules, dates, String.raw`const tag = requiredText(rules.relationshipTag, 'rules.relationshipTag');
 const minAge = requiredInteger(rules.minAgeDays, 'rules.minAgeDays');
 const today = asOfDay(asOf);
 const byThread = new Map();
@@ -118,7 +118,7 @@ for (const { record, lastIncoming } of byThread.values()) {
 queue.sort((left, right) => left.dueDate.localeCompare(right.dueDate));
 return { count: queue.length, queue };`],
 
-  newsletters: [validation, links, String.raw`const status = requiredText(rules.approvedStatus, 'rules.approvedStatus');
+  newsletters: [integerRules, textRules, links, String.raw`const status = requiredText(rules.approvedStatus, 'rules.approvedStatus');
 const perSection = requiredInteger(rules.perSection, 'rules.perSection');
 if (!rules.sections || typeof rules.sections !== 'object' || Array.isArray(rules.sections)) {
   throw Error('rules.sections must map topic keys to headings.');
@@ -158,7 +158,7 @@ for (const { heading, entries } of sections.values()) {
 }
 return { status: count ? 'draft' : 'no_content', count, markdown: blocks.join('\n\n'), review };`],
 
-  ideas: [validation, links, String.raw`if (!Array.isArray(rules.routes)) throw Error('rules.routes must be an ordered list.');
+  ideas: [textRules, listRules, links, String.raw`if (!Array.isArray(rules.routes)) throw Error('rules.routes must be an ordered list.');
 const routes = rules.routes.map(route => ({
   tag: requiredText(route?.tag, 'route.tag'), group: requiredText(route?.group, 'route.group'),
 }));
@@ -195,7 +195,7 @@ for (const [index, record] of records.entries()) {
 }
 return { count: seen.size, groups: Object.fromEntries(groups), exceptions };`],
 
-  'project-monitor': [validation, dates, String.raw`const completedStates = requiredList(rules.completedStates, 'rules.completedStates');
+  'project-monitor': [integerRules, listRules, dates, String.raw`const completedStates = requiredList(rules.completedStates, 'rules.completedStates');
 const blockedStates = requiredList(rules.blockedStates, 'rules.blockedStates');
 const staleDays = requiredInteger(rules.staleDays, 'rules.staleDays');
 const today = asOfDay(asOf);

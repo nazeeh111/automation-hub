@@ -374,12 +374,13 @@ async function completePublication(record, native, store, recovering = false) {
     current = await readReplacement(record, native, operation);
     if (operation.phase === 'pause-original') {
       if (!inactive(current)) conflict('The replacement became active before cutover. Inspect both workflows in n8n.');
-      await pauseOriginal(native, operation, record.base.revision, verifyReplay);
+      await pauseOriginal(native, operation, record.base.revision, verifyReplay, recovering);
     }
     if (!inactive(await readOriginal(native, operation.original))) {
       conflict('The original is active. Restore it or inspect both workflows in n8n before continuing.');
     }
   }
+  // Even a matching active read cannot acknowledge the exact in-flight request.
   const settlingPublish = operation.original && operation.phase === 'publish' && operation.publishAcknowledged !== true;
   if (settlingPublish || !(operation.phase === 'publish' && current.active && current.activeVersionId === current.versionId)) {
     if (!settlingPublish && (current.active || current.activeVersionId)) {

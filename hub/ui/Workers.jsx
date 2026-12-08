@@ -68,7 +68,6 @@ export function Handoff({ api, path, busy, save }) {
     const answer = new FormData(event.currentTarget).get('answer').trim();
     save('input', { revision: data.revision, requestId: data.request.id, answer });
   }}>
-    <h3>Operator input required</h3>
     {data.request.screen && <div className="hub-checkpoint">
       <strong>{data.request.screen.title}</strong>
       <p>{data.request.screen.text}</p>
@@ -76,7 +75,7 @@ export function Handoff({ api, path, busy, save }) {
     </div>}
     <label>{data.request.prompt}<textarea name="answer" required rows={3} maxLength={500} disabled={busy} /></label>
     <button className="hub-button hub-button-primary" disabled={busy}>Record answer</button>
-    <p className="hub-muted">n8n resumes the worker after your answer is recorded.</p>
+    <p className="hub-muted">Your answer queues this item for its next n8n step.</p>
   </form>;
 }
 
@@ -103,6 +102,8 @@ function ItemDetail({ api, runId, id, close, onChanged }) {
   const heading = useRef(null);
   useEffect(() => { heading.current?.focus(); }, []);
   const item = updated && (!data || updated.revision >= data.item.revision) ? updated : data?.item;
+  const title = item?.status === 'waiting_input' ? (item.request?.kind === 'browser' ? 'Review browser checkpoint' : 'Review requested input') :
+    ({ needs_reconciliation: 'Verify a pending write', failed: 'Worker step failed', completed: 'Completed worker item' }[item?.status] ?? 'Worker item');
 
   async function save(operation, body) {
     if (pending) return;
@@ -133,15 +134,14 @@ function ItemDetail({ api, runId, id, close, onChanged }) {
 
   return <div className="hub-detail-stack">
     <div><button className="hub-button hub-button-plain" onClick={close} disabled={Boolean(pending)}><Icon name="back" /> Back to worker run</button>
-      <h1 className="hub-desk-title" ref={heading} tabIndex={-1}>Worker item: {id}</h1></div>
+      <h1 className="hub-desk-title" ref={heading} tabIndex={-1}>{title}</h1></div>
     {loading && !item && <Loading>Loading worker item…</Loading>}
     {error && <Failure error={error} retry={refresh} />}
     {failure && <Failure error={failure} />}
     {notice && <p className="hub-notice" role="status">{notice}</p>}
     {item && <>
       <section className="hub-evidence">
-        <h3>Item state</h3>
-        <div className="hub-evidence-meta"><Status value={item.status} /><Timestamp value={item.updatedAt} /></div>
+        <div className="hub-evidence-meta"><Status value={item.status} /><span>{item.worker}</span><Timestamp value={item.updatedAt} /></div>
         {item.error && <p className="hub-item-error">{item.error.message}</p>}
         {item.status === 'retryable' && <button className="hub-button hub-button-primary" disabled={Boolean(pending || error)}
           onClick={() => save('retry', { revision: item.revision })}>Queue retry</button>}
@@ -154,6 +154,7 @@ function ItemDetail({ api, runId, id, close, onChanged }) {
       <WorkerResult result={item.result} />
       <details className="hub-disclosure"><summary>Worker details</summary>
         <dl className="hub-facts">
+          <div><dt>Run / item</dt><dd><code>{runId} / {id}</code></dd></div>
           <div><dt>Worker</dt><dd><code>{item.worker}</code></dd></div>
           <div><dt>Attempts</dt><dd>{item.attempt}</dd></div>
           <div><dt>Revision</dt><dd>{item.revision}</dd></div>
@@ -166,7 +167,7 @@ function ItemDetail({ api, runId, id, close, onChanged }) {
 function RunDetail({ api, id, selected, close, onChanged }) {
   const pager = useCursor();
   const path = runPath(id);
-  const { data, loading, error, refresh } = useResource(api, pagePath(path, pager.after));
+  const { data, loading, error, refresh } = useResource(api, pagePath(path, pager.after), selected ? 0 : 5_000);
   const [confirmation, setConfirmation] = useState(null);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState('');
@@ -249,7 +250,7 @@ function RunDetail({ api, id, selected, close, onChanged }) {
 
 export default function Workers({ api, runId, itemId }) {
   const pager = useCursor();
-  const { data, loading, error, refresh } = useResource(api, pagePath(runsPath, pager.after));
+  const { data, loading, error, refresh } = useResource(api, pagePath(runsPath, pager.after), runId ? 0 : 5_000);
   const workers = useResource(api, '/api/workers/catalog');
   const runs = data?.runs ?? [];
   if (runId) return <RunDetail key={runId} api={api} id={runId} selected={itemId}

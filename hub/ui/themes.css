@@ -92,19 +92,6 @@ html:root {
 }
 .viz-run-list a:hover { background-color: var(--hub-raised); }
 
-.viz-cover {
-  color: var(--hub-text);
-  background-color: var(--hub-canvas);
-  border: 1px solid var(--hub-line);
-}
-.viz-cover-caption { border-color: var(--hub-line); }
-.viz-cover-caption small { color: var(--hub-muted); }
-.viz-cover-caption .hub-icon { color: var(--hub-accent); }
-.viz-cover-art > svg > rect { fill: var(--hub-canvas); }
-.viz-cover-art > svg > path { stroke: var(--hub-wire); }
-.viz-cover-art > svg > g > rect { fill: var(--hub-node); stroke: var(--hub-control); }
-.viz-cover-art > svg > g > path { stroke: var(--hub-secondary); }
-.viz-cover-art > svg > g > circle { fill: var(--hub-wire); }
 
 .hub-signed-out h1, .hub-desk-heading h1, .hub-desk-title {
   font-weight: 600;

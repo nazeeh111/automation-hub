@@ -95,9 +95,9 @@ export default function Automations({api,route}) {
     <main ref={main} className="hub-sheet" id="hub-main" tabIndex="-1">
       <header className="hub-desk-top">
         <a className="hub-desk-back" href={sample?'#automations?source=sample&view=library':automationLink()}><Icon name="back"/> Workflows</a>
-        <span className={`hub-desk-label${sample?' viz-sample-label':''}`}><Icon name="device"/>{sample?'Recorded sample':'Local observer'}</span>
+        <span className={`hub-desk-label${sample?' viz-sample-label':''}`}><Icon name="device"/>{sample?'Recorded sample':'n8n workspace'}</span>
         <div className="hub-desk-tools">
-          {sample && <a href={automationLink(null,{source:'live'})}>Back to live</a>}
+          {sample && <a className="viz-return-live" href={automationLink(null,{source:'live'})}>Back to live</a>}
           <label className="hub-theme"><Icon name="appearance"/><select aria-label="Appearance" value={pref.theme} onChange={e=>change({theme:e.target.value})}>
             <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
         </div>

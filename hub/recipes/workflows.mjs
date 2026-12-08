@@ -67,7 +67,7 @@ export function recipeWorkflow(id, overrides = {}) {
   const ruleSettings = overrides.rules ?? rules;
   const json = value => JSON.stringify(value, null, 2);
   const jsCode = `// The rule transform receives one batch (records, rules, and asOf when needed).
-const { asOf, rules, records = [] } = $json;
+const { ${Object.hasOwn(fixture, 'asOf') ? 'asOf, ' : ''}rules, records = [] } = $json;
 if (!Array.isArray(records)) throw Error('Supply records as an array in one input item.');
 if (!rules || typeof rules !== 'object' || Array.isArray(rules)) throw Error('Supply rules from Edit rules.');
 

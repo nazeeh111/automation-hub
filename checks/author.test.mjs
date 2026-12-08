@@ -256,7 +256,13 @@ test('cutover withholds reverse while native publish is processing and monitors 
       workflows.set('replacement', { ...workflow, id: 'replacement', versionId: 'replacement-version', active: false, activeVersionId: null });
       return get('replacement');
     },
-    async unpublish(id, key) { writes.push({ id, key }); updateActivity(id, null); },
+    async unpublish(id, key) {
+      const repeated = writes.some(write => write.key === key);
+      writes.push({ id, key });
+      if (repeated) return;
+      updateActivity(id, null);
+      if (id === target.id) throw Object.assign(new Error('Lost pause acknowledgement.'), { status: 503 });
+    },
     async publish(id, version, key) {
       writes.push({ id, key });
       if (id === target.id) {
@@ -276,6 +282,13 @@ test('cutover withholds reverse while native publish is processing and monitors 
   const { draft } = await command('draft');
   await command('test', { revision: draft.revision });
   await assert.rejects(command('publish', { revision: draft.revision, approved: true, strategy: 'cutover' }), { status: 503 });
+  const paused = (await call('GET', `/${id}`)).recovery;
+  assert.equal(paused.phase, 'pause-original');
+  await assert.rejects(command('reconcile', {
+    operationId: paused.operationId, revision: paused.revision, approved: true,
+  }), { status: 503 });
+  assert.deepEqual(writes.filter(write => write.id === target.id).map(write => write.key),
+    Array(2).fill(`${paused.operationId}:pause-original`));
   const { recovery } = await call('GET', `/${id}`);
   const resume = { operationId: recovery.operationId, revision: recovery.revision, approved: true };
   const restore = { ...resume, restoreOriginal: true };

@@ -1,10 +1,10 @@
 {
   "status": "passed",
-  "fixtureRun": "37afb4e6-5d82-48d0-a2fd-ed09a58067c2",
+  "fixtureRun": "ad4804ad-aedb-49fc-94cc-87d31d96992c",
   "date": "2026-12-08",
   "command": "node checks/author-proof.mjs --fixture-codex --browser",
   "prerequisite": "npm run build",
-  "sourceReceiptSha256": "7288427d1b9322e42627f2da7b06d291012606f69e141f062613bd07ffc0b80e",
+  "sourceReceiptSha256": "e68a0f781120edad17ad89bc8013af2241ed0b5eedd27fb0276a935d0c8c8b03",
   "runtime": {
     "n8n": "2.49.8",
     "publication": "disposable single-main loopback n8n with fresh state and synchronous trigger teardown",
@@ -24,12 +24,12 @@
   "cutover": {
     "status": "passed",
     "original": {
-      "workflowId": "ASuHt0yRgKWpYsB3",
-      "versionId": "18d00556-62ef-4367-a159-e28f614e626f"
+      "workflowId": "HoSEgdlYDAh4n9EO",
+      "versionId": "9f7cb3fe-676b-42fa-8288-ee5c6f1e0379"
     },
     "replacement": {
-      "workflowId": "Jhw0R6Gg3j761Bm0",
-      "versionId": "95b13c51-35cf-43e8-b627-3ecbcca0faf1"
+      "workflowId": "Y80KrS4d9fJPT0v3",
+      "versionId": "e2ae8812-a075-4c56-87eb-4a7d9337ab76"
     },
     "nativeReadbacks": [
       { "step": "pause-original", "originalActive": false, "replacementActive": false },
@@ -38,15 +38,28 @@
       { "step": "restore-original", "originalActive": true, "replacementActive": false }
     ],
     "scheduledRuns": [
-      { "phase": "before cutover", "workflow": "original", "executionId": "8", "triggerTimestamp": "2026-12-08T18:06:15.002+00:00" },
-      { "phase": "after cutover", "workflow": "replacement", "executionId": "10", "triggerTimestamp": "2026-12-08T18:06:25.002+00:00" },
-      { "phase": "after rollback", "workflow": "original", "executionId": "11", "triggerTimestamp": "2026-12-08T18:06:30.004+00:00" }
-    ]
+      { "phase": "before cutover", "workflow": "original", "executionId": "9", "triggerTimestamp": "2026-12-08T18:12:30.001+00:00" },
+      { "phase": "after cutover", "workflow": "replacement", "executionId": "10", "triggerTimestamp": "2026-12-08T18:12:40.003+00:00" },
+      { "phase": "after rollback", "workflow": "original", "executionId": "11", "triggerTimestamp": "2026-12-08T18:12:45.002+00:00" }
+    ],
+    "delayedPublish": {
+      "restoreWithheldBeforeAndAfterNativeCompletion": true,
+      "sameKeyAttempts": 4
+    },
+    "originalMonitorState": "inactive"
   },
   "separateScheduledRun": {
-    "executionId": "26",
-    "triggerTimestamp": "2026-12-08T18:07:45.002+00:00",
+    "executionId": "20",
+    "triggerTimestamp": "2026-12-08T18:13:25.002+00:00",
     "result": "Observed healthy; approved rollback then unpublished the workflow."
+  },
+  "reviewRegressionChecks": {
+    "status": "passed",
+    "command": "node --test checks/author.test.mjs",
+    "verified": [
+      "A forward publish timed out before native completion. Restoration was refused when both workflows read inactive and again after delayed native completion, until the exact publication key was acknowledged.",
+      "A successful replacement was reported as drifted when the original was reactivated or edited. Rollback refused the edited original."
+    ]
   },
   "liveCodex": {
     "status": "blocked",

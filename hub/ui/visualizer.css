@@ -26,6 +26,7 @@
 .viz-snapshot-select{display:inline-flex;gap:8px;align-items:center;font-size:12px;color:var(--hub-muted);max-width:100%}
 .viz-snapshot-select select{max-width:min(290px,58vw);min-height:32px;padding:4px 8px;background:var(--hub-surface);color:var(--hub-text);border:1px solid var(--hub-control);border-radius:5px}
 .viz-sample-label{display:inline-flex}
+@media(min-width:960px){[data-index-collapsed=false] .viz-return-live{display:none}}
 .viz-run-brief{border-block:1px solid var(--hub-line);padding:12px 0;color:var(--hub-text)}
 .viz-run-facts{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(2,minmax(0,1fr));gap:16px}
 .viz-run-facts>div{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px;overflow-wrap:anywhere}
@@ -49,12 +50,6 @@
   .viz-compact-rail a,.viz-compact-rail button{display:grid;place-items:center;width:36px;height:36px;background:transparent;color:var(--hub-rail-ink);border:0;border-radius:5px}
   .viz-compact-rail :is(a,button):hover{background:var(--hub-rail-selected)}}
 @media(max-width:959px){.hub-desk-top .viz-sample-label{display:inline-flex;font-size:12px}.viz-sample-label .hub-icon{display:none}.hub-desk-tools{gap:6px}.hub-theme .hub-icon{display:none}}
-.viz-cover{display:block;overflow:hidden;text-decoration:none;background:#172925;color:#eef4ee;border-radius:9px;margin-block:8px 16px}
-.viz-cover-art{height:clamp(180px,25vh,290px);padding:20px 22px 4px;color:#a8c3b9}
-.viz-cover svg{width:100%;height:100%}
-.viz-cover-caption{border-top:1px solid #40504a;margin:12px 20px 0;padding:14px 0 18px;display:flex;align-items:center;justify-content:space-between}
-.viz-cover-caption span{display:grid;gap:3px}.viz-cover-caption strong{font-size:20px;font-weight:550}
-.viz-cover-caption small{color:#bfd2c6}.viz-cover-caption .hub-icon{width:24px;height:24px}
 .hub-desk-top{padding-inline:clamp(18px,2vw,36px)}.hub-content{padding:22px clamp(18px,2vw,36px) 36px}
 @media(min-width:960px){
   .hub-book[data-index-collapsed=true]{grid-template-columns:58px minmax(0,1fr)}

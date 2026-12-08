@@ -56,9 +56,9 @@ function RequestForm({ busy, configured, onSubmit, onCancel, workflowId }) {
       <details className="hub-disclosure">
         <summary>Export from the terminal</summary>
         <p>Run from the project directory:</p>
-        <code>node hub/recipes/materialize.mjs {recipe.id} &gt; {recipeFilename(recipe.id)}</code>
+        <code className="hub-request-text">node hub/recipes/materialize.mjs {recipe.id} &gt; {recipeFilename(recipe.id)}</code>
         <p>For the installed Mac app:</p>
-        <code>node "$HOME/Applications/Automation Hub Next.app/Contents/Resources/hub/recipes/materialize.mjs" {recipe.id} &gt; {recipeFilename(recipe.id)}</code>
+        <code className="hub-request-text">node "$HOME/Applications/Automation Hub Next.app/Contents/Resources/hub/recipes/materialize.mjs" {recipe.id} &gt; {recipeFilename(recipe.id)}</code>
       </details>
     </>}
     <label>What should the workflow do?

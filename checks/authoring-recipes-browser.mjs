@@ -1,5 +1,6 @@
 // Run after npm run build. All publisher, Studio, and project data are fixtures.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
@@ -124,15 +125,34 @@ test('Studio recipe edits, exact publication approval, and instance-bound projec
     const selector = page.getByLabel('Recipe starter (optional)');
     const request = page.getByLabel('What should the workflow do?');
     const criteria = page.getByLabel('Acceptance criteria');
-    const existingId = page.getByLabel('Existing n8n workflow ID (optional)');
+  const existingId = page.getByLabel('Existing n8n workflow ID (optional)');
     await expect(request).toHaveValue('');
     await expect(criteria).toHaveValue('');
     for (const recipe of authoringRecipes) {
       await selector.selectOption(recipe.id);
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByRole('link', { name: 'Download inactive workflow', exact: true }).click(),
+      ]);
+      const filename = `hub-recipe-${recipe.id}.json`;
+      assert.equal(download.suggestedFilename(), filename);
+      const path = join(directory, filename);
+      await download.saveAs(path);
+      const downloaded = JSON.parse(await readFile(path, 'utf8'));
+      const terminal = JSON.parse(execFileSync(process.execPath, ['hub/recipes/materialize.mjs', recipe.id], { encoding: 'utf8' }));
+      assert.deepEqual(downloaded, terminal);
+      assert.equal(downloaded.active, false);
+      assert.equal(Object.hasOwn(downloaded, 'id'), false);
       await page.getByRole('button', { name: /Use starter|Replace request and criteria/ }).click();
       await expect(request).toHaveValue(recipe.request);
       await expect(criteria).toHaveValue(recipe.criteria.join('\n'));
     }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByText('Export from the terminal', { exact: true }).click();
+    await expect(page.getByText(/Resources\/hub\/recipes\/materialize\.mjs.*project-monitor/)).toBeVisible();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.getByText('Export from the terminal', { exact: true }).click();
+    await page.setViewportSize({ width: 1280, height: 840 });
     assert.deepEqual((await api('author?view=library')).requests, [], 'Applying starters creates no request.');
     assert.deepEqual(writes, []);
 

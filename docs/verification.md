@@ -24,7 +24,7 @@ node checks/n8n-live.mjs --screenshots
 | Replay and roles | A reporter replays deduplicated events after restart; cursor and feed identity checks reject invalid checkpoints. Reporter credentials cannot read workflow data or change favorites. |
 | Verified restore | Restore to a fresh private directory or volume, then read back authenticated Hub state and verify native workflow data and credential decryption in an isolated n8n instance. |
 | macOS lifecycle | The native window opens the authenticated canvas. Close and reopen it; the observer must still have the same PID. [Native verification](../mac/README.md). |
-| Studio authoring | `node checks/author-proof.mjs --fixture-codex --browser` proves draft, diff, native tests, explicit cutover and rollback on a disposable n8n instance. Native scheduled runs identify the original, replacement and restored original; lost pause and stop replies reconcile without repeating the writes. [Verified receipt](evidence/authoring.json). |
+| Studio authoring | `node checks/author-proof.mjs --fixture-codex --browser` proves draft, diff, native tests, explicit cutover and rollback on a disposable n8n instance. Native scheduled runs identify the original, replacement and restored original. `node --test checks/author.test.mjs` also checks that delayed replacement activation blocks restoration until acknowledged, and that an edited or reactivated original reports drift. [Verified receipt](evidence/authoring.json). |
 | Mixed batch | [`node checks/batch/run.mjs`](../checks/batch/README.md) runs 320 synthetic inputs on Docker n8n with a Hub restart, human answers in Chromium, partial failure, selective retry and cancellation. Compare n8n's execution status with [the item receipt](../checks/batch/evidence.json). |
 
 Native screenshots and graph captures use a synthetic workflow or an explicitly labeled recording. Connecting a user's live instance requires their n8n owner setup and authorization.
@@ -35,7 +35,7 @@ The live Codex CLI attempt used the existing ChatGPT login and stopped in drafti
 
 ### Observed on the development Mac
 
-- External creation appeared in **14.6 s**, publication/version change in **13.3 s**, tag assignment in **14.6 s**, and the external run in **11.0 s**, without a manual refresh. These are observations from one rehearsal, not latency guarantees. [Actual workflow](screenshots/n8n-workflow-live.png) · [actual executed version](screenshots/n8n-execution-live.png).
+- [Observed workflow](screenshots/n8n-workflow-live.png) · [its executed version](screenshots/n8n-execution-live.png), captured from a disposable Docker instance.
 - The 320-item mixed batch ended **319 completed, one deliberate failure**. Reopening the same run retained the eight previously completed items; reconciliation retried only the write proven absent.
 - Regressions from independent review include a rejected graph incorrectly authorizing preview fields, a stale waiting row superseded by a terminal result, and partial history reads destroying prior observations. Reproduce with `node --test checks/telemetry-review.test.mjs`.
 - `node checks/graph-browser.mjs` verifies recorded transfers, node selection and the attempt timeline, a 360-node graph, keyboard controls and responsive layouts. The adjacent snapshot selector switches current, executed and historical graphs without substituting one for another.
@@ -49,3 +49,16 @@ The live Codex CLI attempt used the existing ChatGPT login and stopped in drafti
 - In [the application and document journey](evidence/worker-journeys.json), a private loopback test site accepted the approved application and deliberately dropped its reply. The next step read receipt `aeef2c5a-dd41-4cc4-91e6-3d72179f29b1` without submitting again. The separately approved document matched the preview’s SHA-256. Each continuation verified its own native execution and version. Reproduce with `node checks/workers-journeys.mjs`.
 - `node checks/remote-rehearsal.mjs` exercises TLS, a disconnected local Hub, a native n8n timer and a local-only item that can resume on reconnect. The [deployment guide](../hub/remote/README.md) distinguishes this container rehearsal from a second physical host.
 - `node --test checks/grokbot.test.mjs` exercises authenticated outbound reporting to a real loopback receiver, including a lost acknowledgement and restart/replay. Production Grokbot delivery requires the [receiving adapter and its credential](reporting.md).
+- The [browser-session check](../hub/workers/browser-session/README.md#reproduce) uses the production worker with a disposable account. It exercises the visible login/MFA handoff, same-account session reuse, approved file uploads and downloads, standing permissions, receipt mismatch, and reconciliation after a lost reply. It does not access a personal browser profile.
+- [Application checkpoint](screenshots/application-checkpoint.png): the operator saw the retained statement and the exact test-site approval before submission. [Runnable Studio recipes](studio-recipes.md) includes reproduction steps for the six native exports and their edge cases.
+- The full local service run passed **70 tests, zero skipped** with `HUB_CHECK_N8N_UPGRADE=1 HUB_STUDIO_PROOF=1 HUB_WORKER_CODEX_EXECUTABLE="$(command -v codex)" npm test`. The Codex transport check uses a local response fixture.
+
+### Checks requiring the operator's environment
+
+| Check | Required input and acceptance |
+| --- | --- |
+| Live Studio generation | Once the existing Codex login has quota, run `node checks/author-proof.mjs --browser`. A pass requires a real model-generated draft, passing isolated native executions, and the approved disposable publication. The deterministic-response run does not satisfy this check. |
+| Connect personal n8n | In **Connection settings**, verify an owner-provisioned read key for the intended instance. Compare a known workflow and its executed version in both Hub and n8n. To exercise controls, separately grant the particular operation and use an approved test workflow. |
+| Unattended remote host | Supply the always-on host, trusted TLS name/certificate and its n8n runtime credential. With the Mac disconnected, let an approved native schedule fire there; confirm the native execution, retained worker receipt and reporter acknowledgement before reconnecting. |
+| Production Grokbot | Supply a receiver implementing the acknowledgement contract, its dedicated bearer and the names/links approved for that audience. Confirm the receiver retained the delivery key once across disconnect and replay. |
+| Real account browser actions | Install an origin/account-specific worker definition and approved file or destination, then complete login/MFA in its dedicated window. Verify a site-issued receipt before treating a write as complete. The included loopback submission already exercises this contract without an employer account. |

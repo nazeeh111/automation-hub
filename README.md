@@ -22,8 +22,14 @@ The installer places **Automation Hub Next** in `~/Applications`. The local obse
 - **Inspect a run:** find a workflow by purpose, favorite or status. Its summary separates the n8n outcome, terminal-node output and linked worker checkpoints. Select a node or recorded attempt for the evidence. Large graphs have a **Jump to node** control that restores readable scale. Choose **Published workflow** or an individual execution in **Snapshot** to inspect that exact graph.
 - **Build an automation:** choose **Add automation** and record the trigger, desired result and success criteria. [Studio](hub/studio/README.md) uses Codex and the installed n8n SDK to generate a draft. Review the diff, fixture substitutions and native execution evidence before authorizing that exact version for publication. [Authoring, repair and rollback](hub/author/CONTRACT.md).
 - **Resolve a handoff:** **Needs you** opens the exact blocked item. Inspect the receipt before retrying an uncertain action. In the [320-item rehearsal](checks/batch/evidence.json), both n8n executions succeeded while one item deliberately failed. Eight completed items survived cancellation without rerunning.
-- **Start with a recipe:** choose an editable Studio starter for opportunities, research, inbox follow-up, newsletters, saved ideas or project monitoring. A starter fills in the request and checks; it does not create or activate a workflow.
+- **Start with a recipe:** choose opportunities, research, inbox follow-up, newsletters, saved ideas or project monitoring. Fill in a Studio request or [export the runnable native workflow](docs/studio-recipes.md). Each export starts inactive, with editable inputs and rules.
 - **Report to Grokbot:** configure the [outbound reporting bridge](docs/reporting.md) with a read-only feed and a receiver that acknowledges delivery keys. For unattended operation, see [remote workers over TLS](hub/remote/README.md).
+
+## Give an agent an outcome
+
+In **Add automation**, try: “Every weekday at 09:00 America/New_York, check my project tracker for overdue open tasks. Put their links in a review list. Don’t change the tracker.” Add a check such as “One overdue open task and one closed task produce exactly one review item, linked to the open task.” Set the source and bind its credential in n8n. Review the draft’s substitutions and timing before approving the tested revision.
+
+For agents working directly with n8n, use the [project-local MCP and official skills setup](engine/README.md#optional-use-codex-or-opencode-with-native-n8n-mcp). The Hub observes those native edits and runs too. A custom workflow can use any integration available in your n8n editor; Studio’s isolated test runner supports a narrower [set of nodes and fixtures](hub/studio/README.md#read-the-test-evidence). Uncovered behavior stays explicit at review.
 
 ## Details
 

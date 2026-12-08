@@ -183,7 +183,7 @@ async function proof() {
     await inbox.getByText(`${runId} / api-recorded: Matching receipt found.`, { exact: true }).waitFor();
     async function answerFromInbox(id, checkpoint, value, expectedText) {
       await inbox.getByRole('link').filter({ hasText: `${runId} / ${id}` }).click();
-      await page.getByRole('heading', { name: `Worker item: ${id}`, exact: true }).waitFor();
+      await page.getByRole('heading', { name: checkpoint.request.kind === 'browser' ? 'Review browser checkpoint' : 'Review requested input', exact: true }).waitFor();
       assert.equal(new URL(page.url()).hash, workerLink(runId, id));
       if (expectedText) await page.getByText(expectedText, { exact: true }).waitFor();
       await page.getByRole('textbox', { name: checkpoint.request.prompt, exact: true }).fill(value);
@@ -309,7 +309,7 @@ async function proof() {
     assert.deepEqual((await scope()).runs.map(run => [run.id, run.participation]), [[runId, ['origin', 'resume']]]);
     const failedItemLink = workerLink(runId, 'cli-failure');
     await page.goto(`${instance.hubOrigin}/${failedItemLink}`);
-    await page.getByRole('heading', { name: 'Worker item: cli-failure', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Worker step failed', exact: true }).waitFor();
     await page.getByText(failure.error.message, { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Queue retry', exact: true }).count(), 0);
 

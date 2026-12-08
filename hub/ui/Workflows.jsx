@@ -1,11 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import ConnectN8n from '../connect/ConnectN8n.jsx';
 import Icon from './Icon.jsx';
 import WorkflowGraph from './WorkflowGraph.jsx';
-import RecordingCover from './RecordingCover.jsx';
 import BatchProgress from './BatchProgress.jsx';
 import RunBrief from './RunBrief.jsx';
-import { Empty, Failure, label, Loading, safeLink, Status, Timestamp, useResource } from './AutomationParts.jsx';
+import { Failure, label, Loading, safeLink, Status, Timestamp, useResource } from './AutomationParts.jsx';
 import { automationLink } from './routes.mjs';
 
 const workflowRoute = id => `/api/n8n/workflows/${encodeURIComponent(id)}`;
@@ -235,9 +233,9 @@ function Snapshot({ api, id, item, type, close, onChanged, workflowName,history,
       <h1 className="hub-detail-title" ref={heading} tabIndex={-1}>{workflowName || 'Workflow snapshot'}</h1>
       <div className="hub-evidence-meta"><span>{type === 'execution' ? 'Executed version' :
         item.versionId === publishedVersion(history?.workflow) ? 'Published version' : 'Saved version'}</span>
-        {data?.execution && <><Status value={data.execution.status}/><Timestamp value={data.execution.startedAt}/></>}</div></div>
+         {data?.execution && <Timestamp value={data.execution.startedAt}/>}</div></div>
       <div className="hub-actions">
-        <button className="hub-button" aria-label="Refresh snapshot" disabled={loading || Boolean(operation)} onClick={refresh}><Icon name="refresh" /> Refresh</button>
+        {!sample && <button className="hub-button" aria-label="Refresh snapshot" disabled={loading || Boolean(operation)} onClick={refresh}><Icon name="refresh" /> Refresh</button>}
         {external && <a href={external} target="_blank" rel="noreferrer" className="hub-button"><Icon name="external" /> Open in n8n</a>}
       </div>
     </div>
@@ -307,7 +305,6 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
   return <div className="hub-detail-stack">
     <div className="hub-section-heading hub-desk-heading">
       <div>
-        <p className="hub-record-kind"><Icon name="workflow" /> n8n workflow</p>
         <h1 className="hub-detail-title" ref={heading} tabIndex={-1}>{workflow?.name ?? workflowName ?? 'Workflow details'}</h1>
         {workflow && <div className="hub-evidence-meta">
           <Status value={workflow.state} />
@@ -397,19 +394,6 @@ function LatestRunBrief({api, history, sample, instanceId}) {
   </RunBrief>;
 }
 
-function ConnectWorkspace({ api, onConnected }) {
-  const [opened, setOpened] = useState(false);
-  return <div className="hub-auto-empty hub-connect-entry">
-    <h3>Connect your n8n workspace</h3>
-    <p>Set up the local editor and add a read key to see your workflows and runs here.</p>
-    <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
-      <summary className="hub-button">Set up connection</summary>
-      {opened && <ConnectN8n api={api} onConnected={onConnected} />}
-    </details>
-    <p className="hub-setup-hint">Using another engine? See the private setup instructions in <code>engine/README.md</code>.</p>
-  </div>;
-}
-
 export default function Workflows({ api, resource, workflowId, workflowName, executionId,versionId,sample }) {
   const { data, loading, error, refresh } = resource;
   const current = data;
@@ -419,30 +403,19 @@ export default function Workflows({ api, resource, workflowId, workflowName, exe
   return <section className="hub-auto-section" aria-label="n8n workflows">
     {workflowId ? <WorkflowDetail key={`${connection?.instanceId ?? ''}:${workflowId}`} id={workflowId} executionId={executionId} api={api}
       workflowName={workflowName} onChanged={refresh} versionId={versionId} instanceId={connection?.instanceId} sample={sample}/> : <>
-      <header className="hub-desk-heading hub-start-heading">
-        <div>
-          <h1>Workflow canvas</h1>
-          <p>Connect n8n to see your workflows, executions and node results here.</p>
-        </div>
-        <a className="hub-button hub-button-primary" href={automationLink(null,{source:'sample'})}>Explore sample run <Icon name="arrow" /></a>
-      </header>
-      <RecordingCover api={api}/>
       {error && <Failure error={error} retry={refresh} />}
       {loading && !current && <Loading>Reading workflow inventory…</Loading>}
-      {connection && <div className="hub-connection-line">
-        <span className="hub-connection-name">n8n connection</span>
-        <Status value={connection.state === 'ready' ? 'online' : connection.state}>
-          {ready ? 'Connected' : connection.state === 'unconfigured' ? 'Not configured' : label(connection.state)}
-        </Status>
-        {!ready && current.observedAt && <span>Showing the last successful observation</span>}
-        {connection.reason && !ready && <span>{label(connection.reason)}</span>}
-      </div>}
-      {current && (connection.state === 'unconfigured'
-        ? <ConnectWorkspace api={api} onConnected={receipt => { if (!receipt.restartRequired) refresh(); }} />
-        : ready ? <Empty title={current.workflows.length ? 'n8n is ready' : 'No workflows visible'}
-          action={safeLink(connection.baseUrl) && <a href={safeLink(connection.baseUrl)} target="_blank" rel="noreferrer" className="hub-button"><Icon name="external" /> Open n8n</a>}>
-          Create a workflow in n8n or check that the connected API key can read your workflows.
-        </Empty> : <Empty title="Workflow inventory unavailable">Check the n8n connection, then refresh the inventory.</Empty>)}
+      {connection && <header className="hub-desk-heading hub-start-heading">
+        <div><h1>{ready ? 'No workflows visible' : connection.state === 'unconfigured' ? 'Connect n8n' : 'n8n unavailable'}</h1>
+          <p>{ready ? 'Create a workflow or check the read permissions for this workspace.' :
+            connection.state === 'unconfigured' ? 'Use a read key from your n8n editor to open your workflow library.' :
+              <>Check the connection settings.{current.observedAt && <> Last observed <Timestamp value={current.observedAt}/>.</>}</>}</p></div>
+        <div className="hub-actions">
+          <a className="hub-button hub-button-primary" href={automationLink('setup',{source:'live'})}>Connection settings</a>
+          {ready && safeLink(connection.baseUrl) && <a className="hub-button" href={safeLink(connection.baseUrl)} target="_blank" rel="noreferrer">Open n8n <Icon name="external"/></a>}
+          <a className="hub-button hub-button-plain" href={automationLink(null,{source:'sample'})}>Explore sample run <Icon name="arrow"/></a>
+        </div>
+      </header>}
     </>}
   </section>;
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { workerWorkflow, credentialName } from '../hub/workers/n8n-workflow.mjs';
 import { automationLink, workerLink } from '../hub/ui/routes.mjs';
@@ -110,9 +111,10 @@ try {
   const link = batch.getByRole('link', { name: new RegExp(`${runId} / application`) });
   assert.equal(await link.getAttribute('href'), workerLink(runId, 'application'));
   await link.click();
-  await page.getByRole('heading', { name: 'Worker item: application', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Review browser checkpoint', exact: true }).waitFor();
   await page.getByText('Application to Automation Hub test site', { exact: true }).waitFor();
   const approval = page.getByRole('textbox', { name: application.request.prompt, exact: true });
+  if (process.env.HUB_UI_SCREENSHOTS) await page.screenshot({path: join(process.env.HUB_UI_SCREENSHOTS,'application-checkpoint.png')});
   await approval.fill('approve');
   await page.getByRole('button', { name: 'Record answer', exact: true }).click();
   await page.getByText('Enter the exact approval phrase displayed on this checkpoint.', { exact: true }).waitFor();
@@ -152,7 +154,7 @@ try {
   await page.getByText(receipt.receiptId, { exact: false }).waitFor();
 
   await page.evaluate(hash => { location.hash = hash; }, workerLink(runId, 'document'));
-  await page.getByRole('heading', { name: 'Worker item: document', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Review requested input', exact: true }).waitFor();
   await page.getByRole('textbox', { name: document.request.prompt, exact: true }).fill('APPROVE DOCUMENT');
   await page.getByRole('button', { name: 'Record answer', exact: true }).click();
   await page.getByText('Answer recorded.', { exact: true }).waitFor();
