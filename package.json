@@ -1,27 +1,28 @@
 {
   "name": "automation-hub",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=24.14"
   },
   "scripts": {
-    "start": "node scripts/launch.mjs",
-    "dev": "node server/index.mjs --dev",
-    "build": "node scripts/licenses.mjs && vite build",
-    "test": "node --test --test-concurrency=2 tests/*.test.mjs",
-    "test:e2e": "node scripts/playwright.mjs test",
-    "check": "npm run test && npm run build && npm run test:e2e",
-    "browser:install": "node scripts/playwright.mjs install chromium firefox",
-    "app:build": "node scripts/build-native.mjs",
-    "app:open": "node scripts/open-native.mjs",
-    "service:stop": "node scripts/service-control.mjs stop"
+    "start": "node hub/service.mjs",
+    "build": "vite build",
+    "test": "node --test --test-concurrency=2 checks/*.test.mjs",
+    "check": "npm test && npm run build",
+    "browser:install": "playwright install chromium"
   },
   "dependencies": {
-    "fflate": "0.8.3",
-    "mammoth": "1.13.0",
-    "pdfjs-dist": "6.5.438",
+    "@fullcalendar/core": "6.1.22",
+    "@fullcalendar/daygrid": "6.1.22",
+    "@fullcalendar/interaction": "6.1.22",
+    "@fullcalendar/list": "6.1.22",
+    "@fullcalendar/luxon3": "6.1.22",
+    "@fullcalendar/react": "6.1.22",
+    "@fullcalendar/timegrid": "6.1.22",
+    "ical.js": "2.2.1",
+    "luxon": "3.7.2",
     "playwright": "1.65.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"

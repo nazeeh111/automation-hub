@@ -1,9 +1,5 @@
 # Security
 
-This is a single-user local application. Its HTTP listener stays on loopback; it is not designed as an Internet-facing or shared multi-user service. Local launch tickets, private runtime permissions and the app vault protect separate boundaries. Document policy checks are not a general sandbox for arbitrary Office files.
+Automation Hub is for a single logged-in user on a trusted Mac. Its HTTP service binds to IPv4 loopback. Do not expose it through a public reverse proxy. The UI, automation workers and reporting feed use separate credentials. Treat the application directory, workflow credentials, OAuth grants and backups as private.
 
-Only the current default branch receives project security fixes. There is no independent security certification or guaranteed response time.
-
-For a suspected vulnerability, use this repository's **Security → Report a vulnerability** option if private reporting is enabled. If it is unavailable, open a minimal issue asking for a private contact route, without exploit details, candidate data, credentials or private evidence. Do not post a working exploit or secret in a public issue.
-
-A useful private report explains the affected version, required access, lower-trust input, expected boundary, observed impact and a minimal synthetic reproduction. Do not test against real employer accounts, mailboxes or another person's data.
+Use an isolated fixture to report unexpected access or duplicate external effects. Include the revision, affected role, expected boundary and observed result. Do not attach real tokens, credentials, workflows, account screenshots or vault item links. Use GitHub's private vulnerability reporting if enabled, or request a private contact route in an issue.

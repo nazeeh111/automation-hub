@@ -1,0 +1,9 @@
+ical.js@2.2.1
+luxon@3.7.2
+@fullcalendar/core@6.1.22
+@fullcalendar/react@6.1.22
+@fullcalendar/daygrid@6.1.22
+@fullcalendar/timegrid@6.1.22
+@fullcalendar/list@6.1.22
+@fullcalendar/interaction@6.1.22
+@fullcalendar/luxon3@6.1.22

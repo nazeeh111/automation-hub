@@ -1,0 +1,139 @@
+:root {
+  color-scheme: light;
+  --hub-font: system-ui, sans-serif;
+  --hub-ground: #f1f5f5;
+  --hub-surface: #fff;
+  --hub-raised: #f6f8f8;
+  --hub-active: #e4ebeb;
+  --hub-text: #172326;
+  --hub-secondary: #435456;
+  --hub-muted: #566669;
+  --hub-line: #dce4e4;
+  --hub-control: #9eadaf;
+  --hub-accent: #1b6c80;
+  --hub-accent-pale: #e5f2f4;
+  --hub-good: #276645;
+  --hub-bad: #a12d3f;
+  --hub-bad-pale: #fcf0f1;
+  --hub-warn: #80531c;
+  --hub-radius: 8px;
+  --hub-ease: 140ms ease-out;
+  color: var(--hub-text);
+  background: var(--hub-ground);
+  font: 400 14px / 1.5 var(--hub-font);
+  font-variant-numeric: tabular-nums;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+a { color: var(--hub-accent); }
+:focus-visible { outline: 2px solid var(--hub-accent); outline-offset: 3px; }
+
+.hub-shell {
+  display: grid;
+  grid-template: "top top" 48px "nav sheet" minmax(0, 1fr) / 224px minmax(0, 1fr);
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.hub-topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 24px;
+}
+
+.hub-brand, .hub-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.hub-brand { font-size: 16px; font-weight: 600; }
+.hub-brand .hub-icon { color: var(--hub-accent); width: 24px; height: 24px; }
+.hub-scope { color: var(--hub-muted); font-size: 13px; }
+.hub-icon { width: 16px; height: 16px; flex: none; }
+
+.hub-skip {
+  position: fixed;
+  z-index: 1;
+  inset: 8px auto auto 8px;
+  padding: 12px;
+  border-radius: var(--hub-radius);
+  background: var(--hub-surface);
+  translate: 0 calc(-100% - 12px);
+}
+
+.hub-skip:focus { translate: 0; }
+
+.hub-nav {
+  grid-area: nav;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-self: start;
+  padding: 16px 12px;
+}
+
+.hub-nav a {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 12px;
+  border-radius: var(--hub-radius);
+  color: var(--hub-secondary);
+  text-decoration: none;
+  transition: background-color var(--hub-ease), color var(--hub-ease);
+}
+
+.hub-nav a:hover { background: var(--hub-raised); }
+.hub-nav a[aria-current="page"] { background: var(--hub-active); color: var(--hub-text); font-weight: 600; }
+.hub-nav a[aria-current="page"] .hub-icon { color: var(--hub-accent); }
+
+.hub-sheet {
+  grid-area: sheet;
+  min-width: 0;
+  margin: 0 8px 8px 0;
+  border: 1px solid var(--hub-line);
+  border-radius: 16px;
+  background: var(--hub-surface);
+}
+
+.hub-sheet:focus { outline: none; }
+.hub-content { max-width: 1296px; margin-inline: auto; padding: 28px 32px 40px; }
+.hub-page-intro { display: grid; gap: 4px; }
+.hub-page-intro h1 { margin: 0; font-size: 30px; font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
+.hub-page-intro p { margin: 0; color: var(--hub-secondary); }
+.hub-notice { margin: 0 0 16px; padding: 12px; border-radius: var(--hub-radius); background: var(--hub-raised); }
+
+@media (max-width: 900px) {
+  .hub-shell {
+    grid-template: "top" 48px "nav" auto "sheet" minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .hub-nav { flex-direction: row; gap: 16px; padding: 0 24px; }
+  .hub-nav a { min-height: 44px; padding: 4px 0 2px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; }
+  .hub-nav a:is(:hover, [aria-current="page"]) { background: transparent; }
+  .hub-nav a[aria-current="page"] { border-bottom-color: var(--hub-accent); }
+  .hub-sheet { margin-left: 8px; }
+  .hub-content { padding: 24px; }
+}
+
+@media (max-width: 560px) {
+  .hub-topbar { padding-inline: 16px; }
+  .hub-scope .hub-icon { display: none; }
+  .hub-nav { justify-content: space-between; gap: 8px; padding-inline: 16px; }
+  .hub-nav a { gap: 4px; font-size: 13px; }
+  .hub-sheet { margin: 0; border-inline: 0; border-bottom: 0; border-radius: 0; }
+  .hub-content { padding: 20px 16px 32px; }
+  .hub-page-intro h1 { font-size: 24px; letter-spacing: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --hub-ease: 0ms; }
+}

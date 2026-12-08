@@ -1,0 +1,43 @@
+# Mixed worker batch on macOS
+
+Run from the repository root with Docker Desktop running, the cached
+`docker.n8n.io/n8nio/n8n:2.49.8` image, the built Hub UI, and the repository's
+Chromium installed:
+
+```sh
+npm run build
+npm run browser:install
+node checks/batch/run.mjs
+```
+
+The check emits redacted JSON on success, or a diagnostic on stderr and a
+nonzero exit on failure. It uses a new randomly named, memory-backed n8n
+container with a random loopback port, and a separate temporary `HUB_DATA_DIR`.
+`BATCH_PROOF_TMP` can select a private parent for that temporary directory.
+The Hub process uses the normal service entry point with fixture mode on.
+The n8n credential is the Hub's dedicated runtime bearer; operator actions
+use the separate UI session. If a local `codex` is on `PATH`, or
+`HUB_WORKER_CODEX_EXECUTABLE` names a trusted absolute executable, the check
+also exercises the real CLI against the worker's local Responses fixture.
+
+The first n8n execution splits 320 identities, runs the first group of eight,
+and waits for the operator. The check kills and restarts Hub on the same
+data and port during this persisted timed wait. It submits the exact browser
+and script answers through **Needs you** in the rendered Hub. n8n wakes on
+its own timer, reads the two exact queued items, and advances the same
+execution without a handoff callback. It reconciles the two lost replies
+and repeats only the effect proven absent. A separate native webhook wait
+lets the operator cancel the 312 unstarted items at the batch boundary;
+the proof explicitly releases that independent cancellation gate.
+
+After the operator reopens the run, a second n8n execution submits the same
+run identity and input and processes all identities in 40 native groups.
+The check compares the first eight items with their original complete
+records, verifies every normalized result and its attempt count, and checks
+that one terminal item failure did not prevent the 319 successes. The n8n
+execution status, wait nodes and group counts come from the isolated
+instance's public execution API. The restarted fixture Hub points its CLI
+worker at `/usr/bin/false` to produce the terminal failure deterministically;
+the earlier CLI result, if available, is retained. Only the redacted summary
+survives cleanup. `evidence.json` is the summary from a verified run; each
+rehearsal emits its own instance-local workflow and execution identities.

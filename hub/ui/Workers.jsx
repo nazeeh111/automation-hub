@@ -1,0 +1,247 @@
+import React, { useEffect, useRef, useState } from 'react';
+import Icon from './Icon.jsx';
+import { Empty, Failure, label, Loading, Status, Timestamp, useResource } from './AutomationParts.jsx';
+import { workerLink } from './routes.mjs';
+
+const runsPath = '/api/workers/runs';
+const runPath = id => `${runsPath}/${encodeURIComponent(id)}`;
+const itemPath = (run, item) => `${runPath(run)}/items/${encodeURIComponent(item)}`;
+const pagePath = (path, cursor) => cursor ? `${path}?after=${encodeURIComponent(cursor)}` : path;
+
+function useCursor() {
+  const [history, setHistory] = useState(['']);
+  return {
+    after: history.at(-1),
+    previous: history.length > 1 ? () => setHistory(pages => pages.slice(0, -1)) : null,
+    next: cursor => setHistory(pages => [...pages, cursor]),
+  };
+}
+
+function PageButtons({ pager, nextCursor, disabled }) {
+  if (!pager.previous && !nextCursor) return null;
+  return <div className="hub-actions hub-pagination">
+    <button className="hub-button" disabled={!pager.previous || disabled} onClick={pager.previous}>Previous page</button>
+    <button className="hub-button" disabled={!nextCursor || disabled} onClick={() => pager.next(nextCursor)}>Next page</button>
+  </div>;
+}
+
+function CountList({ counts }) {
+  const values = Object.entries(counts ?? {}).filter(([, count]) => count > 0);
+  if (!values.length) return null;
+  return <span className="hub-run-counts">
+    {values.map(([status, count]) => <span key={status}>{count} {label(status).toLowerCase()}</span>)}
+  </span>;
+}
+
+function Handoff({ api, path, busy, save }) {
+  const { data, error, loading, refresh } = useResource(api, `${path}/handoff`);
+  if (loading && !data) return <Loading>Loading the operator checkpoint…</Loading>;
+  if (error) return <Failure error={error} retry={refresh} />;
+  if (!data) return null;
+  return <form key={data.request.id} className="hub-auto-form" onSubmit={event => {
+    event.preventDefault();
+    const answer = new FormData(event.currentTarget).get('answer').trim();
+    save('input', { revision: data.revision, requestId: data.request.id, answer });
+  }}>
+    <h3>Operator input required</h3>
+    {data.request.screen && <div className="hub-checkpoint">
+      <strong>{data.request.screen.title}</strong>
+      <p>{data.request.screen.text}</p>
+      {data.request.screen.source && <small>{data.request.screen.source}</small>}
+    </div>}
+    <label>{data.request.prompt}<textarea name="answer" required rows={3} maxLength={500} disabled={busy} /></label>
+    <button className="hub-button hub-button-primary" disabled={busy}>Record answer</button>
+    <p className="hub-muted">n8n resumes the worker after your answer is recorded.</p>
+  </form>;
+}
+
+function ItemDetail({ api, runId, id, close, onChanged }) {
+  const path = itemPath(runId, id);
+  const { data, loading, error, refresh } = useResource(api, path);
+  const [updated, setUpdated] = useState(null);
+  const [pending, setPending] = useState('');
+  const [failure, setFailure] = useState('');
+  const [notice, setNotice] = useState('');
+  const heading = useRef(null);
+  useEffect(() => { heading.current?.focus(); }, []);
+  const item = updated ?? data?.item;
+
+  async function save(operation, body) {
+    if (pending) return;
+    if (operation === 'input' && !body.answer) {
+      setFailure('Enter an answer before submitting.');
+      return;
+    }
+    setPending(operation);
+    setFailure('');
+    setNotice('');
+    try {
+      const result = await api(`${path}/${operation}`, { method: 'POST', body });
+      setUpdated(result.item);
+      setNotice(result.item.revision === body.revision ? 'The item has not changed. Review its current state.'
+        : operation === 'input' ? 'Answer recorded.'
+          : operation === 'retry' ? 'Retry requested. n8n owns the next step.' : 'Receipt check recorded.');
+      onChanged();
+    } catch (error) {
+      setFailure(error.message);
+      if (error.status === 409) {
+        setUpdated(null);
+        refresh();
+      }
+    } finally {
+      setPending('');
+    }
+  }
+
+  return <div className="hub-detail-stack">
+    <div><button className="hub-button hub-button-plain" onClick={close} disabled={Boolean(pending)}><Icon name="back" /> Back to worker run</button>
+      <h2 className="hub-detail-title" ref={heading} tabIndex={-1}>Worker item: {id}</h2></div>
+    {loading && !item && <Loading>Loading worker item…</Loading>}
+    {error && <Failure error={error} retry={refresh} />}
+    {failure && <Failure error={failure} />}
+    {notice && <p className="hub-notice" role="status">{notice}</p>}
+    {item && <>
+      <section className="hub-evidence">
+        <h3>Item state</h3>
+        <div className="hub-evidence-meta"><Status value={item.status} /><Timestamp value={item.updatedAt} /></div>
+        <dl className="hub-facts">
+          <div><dt>Worker</dt><dd><code>{item.worker}</code></dd></div>
+          <div><dt>Attempts</dt><dd>{item.attempt}</dd></div>
+          <div><dt>Revision</dt><dd>{item.revision}</dd></div>
+        </dl>
+        {item.error && <p className="hub-item-error">{item.error.message}</p>}
+        {item.status === 'retryable' && <button className="hub-button hub-button-primary" disabled={Boolean(pending || error)}
+          onClick={() => save('retry', { revision: item.revision })}>Queue retry</button>}
+        {item.status === 'needs_reconciliation' && <button className="hub-button hub-button-primary" disabled={Boolean(pending || error)}
+          onClick={() => save('reconcile', { revision: item.revision })}>Check durable receipt</button>}
+        {pending && <Loading>Saving item state…</Loading>}
+      </section>
+      {item.status === 'waiting_input' && !error && <Handoff key={item.revision} api={api} path={path} busy={Boolean(pending)} save={save} />}
+      {item.result !== null && item.result !== undefined && <section className="hub-evidence">
+        <h3>Recorded result</h3><pre className="hub-item-result">{JSON.stringify(item.result, null, 2)}</pre>
+      </section>}
+    </>}
+  </div>;
+}
+
+function RunDetail({ api, id, selected, close, onChanged }) {
+  const pager = useCursor();
+  const path = runPath(id);
+  const { data, loading, error, refresh } = useResource(api, pagePath(path, pager.after));
+  const [confirmation, setConfirmation] = useState(null);
+  const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState('');
+  const [notice, setNotice] = useState('');
+  const heading = useRef(null);
+  useEffect(() => { heading.current?.focus(); }, [selected]);
+  const { run, items, nextCursor } = data ?? {};
+
+  async function mutate() {
+    setPending(true);
+    setFailure('');
+    setNotice('');
+    try {
+      const { run: updated } = await api(`${path}/${confirmation.operation}`, {
+        method: 'POST', body: { revision: confirmation.revision },
+      });
+      setNotice(`Run status: ${label(updated.status).toLowerCase()}.`);
+      setConfirmation(null);
+      refresh();
+      onChanged();
+    } catch (error) {
+      setFailure(error.message);
+      if (error.status === 409) {
+        setConfirmation(null);
+        refresh();
+      }
+    } finally {
+      setPending(false);
+    }
+  }
+
+  if (selected) return <ItemDetail key={selected} api={api} runId={id} id={selected}
+    close={() => { window.location.hash = workerLink(id); }} onChanged={() => {
+    refresh(); onChanged();
+  }} />;
+  return <div className="hub-detail-stack">
+    <div className="hub-section-heading">
+      <div><button className="hub-button hub-button-plain" onClick={close} disabled={pending}><Icon name="back" /> Back to worker runs</button>
+        <h2 className="hub-detail-title" ref={heading} tabIndex={-1}>Worker run: {id}</h2></div>
+      <button className="hub-button" disabled={loading || pending} onClick={refresh}><Icon name="refresh" /> Refresh run</button>
+    </div>
+    {loading && !run && <Loading>Loading worker run…</Loading>}
+    {error && <Failure error={error} retry={refresh} />}
+    {failure && <Failure error={failure} />}
+    {notice && <p className="hub-notice" role="status">{notice}</p>}
+    {run && <>
+      <section className="hub-evidence">
+        <h3>Run state</h3>
+        <div className="hub-evidence-meta"><Status value={run.status} /><Timestamp value={run.updatedAt} /></div>
+        <CountList counts={run.counts} />
+        {run.status === 'active' && <button className="hub-button hub-button-danger" disabled={Boolean(confirmation || error || loading)}
+          onClick={() => setConfirmation({ operation: 'cancel', revision: run.revision })}>Cancel run</button>}
+        {run.status === 'canceled' && <button className="hub-button" disabled={Boolean(confirmation || error || loading)}
+          onClick={() => setConfirmation({ operation: 'restart', revision: run.revision })}>Restart run</button>}
+        {confirmation && <div className="hub-confirm">
+          <p>{confirmation.operation === 'cancel'
+            ? `Cancel remaining work in ${run.id}? Completed items are retained.`
+            : `Reopen canceled work in ${run.id}? Completed items and unresolved receipts are retained.`}</p>
+          <div className="hub-actions">
+            <button type="button" className={`hub-button ${confirmation.operation === 'cancel' ? 'hub-button-danger' : 'hub-button-primary'}`}
+              disabled={pending} onClick={mutate}>{confirmation.operation === 'cancel' ? 'Confirm cancellation' : 'Confirm restart'}</button>
+            <button type="button" className="hub-button" disabled={pending} onClick={() => setConfirmation(null)}>Go back</button>
+          </div>
+        </div>}
+      </section>
+      <section className="hub-evidence">
+        <h3>Worker items</h3>
+        {items.length > 0 ? <ul className="hub-object-list">{items.map(item => <li key={item.id}>
+          <a className="hub-object-button" href={workerLink(id, item.id)}>
+            <span className="hub-object-name"><strong>{item.id}</strong><small>{item.worker}</small></span>
+            <Status value={item.status} /><Icon name="arrow" />
+          </a>
+        </li>)}</ul> : <p className="hub-muted">No items in this page.</p>}
+        <PageButtons pager={pager} nextCursor={nextCursor} disabled={Boolean(confirmation || loading)} />
+      </section>
+    </>}
+  </div>;
+}
+
+export default function Workers({ api, runId, itemId }) {
+  const pager = useCursor();
+  const { data, loading, error, refresh } = useResource(api, pagePath(runsPath, pager.after));
+  const workers = useResource(api, '/api/workers/catalog');
+  const runs = data?.runs ?? [];
+  if (runId) return <RunDetail key={runId} api={api} id={runId} selected={itemId}
+    close={() => { window.location.hash = workerLink(); }} onChanged={refresh} />;
+  return <section className="hub-auto-section" aria-label="Workers">
+    <div className="hub-section-heading">
+      <div><h2>Worker runs</h2><p>Inspect saved checkpoints and resolve items that need an operator</p></div>
+      <button className="hub-button" disabled={loading} onClick={refresh}><Icon name="refresh" /> Refresh runs</button>
+    </div>
+    {loading && !data && <Loading>Loading worker runs…</Loading>}
+    {error && <Failure error={error} retry={refresh} />}
+    {data && (runs.length > 0
+      ? <ul className="hub-object-list">{runs.map(run => <li key={run.id}>
+        <a className="hub-object-button" href={workerLink(run.id)}>
+          <span className="hub-object-name"><strong>{run.id}</strong><CountList counts={run.counts} /></span>
+          <Timestamp value={run.updatedAt} /><Status value={run.status} /><Icon name="arrow" />
+        </a>
+      </li>)}</ul>
+      : <Empty title="No worker runs yet">Start a workflow in n8n that calls a scoped worker. Its saved progress will appear here.</Empty>)}
+    <PageButtons pager={pager} nextCursor={data?.nextCursor} disabled={loading} />
+    {workers.error && <Failure error={workers.error} retry={workers.refresh} />}
+    {workers.data?.setup && workers.data.setup !== 'ready' && <p className="hub-notice">
+      {workers.data.setup === 'missing_policy' ? 'No owner-installed workers yet. Configure workers-policy.json in the Hub data directory.'
+        : 'The worker policy could not be loaded. Check workers-policy.json in the Hub data directory.'}
+    </p>}
+    {workers.data?.workers?.length > 0 && <details className="hub-disclosure">
+      <summary>Available workers ({workers.data.workers.length})</summary>
+      <ul className="hub-worker-catalog">{workers.data.workers.map(worker => (
+        <li key={worker.id}><strong>{worker.id}</strong><p>{worker.description}</p>
+          {worker.setup && worker.setup !== 'ready' && <Status value={worker.setup} />}
+        </li>
+      ))}</ul>
+    </details>}
+  </section>;
+}

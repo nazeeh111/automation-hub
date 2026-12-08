@@ -1,0 +1,5 @@
+# Installed as .codex/config.toml by bootstrap-clients.mjs.
+[mcp_servers.automation_hub_n8n]
+url = "http://127.0.0.1:5678/mcp-server/http"
+bearer_token_env_var = "HUB_N8N_MCP_TOKEN"
+default_tools_approval_mode = "writes"
