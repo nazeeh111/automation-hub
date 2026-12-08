@@ -11,7 +11,9 @@ All paths below are relative to `/api/workers`. `ui` and `runtime` can read the 
 | `GET /catalog` | either | `{mode,setup,workers:[{id,kind,description,setup}]}` |
 | `GET /runs` | either | Optional `?after=<cursor>&limit=50` → `{runs,nextCursor}` |
 | `GET /needs-you` | either | `?after=<cursor>&limit=50` → `{items,nextCursor}` with `waiting_input` and `needs_reconciliation` items from all runs |
-| `POST /runs` | runtime | `{runId,items:[{id,worker,input}]}` → `{run}` |
+| `POST /runs` | runtime | `{runId,items:[{id,worker,input}],provider?:{workflowId,executionId}}` → `{run}` |
+| `POST /runs/:runId/resume` | runtime | `{provider:{workflowId,executionId}}` → `{run}`; records the n8n continuation without changing run or item state |
+| `GET /scoped` | either | `?instanceId=…&workflowId=…&executionId=…&after=…&limit=50` → `{scope,runs,counts,attention,attentionMore,nextCursor,nativeExecution}`; requires at least one native ID. Optional `verify=1` requires the UI role and `executionId`. |
 | `GET /runs/:runId` | either | Optional `?after=<cursor>&limit=50` → `{run,items,nextCursor}` |
 | `GET /runs/:runId/items/:itemId` | either | `{item}` |
 | `GET /runs/:runId/items/:itemId/handoff` | ui | `{runId,itemId,revision,request}` for the current `waiting_input` checkpoint, else 409 |
@@ -32,12 +34,19 @@ type Run = {
   counts: Partial<Record<ItemStatus, number>>;
   createdAt: string;
   updatedAt: string;
+  provider: null | {
+    instanceId: string;
+    workflowId: string;
+    executionId: string;
+    evidence: "runtime_reported";
+  };
 };
 type ItemStatus =
   | "queued" | "running" | "waiting_input" | "completed"
   | "retryable" | "failed" | "needs_reconciliation" | "canceled";
 type Request = {
   id: string;
+  operationId: string; // stable `runId/itemId`; does not change on retry or resume
   kind: "input" | "browser";
   prompt: string;
   screen?: { title: string; text: string; source?: string }; // exact handoff response only; render as plain text
@@ -55,6 +64,14 @@ type Item = {
   updatedAt: string;
 };
 ```
+
+### n8n linkage and the selected automation
+
+- In a linked workflow, send `provider.workflowId = String($workflow.id)` and `provider.executionId = String($execution.id)` on creation. The Hub binds them to its configured n8n identity (the same `instanceId` as `GET /api/n8n`; set `HUB_N8N_INSTANCE_ID` for stability across URLs). A request cannot supply an instance ID or URL for a write. The originating tuple is immutable: replaying the same create is idempotent, a different origin on the same run conflicts, and existing unlinked runs remain unlinked.
+- A subsequent native execution calls `/runs/:runId/resume` before stepping. This records its own native IDs in the same configured n8n instance, alongside the immutable origin. An imported resume workflow can have a different workflow ID; it is additional participation, never a replacement origin. Replaying that registration is a no-op. Legacy unlinked runs still resume and return `provider:null`.
+- `GET /scoped` matches exact native IDs across creation and continuation records. A run appears once, even if the chosen workflow has several continuations. Pass the `instanceId` from the selected native view; it is a consistency precondition, not a server selector. The response `scope` is `{instanceId,workflowId,executionId}` with unset native IDs as `null`. Each `runs` row contains the normal `Run`, `runPath`, and `participation: ["origin" | "resume"]` relative to the scope. Counts summarize the entire matching set; paged runs use the usual `nextCursor`. These are **current shared batch counts**, not a claim about which attempt happened in a selected version.
+- `attention` is a bounded preview of the first 20 exact `waiting_input` and `needs_reconciliation` items in the scope, ordered by run ID and item ID. Each contains `{runId,itemId,operationId,status,request,itemPath}`; `attentionMore` indicates additional items. Use `runPath` and `itemPath` for API reads, or the IDs with `workerLink(runId,itemId)` for the exact Hub screen.
+- Worker linkage is always **runtime-reported correlation**. `verify=1` separately reads one native execution on the configured n8n instance and returns `nativeExecution: {state,workflowId,executionId,versionId}`. States are `verified`, `mismatch`, `not_found`, or `unavailable`, with IDs/version `null` where no independent response was obtained. Without verification it is `null`. A verified tuple confirms the native execution and its version if supplied by n8n; it does not independently prove the worker reported or executed a particular step. Never substitute the workflow’s current version or infer a match from names.
 
 Mutations require the `revision` observed immediately before the operation. A stale revision returns the current record without executing; a future revision is a 409. A replay of recorded human input is idempotent if it matches the exact request and answer; a different answer, a superseded request, or a different run/item cannot resolve it. The answer is a nonblank string of at most 500 UTF-16 code units. The handoff data is a saved checkpoint of the fixed browser screen. The browser process closes before the handoff; n8n runs one new isolated bounded browser step after the operator enters input.
 
@@ -78,7 +95,7 @@ In production the catalog loads `workers-policy.json` from the private Hub data 
 }
 ```
 
-- `script` takes `{text}`. It runs one owner-installed `.mjs` snapshot with Node in a disposable, unprivileged Docker container. The snapshot is the only host mount; the container has no network or credentials, a read-only filesystem, limited temporary space, and execution/resource limits. It receives bounded JSON on stdin and returns one JSON value on stdout. Start the local Docker daemon and pre-cache `docker.n8n.io/n8nio/n8n:2.49.8` (digest pinned by the worker); `HUB_WORKER_DOCKER_EXECUTABLE` and `HUB_WORKER_DOCKER_SOCKET` can point to a different approved local executable and Unix socket. `script_sandbox_required` means the sandbox is unavailable; there is no host execution fallback.
+- `script` takes `{text}`. It runs one owner-installed `.mjs` snapshot with Node in a disposable, unprivileged Docker container. The snapshot is the only host mount; the container has no network or credentials, a read-only filesystem, limited temporary space, and execution/resource limits. It receives bounded JSON on stdin and returns one JSON value on stdout. Start local Docker and pre-cache `docker.n8n.io/n8nio/n8n:2.49.8` (digest pinned by the worker). Defaults are `/usr/bin/docker` and `/var/run/docker.sock` on Linux, and `/usr/local/bin/docker` and `~/.docker/run/docker.sock` on macOS. Set `HUB_WORKER_DOCKER_EXECUTABLE` or `HUB_WORKER_DOCKER_SOCKET` for other approved local paths. `script_sandbox_required` means the sandbox is unavailable; there is no host execution fallback.
 - `api` takes `{}`. It performs one GET to the exact approved HTTPS URL and returns `{data}`. The host must be explicitly listed and resolve exclusively to public IPv4; DNS is pinned to the connection. There are no redirects, cookies, authentication, or runtime-provided headers. JSON limit: 64 KiB.
 - `browser` takes `{}`. It fetches one HTML page under the same HTTPS scope, renders it offline with JavaScript and network access disabled, and saves its text as an exact run/item checkpoint. Only the corresponding UI request can record an answer. The next n8n step returns the saved snapshot and answer without revisiting the site. Requires installed Chromium.
 - `codex` takes `{text}`. It is disabled until the owner explicitly sets `HUB_WORKER_ALLOW_LIVE_CODEX=1`, configures a trusted Codex executable, and provides a `0600` file with a dedicated model API key. The child uses a fresh home, read-only sandbox, no shell tool, and only a one-use private loopback broker token. The broker submits a single text-only request to the fixed Responses endpoint; the operator key is never passed to Codex or n8n. Text and output token caps, a 12-second step cap and a persisted UTC day call budget limit consumption. Once a metered attempt is claimed, cancellation or an ambiguous failure will not automatically issue a second billable request. The example model is an owner choice; fixture proofs do not contact its provider.
@@ -118,6 +135,8 @@ All take `{text}` as a nonblank string of up to 500 UTF-16 code units. Worker ID
 ### Reproduce the isolated proof
 
 Install project Chromium and point `HUB_WORKER_CODEX_EXECUTABLE` at a trusted local Codex executable. The proof starts a dedicated Hub with disposable storage and imports only the synthetic workflow into a short-lived, uniquely named n8n container. It uses separate credentials for runtime steps and operator input. The default Docker image is `docker.n8n.io/n8nio/n8n:2.49.8` and must already be cached.
+
+The worker tests require local Docker access for the orphan cleanup check. On Ubuntu CI, the standard Docker CLI and Unix socket plus the cached image are sufficient; the metered crash fixture does not require Codex or a model key.
 
 ```sh
 HUB_WORKER_CODEX_EXECUTABLE="$(command -v codex)" node --test checks/workers.test.mjs

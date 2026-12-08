@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { workerRoute } from '../hub/workers/service.mjs';
+import { promisify } from 'node:util';
+import { startWorkers, workerRoute } from '../hub/workers/service.mjs';
 import { scopedResponse } from '../hub/workers/network.mjs';
 
 process.env.HUB_WORKER_FIXTURES = '1';
@@ -27,18 +28,24 @@ async function workspace(t) {
   return { directory, send, create, step, get };
 }
 
-function interruptedChild(directory, run, item, env = process.env) {
-  return spawn(process.execPath, ['--input-type=module', '-e', `
+async function assertInterruptedStep(directory, run, item, { env = process.env, interruptAtClaim = true } = {}) {
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
     import { workerRoute } from ${JSON.stringify(new URL('../hub/workers/service.mjs', import.meta.url).href)};
-    const [directory, run, item] = process.argv.slice(1);
+    const [directory, run, item, interruptAtClaim] = process.argv.slice(1);
     await workerRoute({
       method: 'POST', path: '/api/workers/runs/' + run + '/items/' + item + '/step',
       body: { revision: 0 }, directory, role: 'runtime',
-      emit(event) { if (event.runId === run && event.itemId === item && event.status === 'running') {
-        process.kill(process.pid, 'SIGKILL');
-      } }
+      emit(event) {
+        if (interruptAtClaim === 'true' && event.runId === run && event.itemId === item && event.status === 'running') {
+          process.kill(process.pid, 'SIGKILL');
+        }
+      },
     });
-  `, directory, run, item], { env, stdio: 'ignore' });
+  `, directory, run, item, String(interruptAtClaim)], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-3000); });
+  const [code, signal] = await once(child, 'close');
+  assert.equal(signal, 'SIGKILL', `Worker fixture exited with code ${code} rather than being interrupted.\n${stderr}`);
 }
 
 test('scoped roles validate routes and inputs before any worker executes', async t => {
@@ -210,9 +217,7 @@ test('HTTP reply loss reconciles before selective retry and preserves exactly on
 test('abrupt process death recovers a durable write claim before the next n8n step', async t => {
   const { directory, create, get, send, step } = await workspace(t);
   await create('restart', [inputItem('write', 'api.receipt', { text: 'after restart' })]);
-  const child = interruptedChild(directory, 'restart', 'write');
-  const [, signal] = await once(child, 'exit');
-  assert.equal(signal, 'SIGKILL');
+  await assertInterruptedStep(directory, 'restart', 'write');
   const recovered = await get('restart', 'write');
   assert.equal(recovered.status, 'needs_reconciliation');
   assert.equal(recovered.error.code, 'WORKER_INTERRUPTED');
@@ -264,6 +269,9 @@ test('normal mode requires private installed policy and fences changed scripts a
   const { send, step, create, directory } = await workspace(t);
   const policyPath = join(directory, 'workers-policy.json');
   const script = join(directory, 'fixed.mjs');
+  const codexTrap = join(directory, 'codex-must-not-run');
+  // The hosted Node installation may be group-writable; this private stub never calls a provider.
+  await writeFile(codexTrap, '#!/bin/sh\nexit 97\n', { mode: 0o700 });
   const hostSecret = join(directory, 'synthetic-host-token');
   await writeFile(hostSecret, 'synthetic-credential-never-in-container', { mode: 0o600 });
   let networkRequests = 0;
@@ -300,7 +308,7 @@ test('normal mode requires private installed policy and fences changed scripts a
     { id: 'sample.page', kind: 'browser', description: 'Read approved HTML', url: 'https://example.com/review' },
     { id: 'sample.model', kind: 'codex', description: 'Opt-in model', instruction: 'Return plain text',
       model: 'gpt-4.1-mini', maxOutputTokens: 100 },
-  ], codex: { executable: process.execPath, keyFile: join(directory, 'model-key'), dailyCalls: 1 } };
+  ], codex: { executable: codexTrap, keyFile: join(directory, 'model-key'), dailyCalls: 1 } };
   await install({ ...policy, hosts: [] });
   assert.equal((await send('GET', '/catalog')).setup, 'invalid_policy');
   await install(policy);
@@ -330,10 +338,9 @@ test('normal mode requires private installed policy and fences changed scripts a
   await assert.rejects(step('production', 'codex'), { status: 503, code: 'WORKER_SETUP_REQUIRED' });
   await writeFile(policy.codex.keyFile, 'synthetic-dead-key-never-transmitted', { mode: 0o600 });
   const optIn = process.env.HUB_WORKER_ALLOW_LIVE_CODEX;
-  const child = interruptedChild(directory, 'production', 'codex', {
-    ...process.env, HUB_WORKER_ALLOW_LIVE_CODEX: '1',
+  await assertInterruptedStep(directory, 'production', 'codex', {
+    env: { ...process.env, HUB_WORKER_ALLOW_LIVE_CODEX: '1' },
   });
-  assert.equal((await once(child, 'exit'))[1], 'SIGKILL');
   const { item: metered } = await send('GET', `${suffix('production', 'codex')}`);
   assert.equal(metered.status, 'failed');
   assert.equal(metered.error.code, 'CODEX_MODEL_UNCONFIRMED');
@@ -361,6 +368,73 @@ test('normal mode requires private installed policy and fences changed scripts a
   }
   await writeFile(script, `${source}\n// Owner edited the script.`);
   await assert.rejects(step('production', 'changed'), { status: 409, code: 'WORKER_CONFLICT' });
+});
+
+test('worker restart removes a real orphaned Docker sandbox and its script snapshot', async t => {
+  delete process.env.HUB_WORKER_FIXTURES;
+  t.after(() => { process.env.HUB_WORKER_FIXTURES = '1'; });
+  const { create, directory, get, send } = await workspace(t);
+  const script = join(directory, 'orphan.mjs');
+  const dockerProxy = join(directory, 'docker-interrupt-after-create.cjs');
+  const receipt = join(directory, 'container.json');
+  const docker = process.env.HUB_WORKER_DOCKER_EXECUTABLE
+    ?? (process.platform === 'linux' ? '/usr/bin/docker' : '/usr/local/bin/docker');
+  const socket = process.env.HUB_WORKER_DOCKER_SOCKET
+    ?? (process.platform === 'linux' ? '/var/run/docker.sock' : join(homedir(), '.docker/run/docker.sock'));
+  const exec = promisify(execFile);
+  const dockerCommand = (...args) => exec(docker, args, {
+    env: { PATH: '/usr/bin:/bin', HOME: directory, DOCKER_HOST: `unix://${socket}` },
+    timeout: 5000,
+  });
+  await writeFile(script, 'throw Error("Container should be orphaned before this script starts.");', { mode: 0o600 });
+  await writeFile(join(directory, 'workers-policy.json'), JSON.stringify({
+    version: 1, hosts: [], workers: [{ id: 'local.orphan', kind: 'script', description: 'Orphan test', script }],
+  }), { mode: 0o600 });
+  const { workers } = await send('GET', '/catalog');
+  assert.equal(workers[0].setup, 'ready', 'Orphan proof requires the pinned image and a working local Docker socket.');
+  await writeFile(dockerProxy, `#!${process.execPath}
+const { spawnSync } = require('node:child_process');
+const { writeFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+const result = spawnSync(${JSON.stringify(docker)}, args, { encoding: 'utf8' });
+if (result.error) throw result.error;
+if (result.status === 0 && args[0] === 'container' && args[1] === 'create') {
+  writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({
+    id: result.stdout.trim(), name: args[args.indexOf('--name') + 1],
+  }), { mode: 0o600 });
+  process.kill(process.ppid, 'SIGKILL');
+}
+process.stdout.write(result.stdout);
+process.stderr.write(result.stderr);
+process.exitCode = result.status ?? 1;
+`, { mode: 0o700 });
+  // This cleanup only names the exact container created by the interrupted test fixture.
+  try {
+    await create('orphan', [inputItem('script', 'local.orphan', { text: 'stop after Docker create' })]);
+    await assertInterruptedStep(directory, 'orphan', 'script', {
+      env: { ...process.env, HUB_WORKER_DOCKER_EXECUTABLE: dockerProxy },
+      interruptAtClaim: false,
+    });
+    const { id, name } = JSON.parse(await readFile(receipt, 'utf8'));
+    assert.match(id, /^[a-f0-9]{64}$/);
+    assert.match(name, /^hub-script-worker-[a-f0-9-]{36}$/);
+    const snapshot = join(directory, 'worker-runtime', `${name}.mjs`);
+    assert.equal((await dockerCommand('container', 'inspect', '--format', '{{.State.Status}}', id)).stdout.trim(), 'created');
+    await access(snapshot);
+
+    await startWorkers({ directory });
+    // Check cleanup before a worker route can initiate a second cleanup attempt.
+    assert.equal((await dockerCommand('container', 'ls', '--all', '--quiet', '--filter', `id=${id}`)).stdout.trim(), '');
+    await assert.rejects(access(snapshot), { code: 'ENOENT' });
+    const recovered = await get('orphan', 'script');
+    assert.equal(recovered.status, 'retryable');
+    assert.equal(recovered.error.code, 'WORKER_INTERRUPTED');
+  } finally {
+    try {
+      const { id } = JSON.parse(await readFile(receipt, 'utf8'));
+      if (/^[a-f0-9]{64}$/.test(id)) await dockerCommand('container', 'rm', '--force', id);
+    } catch {}
+  }
 });
 
 test('needs-you pages only actionable states across independent runs', async t => {

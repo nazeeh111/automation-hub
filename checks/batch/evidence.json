@@ -1,0 +1,59 @@
+{
+  "proof": "mixed-worker-batch",
+  "recordedAt": "2026-12-08T04:49:13.296Z",
+  "source": {
+    "n8n": "native disposable Docker instance, public execution API with native node run data",
+    "hub": "real macOS Hub service, scoped worker API and rendered UI in Chromium",
+    "dockerToMac": "direct host.docker.internal with runtime Header Auth",
+    "image": "docker.n8n.io/n8nio/n8n:2.49.8"
+  },
+  "workflowId": "zBmHuxI4BiHJgpgB",
+  "publishedVersionId": "a2d9f1d9-3ee6-4488-9c0c-b8a1c652eda6",
+  "hubRunId": "batch-613f6f80-b1e",
+  "items": 320,
+  "initialExecution": {
+    "id": "1",
+    "status": "success",
+    "loopBatches": 1,
+    "nativeWaits": [
+      "timed operator status check",
+      "independent cancellation webhook"
+    ]
+  },
+  "resumedBatch": {
+    "id": "2",
+    "status": "success",
+    "loopBatches": 40,
+    "batchSize": 8
+  },
+  "canceledCounts": {
+    "canceled": 312,
+    "completed": 8
+  },
+  "finalCounts": {
+    "completed": 319,
+    "failed": 1
+  },
+  "hubProcessRestartedDuringNativeWait": true,
+  "duplicateIdentities": {
+    "duplicateItemRejected": true,
+    "changedRunRejected": true,
+    "sameRunReused": true
+  },
+  "handoffs": {
+    "browserUi": 1,
+    "scriptUi": 1,
+    "browserAnswerCompletedHandoffWithoutCallback": true,
+    "wrongItemRejected": true,
+    "runtimeInputRejected": true
+  },
+  "receipts": {
+    "recordedWriteAttempts": 1,
+    "initiallyAbsentWriteAttempts": 2
+  },
+  "retainedWithoutRerun": 8,
+  "terminalFailures": {
+    "CODEX_EXEC_FAILED": 1
+  },
+  "codex": "real local CLI, synthetic Responses provider"
+}

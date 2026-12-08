@@ -1,12 +1,8 @@
 import { fail, fingerprint, run, workflowBody } from './support.mjs';
+import { attestEngine, managedProject } from '../connect/engine.mjs';
 
-const engineProject = 'automation-hub-engine-local';
-const engineContainer = `${engineProject}-n8n-1`;
-const engineVolume = `${engineProject}_data`;
-const dockerInspect = async (kind, name) => {
-  const [result] = JSON.parse(await run('docker', ['inspect', `--type=${kind}`, name], { timeout: 10_000 }));
-  return result;
-};
+const engineContainer = `${managedProject}-n8n-1`;
+export const verifiedImage = 'docker.n8n.io/n8nio/n8n:2.49.8@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
 
 export function authorConfig(env = process.env) {
   let url;
@@ -21,53 +17,55 @@ export function authorConfig(env = process.env) {
   return { origin: url.origin, port: url.port, container, key, target };
 }
 
-async function deploymentIdentity(inspection, target) {
-  const labels = inspection.Config.Labels ?? {};
-  if (target === 'fixture') {
-    return labels['com.automation-hub.author.isolated'] === 'true' ? inspection.Id : null;
+export async function localDockerSocket(env = process.env) {
+  const context = env.DOCKER_CONTEXT;
+  const socket = (!context && env.DOCKER_HOST) || (await run('docker',
+    ['context', 'inspect', ...(context ? [context] : []), '--format', '{{.Endpoints.docker.Host}}'],
+    { timeout: 10_000, env })).trim();
+  if (!/^unix:\/\/\/[^\r\n]+$/.test(socket)) throw new Error('Authoring requires a local Docker socket.');
+  return socket;
+}
+
+const inspectContainer = async (socket, container) =>
+  JSON.parse(await run('docker', ['--host', socket, 'inspect', '--type=container', container], { timeout: 10_000 }))[0];
+
+async function attestPublication(config) {
+  if (config.target === 'production') {
+    const manifest = await attestEngine(managedProject, process.env);
+    if (!manifest || manifest.origin !== config.origin || manifest.container !== config.container) return null;
+    const [socket, instance, volumeCreatedAt] = manifest.identity;
+    const inspected = await inspectContainer(socket, instance);
+    return {
+      instance, identity: fingerprint({ project: managedProject, socket, volumeCreatedAt }),
+      idempotencyVerified: inspected.Config.Image === verifiedImage,
+    };
   }
-  const [mount] = inspection.Mounts;
-  if (labels['com.docker.compose.project'] !== engineProject || labels['com.docker.compose.service'] !== 'n8n' ||
-    inspection.Mounts.length !== 1 || mount.Type !== 'volume' || mount.Name !== engineVolume ||
-    mount.Destination !== '/home/node/.n8n' || !mount.RW) return null;
-  const volume = await dockerInspect('volume', engineVolume);
-  if (volume.Name !== engineVolume || volume.Driver !== 'local' || !volume.CreatedAt ||
-    volume.Labels?.['com.docker.compose.project'] !== engineProject ||
-    volume.Labels?.['com.docker.compose.volume'] !== 'data' || Object.keys(volume.Options ?? {}).length) return null;
-  return fingerprint({ project: engineProject, volume: engineVolume, createdAt: volume.CreatedAt });
+  const socket = await localDockerSocket();
+  const inspection = await inspectContainer(socket, config.container);
+  const ports = inspection.NetworkSettings.Ports;
+  const binds = Object.values(ports).flatMap(port => port ?? []);
+  const [binding] = ports['5678/tcp'] ?? [];
+  if (!inspection.State.Running || inspection.Name !== `/${config.container}` ||
+    inspection.Config.Labels?.['com.automation-hub.author.isolated'] !== 'true' ||
+    binds.length !== 1 || binding?.HostIp !== '127.0.0.1' || binding.HostPort !== config.port ||
+    !inspection.Config.Image.startsWith('docker.n8n.io/n8nio/n8n:')) return null;
+  return { instance: inspection.Id, identity: inspection.Id, idempotencyVerified: inspection.Config.Image === verifiedImage };
 }
 
 export async function isolatedN8n(config) {
   if (!config) fail(503, 'authoring_unconfigured', 'Configure the dedicated loopback n8n publication engine and a separate Author key.');
-  let instance, identity;
-  try {
-    const context = process.env.DOCKER_CONTEXT;
-    const socket = (!context && process.env.DOCKER_HOST) || (await run('docker',
-      ['context', 'inspect', ...(context ? [context] : []), '--format', '{{.Endpoints.docker.Host}}'],
-      { timeout: 10_000 })).trim();
-    if (!socket.startsWith('unix://')) throw new Error('Authoring requires a local Docker socket.');
-    const inspection = await dockerInspect('container', config.container);
-    const ports = inspection.NetworkSettings.Ports;
-    const binds = Object.values(ports).flatMap(port => port ?? []);
-    const n8nPort = ports['5678/tcp'];
-    if (inspection.State.Running && inspection.Name === `/${config.container}` &&
-      binds.length === 1 && n8nPort?.length === 1 &&
-      n8nPort[0].HostIp === '127.0.0.1' && n8nPort[0].HostPort === config.port &&
-      inspection.Config.Image.startsWith('docker.n8n.io/n8nio/n8n:')) {
-      identity = await deploymentIdentity(inspection, config.target);
-      instance = inspection.Id;
-    }
-  } catch { /* Fail closed when Docker cannot attest to the endpoint. */ }
-  if (!instance || !identity) {
+  const attestation = await attestPublication(config).catch(() => null);
+  if (!attestation?.instance || !attestation.identity) {
     fail(503, 'authoring_unavailable', 'The dedicated n8n publication engine could not be verified for this loopback address and data binding.');
   }
 
-  async function api(method, path, body) {
+  async function api(method, path, body, idempotencyKey) {
     let response;
     try {
       response = await fetch(`${config.origin}/api/v1/${path}`, {
         method, redirect: 'error', signal: AbortSignal.timeout(15_000),
-        headers: { 'X-N8N-API-KEY': config.key, 'Content-Type': 'application/json' },
+        headers: { 'X-N8N-API-KEY': config.key, 'Content-Type': 'application/json',
+          ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       if (response.ok) return await response.json();
@@ -105,10 +103,11 @@ export async function isolatedN8n(config) {
   }
 
   return {
-    instance, identity, get, getOrNull, remove, executions, assertDefinition,
-    create: workflow => api('POST', 'workflows', workflow),
-    publish: (id, versionId) => api('POST', `${workflowPath(id)}/publish`, { versionId }),
-    unpublish: id => api('POST', `${workflowPath(id)}/unpublish`, {}),
+    ...attestation, credentialFingerprint: fingerprint(config.key),
+    get, getOrNull, remove, executions, assertDefinition,
+    create: (workflow, key) => api('POST', 'workflows', workflow, key),
+    publish: (id, versionId, key) => api('POST', `${workflowPath(id)}/publish`, { versionId }, key),
+    unpublish: (id, key) => api('POST', `${workflowPath(id)}/unpublish`, {}, key),
     execution: id => api('GET', `executions/${encodeURIComponent(id)}?includeData=true`),
   };
 }

@@ -9,12 +9,17 @@ the Hub returns that status and `{ error: message, code }` over HTTP.
 | Method and path | Body | Response |
 | --- | --- | --- |
 | `GET /api/author` | — | `{ requests, capabilities }` |
-| `POST /api/author` | `{ request, criteria: string[], workflowId? }` | Request detail, status `requested` |
+| `GET /api/author?view=library&limit=30&q=&cursor=` | — | Sidebar `{ requests, nextCursor }`; no Studio or publication-engine discovery |
+| `GET /api/author?view=capabilities` | — | `{ capabilities }` for the authoring surface |
+| `POST /api/author` | `{ id?, request, criteria: string[], workflowId?, build?: { operationId } }` | Save the request, optionally queue **Build and test** in the same action |
 | `GET /api/author/:id` | — | Request detail |
+| `POST /api/author/:id/build` | `{ operationId, retryOf? }` | Queue **Build and test**, or retry a named previous operation |
+| `POST /api/author/:id/cancel` | `{ operationId }` | Cancel the exact queued/running build |
 | `POST /api/author/:id/draft` | — | Request detail with newly generated draft |
 | `POST /api/author/:id/test` | `{ revision }` | Request detail with native execution evidence |
 | `POST /api/author/:id/publish` | `{ revision, approved: true, strategy? }` | Publication evidence. Use `"sibling"` for an inactive existing workflow and `"dual-run-sibling"` for an active one. |
 | `POST /api/author/:id/rollback` | `{ revision, approved: true }` | Request detail with rollback evidence |
+| `POST /api/author/:id/reconcile` | `{ operationId, revision, approved: true }` | Rechecks native state and, if still authorized, resumes the same recorded operation |
 | `POST /api/author/:id/monitor` | — | Request detail with a fresh published-workflow inspection |
 | `POST /api/author/:id/repair` | `{ request?, criteria?: string[] }` | **New** request with a proposed draft linked to its parent and any additional criteria appended |
 
@@ -22,6 +27,16 @@ the Hub returns that status and `{ error: message, code }` over HTTP.
 `isolated` describes Studio tests. `publicationTarget` is `"production"`,
 `"fixture"`, or `null`. Requests may still be recorded before publication is
 configured.
+
+Library rows contain `{ id, request, title, status, createdAt, checkedAt,
+publishedWorkflowId, operation }`, where `operation` is `null` or
+`{ id, state, phase }`. No draft, graph, criteria, test output, or error
+payload is returned. Search `q` matches saved titles and request text
+case-insensitively. The library orders by newest `createdAt`, with request ID
+as a stable tie-breaker; reuse `nextCursor` with the same search until it is
+`null`. The default page size is 30 and the maximum is 100. Opening or
+refreshing the library does not dispatch queued builds. Fetch request detail
+when the user opens a row, and fetch capability status only when needed.
 
 Request detail:
 
@@ -34,7 +49,8 @@ Request detail:
   publication: null || { revision, workflowId, draftRevision, nativeVersionId, publishedAt, strategy, previousWorkflowId, operationId },
   rollback: null || { revision, workflowId, rolledBackAt, operationId },
   monitor: null || { checkedAt, health, drifted, executions },
-  recovery?, // { action, operationId, workflowId, workflowName, nativeVersionId, message }
+  operation: null || { id, retryOf, state, phase, draftRevision, executionId, createdAt, startedAt, finishedAt, error },
+  recovery?, // { action, operationId, workflowId, workflowName, nativeVersionId, revision, strategy, retryUntil, message }
 }
 ```
 
@@ -64,6 +80,33 @@ Rollback unpublishes the publication created by Hub. A `409` means the submitted
 changed; refresh the request and review the current state. Draft, test, publish,
 rollback, and repair requests wait for the operation result. Disable repeated
 actions while a request is pending.
+
+### Build and test
+
+Generate the request `id` and build `operationId` with `crypto.randomUUID()`.
+Reuse those IDs if the save or queue response is lost. Reusing a request ID
+with different request text, criteria, or target returns `409`; reusing a
+build ID returns its existing receipt rather than launching another build.
+Build and test never publishes or approves a workflow.
+
+Both queue entry points return as soon as the operation is persisted. Poll
+`GET /api/author/:id` while `operation.state` is `queued`, `running`, or
+`canceling`. The operation belongs to the Hub process, so closing a window or
+losing a connection does not cancel it. `operation.phase` is `draft` or `test`;
+`draftRevision` identifies the exact graph under test. Terminal states are
+`succeeded`, `failed`, `canceled`, and `interrupted`. The request's usual
+`draft`, `diff` and `test` fields remain the review surface. `error`, when
+present, is `{ code, message }`; `codex_quota` calls for waiting until the
+configured Codex login has capacity again. Capacity failures return `429`.
+
+Cancel uses the existing operation ID and is safe to resend. An in-flight
+Studio subprocess may finish its current step; a canceled step's result is
+not committed. After a Hub restart, queued work can start on reconnect; a
+previously running operation becomes `interrupted` and is not replayed.
+To retry a failed, canceled, or interrupted operation, send a **new**
+`operationId` and its original ID in `retryOf`. A retry can reuse the exact
+committed draft when failure or interruption was during testing. The
+separate Draft and Test actions remain available for diagnosis.
 
 Studio generates and validates the native graph and runs fixture cases using
 fresh, network-disabled n8n containers. `draft.boundaries` identifies replaced
@@ -102,9 +145,17 @@ its trigger. The n8n
 unpublish endpoint does not accept a conditional revision, so a concurrent
 external edit after the last rollback check can still race on the
 Hub-created workflow. An ambiguous native write is recorded as
-`recovery_required` and blocks native retries through the request. Use the
-operation ID, workflow name and native version in recovery evidence to check
-what happened on the publication instance.
+`recovery_required`. Before every mutation, Author records the operation ID,
+reviewed revision, binding, and the native version when known. Independent
+create, publish and unpublish requests derive distinct idempotency keys
+from that operation ID. No native retry occurs automatically.
+
+An approved reconcile can confirm a matching native readback without writing.
+If the state is still unresolved, it can resend the same recorded POST when the
+verified engine image and credential are unchanged and the operation is less
+than 11 hours old. This is inside n8n's 12-hour retention window. If the
+reviewed baseline changed or the replay window closed, the operation remains
+held for inspection in n8n.
 
 Run `node checks/author-proof.mjs` to reproduce the lifecycle. It creates its
 own disposable publication target and Studio test containers with private

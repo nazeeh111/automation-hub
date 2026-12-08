@@ -4,14 +4,14 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { authorRoute } from '../hub/author/service.mjs';
-import { authorConfig, isolatedN8n } from '../hub/author/n8n.mjs';
+import { authorConfig, isolatedN8n, localDockerSocket, verifiedImage } from '../hub/author/n8n.mjs';
 import { run, workflowBody } from '../hub/author/support.mjs';
 import { startHub } from '../hub/service.mjs';
+import { guardStudioContainers } from './author-docker.mjs';
 import { installResponsesFixture } from './author-responses.mjs';
 
 const fixtureCodex = process.argv.includes('--fixture-codex');
 const proofId = randomUUID();
-const image = 'docker.n8n.io/n8nio/n8n:2.49.8@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
 const proofRoot = resolve('.data/author-fixture');
 await mkdir(proofRoot, { recursive: true, mode: 0o700 });
 const directory = await mkdtemp(join(proofRoot, 'proof-'));
@@ -19,13 +19,15 @@ process.env.HUB_AUTHOR_PROOF_RUN_ID = proofId;
 
 const name = `automation-hub-author-proof-${proofId}`;
 const proofLabel = 'com.automation-hub.author.proof-run';
+const socket = await localDockerSocket();
+const docker = (...args) => run('docker', ['--host', socket, ...args]);
 const created = (await run('docker', [
-  'run', '-d', '--pull', 'never', '--name', name, '--label', `${proofLabel}=${proofId}`,
+  '--host', socket, 'run', '-d', '--pull', 'never', '--name', name, '--label', `${proofLabel}=${proofId}`,
   '--label', 'com.automation-hub.author.isolated=true', '-p', '127.0.0.1::5678',
   '-e', 'N8N_SECURE_COOKIE=false', '-e', 'N8N_DIAGNOSTICS_ENABLED=false',
-  '-e', 'N8N_VERSION_NOTIFICATIONS_ENABLED=false', '-e', 'GENERIC_TIMEZONE=UTC', image,
+  '-e', 'N8N_VERSION_NOTIFICATIONS_ENABLED=false', '-e', 'GENERIC_TIMEZONE=UTC', verifiedImage,
 ])).trim();
-let hub, tokens, config, native, broker;
+let hub, tokens, config, native, broker, studioContainers;
 const evidence = {
   proofId, publicationInstance: created,
   codex: fixtureCodex ? 'actual Codex CLI with local deterministic Responses fixture' : 'live Codex CLI',
@@ -33,7 +35,7 @@ const evidence = {
 };
 
 async function bootstrap() {
-  const [inspection] = JSON.parse(await run('docker', ['inspect', created]));
+  const [inspection] = JSON.parse(await docker('inspect', created));
   assert.equal(inspection.Id, created);
   assert.equal(inspection.Name, `/${name}`);
   assert.equal(inspection.Config.Labels[proofLabel], proofId);
@@ -62,7 +64,7 @@ async function bootstrap() {
     method: 'POST', headers: { ...headers, cookie },
     body: JSON.stringify({
       label: 'Disposable Author proof', expiresAt: Math.floor(Date.now() / 1_000) + 3_600,
-      scopes: ['workflow:create', 'workflow:read', 'workflow:update', 'workflow:delete', 'workflow:activate',
+      scopes: ['workflow:create', 'workflow:read', 'workflow:list', 'workflow:update', 'workflow:delete', 'workflow:activate',
         'workflow:deactivate', 'execution:list', 'execution:read'],
     }),
   });
@@ -98,39 +100,123 @@ const spec = {
 
 async function tested(record) {
   await action(record, 'test', { revision: 'stale' }, 409);
-  const tested = await action(record, 'test', { revision: record.draft.revision });
+  return verifyTest(await action(record, 'test', { revision: record.draft.revision }));
+}
+
+async function verifyTest(tested) {
   assert.equal(tested.status, 'tested', JSON.stringify(tested.test));
   assert(tested.test.executionId, 'Expected a native execution id');
   assert(tested.test.instanceId, 'Expected an isolated runtime identity');
   assert.notEqual(tested.test.instanceId, native.instance);
+  const owned = await studioContainers();
+  assert(tested.test.cases.every(fixture => owned.has(fixture.instanceId)),
+    'All test evidence must come from uniquely labeled containers launched by this proof.');
   assert(tested.test.checks.every(check => check.passed));
   return tested;
 }
 
+async function losePublicationReceipts(record, approval) {
+  const fetchActual = globalThis.fetch;
+  let nativeId, nativeVersion;
+  const createKeys = [];
+  const publishKeys = [];
+  const createPath = `${config.origin}/api/v1/workflows`;
+  globalThis.fetch = async (url, options) => {
+    const response = await fetchActual(url, options);
+    if (url === createPath && options?.method === 'POST' && response.ok) {
+      const idempotencyKey = options.headers['Idempotency-Key'];
+      createKeys.push(idempotencyKey);
+      const operation = await response.clone().json();
+      if (!nativeId) {
+        nativeId = operation.id;
+        throw new Error('Proof discarded the successful native create reply.');
+      }
+      assert.equal(operation.id, nativeId, 'n8n replayed the existing workflow instead of creating another.');
+    } else if (url === `${createPath}/${nativeId}/publish` && options?.method === 'POST' && response.ok) {
+      publishKeys.push(options.headers['Idempotency-Key']);
+      nativeVersion = JSON.parse(options.body).versionId;
+      throw new Error('Proof discarded the successful native publish reply.');
+    }
+    return response;
+  };
+  try {
+    await action(record, 'publish', approval, 503);
+    const { status, recovery } = await call('GET', `author/${record.id}`);
+    assert.equal(status, 'recovery_required');
+    assert.equal(recovery.workflowId, null);
+    assert.equal(recovery.revision, approval.revision);
+    await action(record, 'publish', approval, 409);
+    await action(record, 'reconcile', { ...approval, operationId: 'incorrect' }, 409);
+    const retry = { ...approval, operationId: recovery.operationId };
+    const currentTime = Date.now;
+    try {
+      Date.now = () => currentTime() + 12 * 60 * 60 * 1000;
+      await action(record, 'reconcile', retry, 409);
+    } finally {
+      Date.now = currentTime;
+    }
+    assert.equal(createKeys.length, 1, 'An expired operation does not replay.');
+    await action(record, 'reconcile', retry, 503);
+    const next = (await call('GET', `author/${record.id}`)).recovery;
+    assert.equal(next.workflowId, nativeId);
+    assert.equal(next.nativeVersionId, nativeVersion);
+    const published = await action(record, 'reconcile', retry);
+    assert.deepEqual(createKeys, [`${recovery.operationId}:create`, `${recovery.operationId}:create`]);
+    assert.deepEqual(publishKeys, [`${recovery.operationId}:publish`]);
+    assert.equal(published.publication.operationId, recovery.operationId);
+    assert.equal(published.publication.workflowId, nativeId);
+    evidence.checks.push({ check: 'lost create and publish replies reconciled by native idempotency and version readback; expiry rejected',
+      operationId: recovery.operationId, workflowId: nativeId, nativeVersion });
+    return published;
+  } finally {
+    globalThis.fetch = fetchActual;
+  }
+}
+
 try {
   await bootstrap();
+  studioContainers = await guardStudioContainers(directory, proofId, socket);
   if (fixtureCodex) broker = await installResponsesFixture(directory);
   hub = await startHub({ directory, port: 0, modules: { author: { authorRoute } } });
   tokens = Object.fromEntries(await Promise.all(['ui', 'reporter'].map(async role =>
     [role, (await readFile(join(directory, `${role}.token`), 'utf8')).trim()])));
   await call('GET', 'author', undefined, 403, 'reporter');
-  assert((await call('GET', 'author')).capabilities.configured);
-  const request = await call('POST', 'author', spec);
-  const draft = await action(request, 'draft');
-  assert.equal(draft.status, 'drafted');
-  assert(draft.diff.added.some(change => change.path.startsWith('nodes/')));
-  assert(draft.draft.untestedCriteria.some(check => check.criterion === 3));
-  const approval = { revision: draft.draft.revision, approved: true };
-  await action(draft, 'publish', approval, 409);
-  await action(draft, 'publish', { revision: draft.draft.revision }, 400);
-  const verified = await tested(draft);
-  const publication = await action(verified, 'publish', approval);
+  assert((await call('GET', 'author?view=capabilities')).capabilities.configured);
+  const input = { ...spec, id: randomUUID(), build: { operationId: randomUUID() } };
+  const request = await call('POST', 'author', input);
+  assert.equal(request.operation.state, 'queued');
+  const duplicate = await call('POST', 'author', input);
+  assert.equal(duplicate.id, request.id);
+  assert.equal(duplicate.operation.id, input.build.operationId);
+  await call('POST', 'author', { ...input, request: 'Conflicting replay' }, 409);
+  let buildResult;
+  for (let attempt = 0; attempt < 300; attempt++) {
+    buildResult = await call('GET', `author/${request.id}`);
+    if (!['queued', 'running'].includes(buildResult.operation.state)) break;
+    await delay(500);
+  }
+  assert.equal(buildResult.operation.state, 'succeeded', JSON.stringify(buildResult.operation));
+  const verified = await verifyTest(buildResult);
+  assert(verified.diff.added.some(change => change.path.startsWith('nodes/')));
+  assert(verified.draft.untestedCriteria.some(check => check.criterion === 3));
+  assert.equal(verified.operation.draftRevision, verified.draft.revision);
+  assert.equal(verified.operation.executionId, verified.test.executionId);
+  const library = await call('GET', 'author?view=library&limit=1&q=heartbeat');
+  assert.equal(library.requests[0].operation.id, input.build.operationId);
+  assert(!Object.hasOwn(library.requests[0], 'draft'));
+  const workflows = await fetch(`${config.origin}/api/v1/workflows`, {
+    headers: { 'X-N8N-API-KEY': config.key },
+  });
+  assert.deepEqual((await workflows.json()).data, [], 'Build and test never creates a publication workflow.');
+  const approval = { revision: verified.draft.revision, approved: true };
+  await action(verified, 'publish', { revision: verified.draft.revision }, 400);
+  const publication = await losePublicationReceipts(verified, approval);
   const id = publication.publication.workflowId;
   const published = await native.get(id);
   assert.equal(published.active, true);
   assert.equal(published.activeVersionId, publication.publication.nativeVersionId);
   evidence.checks.push({ check: 'request → Codex response → reviewed diff → isolated test → approved publication',
-    requestId: request.id, workflowId: id, versionId: published.activeVersionId,
+    requestId: request.id, buildOperationId: input.build.operationId, workflowId: id, versionId: published.activeVersionId,
     operationId: publication.publication.operationId,
     cases: verified.test.cases.map(({ name, instanceId, executionId }) => ({ name, instanceId, executionId })),
     assertions: verified.test.checks.map(({ criterion, expected, actual }) => ({ criterion, expected, actual })),
@@ -208,7 +294,7 @@ try {
 } finally {
   await hub?.close();
   await broker?.close();
-  const [inspection] = JSON.parse(await run('docker', ['inspect', created]));
+  const [inspection] = JSON.parse(await docker('inspect', created));
   assert.equal(inspection.Config.Labels[proofLabel], proofId);
-  await run('docker', ['rm', '-f', created]);
+  await docker('rm', '-f', created);
 }

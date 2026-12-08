@@ -22,16 +22,19 @@ also exercises the real CLI against the worker's local Responses fixture.
 
 The first n8n execution splits 320 identities, runs the first group of eight,
 and waits for the operator. The check kills and restarts Hub on the same
-data and port during this persisted timed wait. It submits the exact browser
-and script answers through **Needs you** in the rendered Hub. n8n wakes on
-its own timer, reads the two exact queued items, and advances the same
-execution without a handoff callback. It reconciles the two lost replies
-and repeats only the effect proven absent. A separate native webhook wait
-lets the operator cancel the 312 unstarted items at the batch boundary;
-the proof explicitly releases that independent cancellation gate.
+data and port during this persisted timed wait. It submits the script answer
+and then the exact browser answer in the rendered Hub via **Automation index
+→ Needs you → worker item**.
+n8n wakes after its 65-second interval, reads the two exact queued items,
+and advances the same execution without a handoff callback. It reconciles
+the two lost replies and repeats only the effect proven absent. A separate
+native webhook wait lets the operator cancel the 312 unstarted items at the
+batch boundary; the proof explicitly releases that independent cancellation
+gate.
 
 After the operator reopens the run, a second n8n execution submits the same
 run identity and input and processes all identities in 40 native groups.
+Native HTTP transport retries reuse the same run payload or item revision.
 The check compares the first eight items with their original complete
 records, verifies every normalized result and its attempt count, and checks
 that one terminal item failure did not prevent the 319 successes. The n8n
@@ -41,3 +44,6 @@ worker at `/usr/bin/false` to produce the terminal failure deterministically;
 the earlier CLI result, if available, is retained. Only the redacted summary
 survives cleanup. `evidence.json` is the summary from a verified run; each
 rehearsal emits its own instance-local workflow and execution identities.
+
+See the [worker API contract](../../hub/workers/CONTRACT.md) and
+[native Wait node](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.wait/).

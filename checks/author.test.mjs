@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { authorConfig } from '../hub/author/n8n.mjs';
 import { createAuthorRoute } from '../hub/author/service.mjs';
 
@@ -45,4 +47,165 @@ test('private authoring persists requests independently of the native runtimes',
   assert.deepEqual((await call('GET', '/api/author')).requests, [created]);
   assert.equal((await stat(join(directory, 'author', `${created.id}.json`))).mode & 0o777, 0o600);
   assert.deepEqual(events.map(event => event.status), ['created']);
+});
+
+const request = { request: 'Emit a heartbeat.', criteria: ['The heartbeat is emitted.'] };
+const publicationInstance = 'a'.repeat(64);
+const caseInstance = 'b'.repeat(64);
+const isolatedEvidence = {
+  passed: true, instanceId: caseInstance, executionId: 'isolated:1', cases: [{ instanceId: caseInstance }],
+};
+const makeDraft = () => ({ summary: 'Emit a heartbeat', workflow: { name: 'Heartbeat', nodes: [], connections: {}, settings: {} } });
+const deferred = () => Promise.withResolvers();
+
+async function setup(t) {
+  const root = resolve('.data', 'author-fixture');
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const directory = await mkdtemp(join(root, 'build-test-'));
+  t.after(() => rm(directory, { force: true, recursive: true }));
+  const connect = studio => {
+    const route = createAuthorRoute(studio, async () => ({ instance: publicationInstance, identity: 'publication' }));
+    return (method, path = '', body, search) => route({
+      method, path: `/api/author${path}`, body, directory, query: new URLSearchParams(search), role: 'ui',
+    });
+  };
+  return { directory, connect };
+}
+
+async function until(probe, accept) {
+  for (let i = 0; i < 200; i++) {
+    const value = await probe();
+    if (accept(value)) return value;
+    await delay(10);
+  }
+  assert.fail('Timed out waiting for the authoring receipt.');
+}
+
+test('a detached build deduplicates both IDs and parks the exact draft and evidence for review', async t => {
+  const { connect } = await setup(t);
+  const drafting = deferred();
+  const testing = deferred();
+  let drafts = 0;
+  let tests = 0;
+  const call = connect({
+    async createStudioDraft() { drafts++; await drafting.promise; return makeDraft(); },
+    async testStudioDraft(draft) {
+      tests++;
+      await testing.promise;
+      assert(draft.revision);
+      return isolatedEvidence;
+    },
+  });
+  const id = randomUUID();
+  const operationId = randomUUID();
+  const input = { ...request, id, build: { operationId } };
+  const accepted = await call('POST', '', input);
+  assert.equal(accepted.operation.state, 'queued');
+  await until(() => call('GET', `/${id}`), record => record.operation.state === 'running');
+  assert.equal((await call('POST', '', input)).operation.id, operationId);
+  await assert.rejects(call('POST', '', { ...input, criteria: ['Different.'] }), { code: 'request_id_conflict' });
+  await assert.rejects(call('POST', `/${id}/build`, { operationId: randomUUID() }), { code: 'build_unavailable' });
+  await assert.rejects(call('POST', `/${id}/publish`, { approved: true, revision: 'stale' }), { status: 409 });
+  drafting.resolve();
+  const committed = await until(() => call('GET', `/${id}`), record => record.operation.phase === 'test');
+  assert(committed.draft.revision);
+  assert.equal(committed.operation.draftRevision, committed.draft.revision);
+  assert.equal(committed.test, null);
+  testing.resolve();
+  const review = await until(() => call('GET', `/${id}`), record => record.operation.state === 'succeeded');
+  assert.equal(review.operation.executionId, review.test.executionId);
+  assert.equal(review.draft.revision, review.test.revision);
+  assert.equal(review.publication, null);
+  assert.equal((await call('POST', `/${id}/build`, { operationId })).operation.state, 'succeeded');
+  assert.deepEqual([drafts, tests], [1, 1]);
+});
+
+test('build capacity, exact cancellation and Codex quota are visible in durable receipts', async t => {
+  const { connect } = await setup(t);
+  // Hold both model calls while the rest of the queue remains cancelable.
+  const release = deferred();
+  let drafted = 0;
+  const call = connect({
+    async createStudioDraft() {
+      drafted++;
+      await release.promise;
+      throw Object.assign(new Error('The configured Codex login has reached its usage limit.'), {
+        status: 503, code: 'codex_quota',
+      });
+    },
+  });
+  const create = () => call('POST', '', { ...request, id: randomUUID(), build: { operationId: randomUUID() } });
+  const queued = await Promise.all(Array.from({ length: 8 }, create));
+  await until(() => drafted, count => count === 2);
+  await assert.rejects(create(), { status: 429, code: 'author_build_capacity' });
+  const records = await Promise.all(queued.map(({ id }) => call('GET', `/${id}`)));
+  const running = records.filter(item => item.operation.state === 'running');
+  const waiting = records.filter(item => item.operation.state === 'queued');
+  assert.equal(running.length, 2);
+  assert.equal(waiting.length, 6);
+  const cancel = ({ id, operation }) => call('POST', `/${id}/cancel`, { operationId: operation.id });
+  assert.equal((await cancel(running[0])).operation.state, 'canceling');
+  for (const record of waiting) assert.equal((await cancel(record)).operation.state, 'canceled');
+  assert.equal((await cancel(waiting[0])).operation.state, 'canceled');
+  release.resolve();
+  const canceled = await until(() => call('GET', `/${running[0].id}`), record => record.operation.state === 'canceled');
+  const failed = await until(() => call('GET', `/${running[1].id}`), record => record.operation.state === 'failed');
+  assert.equal(canceled.draft, null);
+  assert.equal(failed.operation.error.code, 'codex_quota');
+  assert.equal(drafted, 2);
+});
+
+test('restart holds an interrupted test and library pages remain offline with a stable order', async t => {
+  const { connect, directory } = await setup(t);
+  const save = connect({});
+  const records = await Promise.all([1, 2, 3].map(() => save('POST', '', { ...request, id: randomUUID() })));
+  const archived = records[0];
+  const originalId = randomUUID();
+  const queuedId = randomUUID();
+  const sameTime = '2026-12-08T00:00:00.000Z';
+  for (const [index, record] of records.entries()) {
+    record.createdAt = sameTime;
+    if (index === 0) {
+      record.instance = 'publication';
+      record.draft = { ...makeDraft(), revision: 'saved-revision' };
+      record.operations = [{ id: originalId, state: 'running', phase: 'test', retryOf: null, draftRevision: 'saved-revision' }];
+    }
+    if (index === 1) record.operations = [{ id: queuedId, state: 'queued', phase: 'draft', retryOf: null, createdAt: sameTime }];
+    const path = join(directory, 'author', `${record.id}.json`);
+    await writeFile(path, JSON.stringify(record), { mode: 0o600 });
+  }
+  let drafts = 0;
+  let capabilities = 0;
+  const call = connect({
+    studioCapabilities() { capabilities++; return { configured: true }; },
+    createStudioDraft() { drafts++; return makeDraft(); },
+    testStudioDraft() { return isolatedEvidence; },
+  });
+  const query = { view: 'library', limit: '1', q: 'HEARTBEAT' };
+  const actual = [];
+  let cursor;
+  do {
+    const result = await call('GET', '', undefined, { ...query, ...(cursor ? { cursor } : {}) });
+    assert.equal(result.requests.length, 1);
+    assert(!Object.hasOwn(result.requests[0], 'draft'));
+    assert(!Object.hasOwn(result.requests[0], 'test'));
+    actual.push(result.requests[0]);
+    cursor = result.nextCursor;
+  } while (cursor);
+  assert.deepEqual(actual.map(row => row.id), records.map(row => row.id).sort().reverse());
+  assert.equal(actual.find(row => row.id === archived.id).operation.state, 'interrupted');
+  assert.equal(actual.find(row => row.id === records[1].id).operation.state, 'queued');
+  assert.equal(capabilities, 0);
+  assert.equal(drafts, 0);
+  const retryId = randomUUID();
+  const retry = await call('POST', `/${archived.id}/build`, { operationId: retryId, retryOf: originalId });
+  assert.equal(retry.operation.phase, 'test');
+  const completed = await until(() => call('GET', `/${archived.id}`), record => record.operation.state === 'succeeded');
+  assert.equal(completed.operation.retryOf, originalId);
+  assert.equal(completed.test.revision, 'saved-revision');
+  const resumed = await until(() => call('GET', `/${records[1].id}`), record => record.operation.state === 'succeeded');
+  assert.equal(resumed.operation.id, queuedId);
+  assert.equal(drafts, 1, 'Only unstarted queued work regenerates a draft after reconnect.');
+  assert.equal(JSON.parse(await readFile(join(directory, 'author', `${archived.id}.json`), 'utf8'))
+    .operations[0].state, 'interrupted');
 });

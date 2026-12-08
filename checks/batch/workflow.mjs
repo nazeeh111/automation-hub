@@ -30,7 +30,11 @@ export function buildWorkflow({ hubOrigin, credentialId }) {
       method, url: expr(url), authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth',
       ...(jsonBody ? { sendBody: true, specifyBody: 'json', jsonBody } : {}),
       options: { batching: { batch: { batchSize: 4, batchInterval: 30 } }, timeout: 20_000 },
-    }, { credentials: { httpHeaderAuth: { id: credentialId, ...headerAuth } } });
+    }, {
+      credentials: { httpHeaderAuth: { id: credentialId, ...headerAuth } },
+      // Native transport retries reuse the same run payload or item revision.
+      retryOnFail: true, maxTries: 3, waitBetweenTries: 1_000,
+    });
   }
   function set(name, position, source) {
     add(name, 'set', 3.4, position, { mode: 'raw', jsonOutput: expr(`JSON.stringify(${source})`), options: {} });

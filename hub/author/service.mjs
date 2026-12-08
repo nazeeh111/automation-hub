@@ -3,9 +3,11 @@ import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { authorConfig, isolatedN8n } from './n8n.mjs';
 import { canonical, fail, fingerprint, nativeRevision, workflowBody } from './support.mjs';
+import { activeOperation, buildRunner, cancelBuild, checkId, currentOperation, queueBuild } from './builds.mjs';
 
 const collection = '/api/author';
-const actions = new Set(['draft', 'test', 'publish', 'rollback', 'monitor', 'repair']);
+const actions = new Set(['build', 'cancel', 'draft', 'test', 'publish', 'rollback', 'reconcile', 'monitor', 'repair']);
+const replayWindow = 11 * 60 * 60 * 1000;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const locks = new Map();
 const now = () => new Date().toISOString();
@@ -30,29 +32,45 @@ function persistence(directory, emit) {
   };
   return {
     get,
+    async find(id) {
+      try { return await get(id); } catch (error) {
+        if (error.code === 'request_not_found') return null;
+        throw error;
+      }
+    },
     async list() {
       const names = await readdir(directory);
       const requests = await Promise.all(names.filter(name => name.endsWith('.json') && uuid.test(name.slice(0, -5)))
         .map(name => get(name.slice(0, -5))));
-      return requests.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return requests.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
     },
     async save(record) {
       record.updatedAt = now();
       const temporary = join(directory, `${record.id}.${randomUUID()}.tmp`);
       await writeFile(temporary, JSON.stringify(record), { mode: 0o600 });
       await rename(temporary, path(record.id));
-      const status = { requested: 'created', drafted: 'draft', tested: 'tested', test_failed: 'failed',
+      const operation = currentOperation(record);
+      const operationStatus = { queued: 'queued', running: 'running', canceling: 'running',
+        succeeded: 'tested', failed: 'failed', canceled: 'canceled', interrupted: 'uncertain' }[operation?.state];
+      const status = operationStatus || { requested: 'created', drafted: 'draft', tested: 'tested', test_failed: 'failed',
         published: 'published', rolled_back: 'restored' }[record.status];
       const key = [record.id, record.status, record.draft?.revision, record.test?.testedAt,
-        record.publication?.revision, record.rollback?.revision, record.monitor?.checkedAt].join(':');
-      if (status && !record.pending) emit?.({ key, status });
+        record.publication?.revision, record.rollback?.revision, record.monitor?.checkedAt, operation?.id,
+        operation?.state, operation?.phase].join(':');
+      if (status && !record.pending) {
+        try { emit?.({ key, status: record.publication ? (record.rollback ? 'restored' : 'published') : status }); } catch {
+          // A detached build can finish while the Hub is closing its event feed.
+        }
+      }
     },
   };
 }
 
-function detail(record) {
-  const { instance, base, pending, ...result } = record;
+function detail(record, operation = currentOperation(record)) {
+  const { instance, base, pending, operations, ...result } = record;
+  result.operation = operation;
   if (pending) {
+    const deadline = Date.parse(pending.startedAt) + replayWindow;
     result.status = 'recovery_required';
     result.recovery = {
       action: pending.action,
@@ -60,10 +78,53 @@ function detail(record) {
       workflowId: pending.workflowId ?? null,
       workflowName: pending.workflowName,
       nativeVersionId: pending.nativeVersionId ?? null,
+      revision: pending.approvalRevision,
+      strategy: pending.strategy,
+      retryUntil: Number.isFinite(deadline) ? new Date(deadline).toISOString() : null,
       message: 'A native authoring write is pending or could not be verified. Inspect the n8n publication engine before making further changes.',
     };
   }
   return result;
+}
+
+async function library(store, query) {
+  const limitText = query.get('limit') ?? '30';
+  const limit = Number(limitText);
+  const search = (query.get('q') ?? '').trim().toLowerCase();
+  if (!/^\d{1,3}$/.test(limitText) || limit < 1 || limit > 100 || search.length > 200) {
+    fail(400, 'invalid_library_query', 'Use a page size from 1 to 100 and a search under 201 characters.');
+  }
+  const cursorText = query.get('cursor');
+  let cursor;
+  if (cursorText) {
+    try {
+      if (!/^[A-Za-z0-9_-]{1,1024}$/.test(cursorText)) throw new Error();
+      cursor = JSON.parse(Buffer.from(cursorText, 'base64url').toString());
+      if (!Array.isArray(cursor) || cursor.length !== 3 || typeof cursor[0] !== 'string' ||
+        new Date(cursor[0]).toISOString() !== cursor[0] || typeof cursor[1] !== 'string' ||
+        !uuid.test(cursor[1]) || cursor[2] !== search) throw new Error();
+    } catch { fail(400, 'invalid_library_cursor', 'Use the cursor from the same library search.'); }
+  }
+  const matching = (await store.list()).filter(record => {
+    if (cursor && (record.createdAt > cursor[0] || (record.createdAt === cursor[0] && record.id >= cursor[1]))) return false;
+    const title = record.draft?.workflow.name ?? '';
+    return !search || title.toLowerCase().includes(search) || record.request.toLowerCase().includes(search);
+  }).slice(0, limit + 1);
+  const page = matching.slice(0, limit);
+  const last = page.at(-1);
+  const requests = page.map(record => {
+    const operation = currentOperation(record);
+    return {
+      id: record.id, request: record.request, title: record.draft?.workflow.name ?? null,
+      status: record.pending ? 'recovery_required' : record.status, createdAt: record.createdAt,
+      checkedAt: record.monitor?.checkedAt ?? record.test?.testedAt ?? null,
+      publishedWorkflowId: record.publication?.workflowId ?? null,
+      operation: operation ? { id: operation.id, state: operation.state, phase: operation.phase } : null,
+    };
+  });
+  const nextCursor = matching.length > limit
+    ? Buffer.from(JSON.stringify([last.createdAt, last.id, search])).toString('base64url') : null;
+  return { requests, nextCursor };
 }
 
 function text(value, name, max) {
@@ -84,7 +145,8 @@ function requestRecord(body, parentId = null) {
     fail(400, 'invalid_request', 'Workflow ID is invalid.');
   }
   return {
-    id: randomUUID(), request, criteria, workflowId, parentId, status: 'requested',
+    id: body.id === undefined ? randomUUID() : checkId(body.id, 'Request ID'),
+    request, criteria, workflowId, parentId, status: 'requested',
     createdAt: now(), draft: null, diff: null, test: null, publication: null, rollback: null, monitor: null,
   };
 }
@@ -120,7 +182,7 @@ function approval(body) {
   if (body?.approved !== true) fail(400, 'approval_required', 'Explicit approval is required for this n8n change.');
 }
 
-async function generate(record, native, directory, store, studio, evidence) {
+async function generate(record, native, directory, studio, evidence) {
   if (record.publication) conflict('Create a repair request to revise a published workflow.');
   const target = record.workflowId ? await native.get(record.workflowId) : null;
   if (target?.isArchived) fail(422, 'archived_workflow', 'An archived workflow cannot be the basis of a new publication.');
@@ -129,6 +191,11 @@ async function generate(record, native, directory, store, studio, evidence) {
     directory, request: record.request, criteria: record.criteria,
     currentWorkflow: previous, monitorEvidence: evidence ?? null,
   });
+  for (const node of proposal.workflow.nodes) {
+    if (['n8n-nodes-base.webhook', 'n8n-nodes-base.formTrigger'].includes(node.type)) {
+      node.webhookId ??= randomUUID();
+    }
+  }
   const baseRevision = target ? nativeRevision(target) : null;
   if (target) proposal.workflow.name = `${proposal.workflow.name.slice(0, 104)} [Hub ${record.id.slice(0, 8)}]`;
   record.instance = native.identity;
@@ -143,16 +210,12 @@ async function generate(record, native, directory, store, studio, evidence) {
   record.diff = workflowDiff(previous, proposal.workflow);
   record.status = 'drafted';
   record.test = null;
-  await store.save(record);
   return record;
 }
 
-async function test(record, body, publication, store, studio) {
+async function test(record, body, publication, studio) {
   if (record.publication) conflict('Create a new request to test a change to a published workflow.');
   revision(body?.revision, record.draft?.revision);
-  record.test = null;
-  record.status = 'drafted';
-  await store.save(record);
   const evidence = await studio.testStudioDraft(record.draft);
   if (evidence.passed && !separateEvidence(evidence, publication.instance)) {
     conflict('The test did not attest to an n8n instance separate from publication.');
@@ -161,7 +224,6 @@ async function test(record, body, publication, store, studio) {
     ...evidence, revision: record.draft.revision, testedAt: now(),
   };
   record.status = evidence.passed ? 'tested' : 'test_failed';
-  await store.save(record);
   return record;
 }
 
@@ -193,71 +255,78 @@ async function publish(record, body, native, store) {
     }
     fail(400, 'sibling_approval_required', 'Approve the versioned sibling strategy explicitly. The original workflow will remain inactive.');
   }
-  const definition = record.draft.workflow;
-  const before = targetId ? await native.getOrNull(targetId) : null;
-  if (targetId && (!before || nativeRevision(before) !== record.base?.revision)) {
-    conflict('The n8n workflow changed after drafting. Generate a new draft against the current version.');
-  }
-  const operationId = randomUUID();
-  record.pending = { action: 'publish', operationId, workflowId: null, workflowName: definition.name };
+  await checkBase(record, native);
+  record.pending = {
+    ...intent('publish', record.draft.revision, native),
+    strategy, workflowId: null, workflowName: record.draft.workflow.name, phase: 'create',
+  };
   await store.save(record);
-  let staged;
-  try {
-    if (targetId) {
-      const latest = await native.getOrNull(targetId);
-      if (!latest || nativeRevision(latest) !== record.base.revision) {
+  return completePublication(record, native, store);
+}
+
+function intent(action, approvalRevision, native) {
+  return { action, approvalRevision, operationId: randomUUID(), startedAt: now(),
+    credentialFingerprint: native.credentialFingerprint, idempotencyVerified: native.idempotencyVerified };
+}
+
+function checkReplay(pending, native) {
+  const age = Date.now() - Date.parse(pending.startedAt);
+  if (!pending.idempotencyVerified || !native.idempotencyVerified ||
+    pending.credentialFingerprint !== native.credentialFingerprint ||
+    !Number.isFinite(age) || age < 0 || age >= replayWindow) {
+    conflict('This operation cannot be retried within its verified idempotency window. Inspect it in n8n.');
+  }
+}
+
+async function checkBase(record, native) {
+  if (!record.workflowId) return;
+  const current = await native.getOrNull(record.workflowId);
+  if (!current || nativeRevision(current) !== record.base?.revision) {
+    conflict('The original n8n workflow changed after drafting. Review its current version before publishing a sibling.');
+  }
+}
+
+async function completePublication(record, native, store, recovering = false) {
+  const operation = record.pending;
+  const definition = record.draft.workflow;
+  if (!operation.workflowId) {
+    if (recovering) checkReplay(operation, native);
+    try { await checkBase(record, native); } catch (error) {
+      if (!recovering) {
         record.pending = null;
         await store.save(record);
-        conflict('The n8n workflow changed before publication.');
       }
+      throw error;
     }
-    const saved = await native.create(definition);
-    record.pending.workflowId = saved.id;
+    const saved = await native.create(definition, `${operation.operationId}:create`);
+    operation.workflowId = saved.id;
+    operation.nativeVersionId = saved.versionId;
     await store.save(record);
-    staged = await native.assertDefinition(saved.id, definition);
-    if (staged.versionId !== saved.versionId || staged.active || staged.activeVersionId) {
-      conflict('The new workflow changed while its draft was saved.');
-    }
-    record.pending.nativeVersionId = staged.versionId;
+  }
+  let current = await native.assertDefinition(operation.workflowId, definition);
+  if (current.versionId !== operation.nativeVersionId) conflict('The n8n draft changed after it was created.');
+  if (!(operation.phase === 'publish' && current.active && current.activeVersionId === current.versionId)) {
+    if (current.active || current.activeVersionId) conflict('The new workflow became active outside this approved publication.');
+    if (recovering) checkReplay(operation, native);
+    await checkBase(record, native);
+    operation.phase = 'publish';
+    operation.publishStartedAt ??= now();
     await store.save(record);
-    if (targetId) {
-      const latest = await native.getOrNull(targetId);
-      if (!latest || nativeRevision(latest) !== record.base.revision) {
-        const current = await native.getOrNull(staged.id);
-        if (current && nativeRevision(current) === nativeRevision(staged)) {
-          await native.remove(staged.id);
-          record.pending = null;
-          await store.save(record);
-        }
-        conflict('The original n8n workflow changed before sibling publication.');
-      }
-    }
-    await native.publish(staged.id, staged.versionId);
-    const published = await native.assertDefinition(staged.id, definition);
-    if (!published.active || published.activeVersionId !== staged.versionId) {
+    await native.publish(current.id, current.versionId, `${operation.operationId}:publish`);
+    current = await native.assertDefinition(current.id, definition);
+    if (!current.active || current.activeVersionId !== operation.nativeVersionId || current.versionId !== operation.nativeVersionId) {
       conflict('n8n did not report the reviewed version as published.');
     }
-    record.publication = {
-      revision: nativeRevision(published), workflowId: published.id, nativeVersionId: published.activeVersionId,
-      draftRevision: record.draft.revision, publishedAt: now(),
-      strategy, previousWorkflowId: targetId, operationId,
-    };
-    record.pending = null;
-    record.status = 'published';
-    await store.save(record);
-    return record;
-  } catch (error) {
-    // On failure only compensate a draft still matching our own staged write.
-    if (record.pending && staged && ['native_operation_failed', 'native_write_conflict'].includes(error.code)) {
-      const current = await native.getOrNull(staged.id);
-      if (current && nativeRevision(current) === nativeRevision(staged)) {
-        await native.remove(staged.id);
-        record.pending = null;
-        await store.save(record);
-      }
-    }
-    throw error;
   }
+  record.publication = {
+    revision: nativeRevision(current), workflowId: current.id, nativeVersionId: current.activeVersionId,
+    draftRevision: record.draft.revision, publishedAt: operation.publishStartedAt,
+    strategy: operation.strategy, previousWorkflowId: record.workflowId, operationId: operation.operationId,
+  };
+  record.pending = null;
+  record.status = 'published';
+  await store.save(record);
+  return record;
 }
 
 async function rollback(record, body, native, store) {
@@ -269,25 +338,44 @@ async function rollback(record, body, native, store) {
   if (!current || nativeRevision(current) !== publishedRevision) {
     conflict('The n8n workflow changed since publication. Review the current workflow before rolling back.');
   }
-  const operationId = randomUUID();
-  record.pending = { action: 'rollback', operationId, workflowId, workflowName: current.name, nativeVersionId: current.versionId };
+  record.pending = {
+    ...intent('rollback', publishedRevision, native), workflowId, workflowName: current.name, nativeVersionId: current.versionId,
+  };
   await store.save(record);
-  const latest = await native.getOrNull(workflowId);
-  if (!latest || nativeRevision(latest) !== publishedRevision) {
-    record.pending = null;
-    await store.save(record);
-    conflict('The n8n workflow changed before rollback.');
+  return completeRollback(record, native, store);
+}
+
+async function completeRollback(record, native, store, recovering = false) {
+  const { workflowId, nativeVersionId, operationId } = record.pending;
+  let current = await native.assertDefinition(workflowId, record.draft.workflow);
+  if (!recovering || current.active || current.activeVersionId) {
+    if (nativeRevision(current) !== record.publication.revision) {
+      if (!recovering) {
+        record.pending = null;
+        await store.save(record);
+      }
+      conflict('The n8n workflow changed before rollback.');
+    }
+    if (recovering) checkReplay(record.pending, native);
+    await native.unpublish(workflowId, `${operationId}:unpublish`);
+    current = await native.assertDefinition(workflowId, record.draft.workflow);
   }
-  await native.unpublish(workflowId);
-  const restored = await native.assertDefinition(workflowId, record.draft.workflow);
-  if (restored.active || restored.activeVersionId || restored.versionId !== current.versionId) {
+  if (current.active || current.activeVersionId || current.versionId !== nativeVersionId) {
     conflict('n8n did not report the expected unpublication state after rollback.');
   }
-  record.rollback = { revision: nativeRevision(restored), workflowId, rolledBackAt: now(), operationId };
+  record.rollback = { revision: nativeRevision(current), workflowId, rolledBackAt: now(), operationId };
   record.status = 'rolled_back';
   record.pending = null;
   await store.save(record);
   return record;
+}
+
+async function reconcile(record, body, native, store) {
+  approval(body);
+  revision(body.operationId, record.pending?.operationId);
+  revision(body.revision, record.pending.approvalRevision);
+  if (record.pending.action === 'publish') return completePublication(record, native, store, true);
+  return completeRollback(record, native, store, true);
 }
 
 const failedExecution = execution => ['error', 'crashed', 'canceled'].includes(execution.status);
@@ -310,7 +398,7 @@ async function monitor(record, native, store) {
 async function repair(record, body, native, directory, store, studio) {
   await monitor(record, native, store);
   const request = body?.request === undefined
-    ? `Repair this isolated workflow while preserving the original requirements: ${record.request}`.slice(0, 4_000)
+    ? `Repair this workflow while preserving the original requirements: ${record.request}`.slice(0, 4_000)
     : body.request;
   if (body?.criteria !== undefined && !Array.isArray(body.criteria)) {
     fail(400, 'invalid_request', 'Additional repair criteria must be a list.');
@@ -327,17 +415,34 @@ async function repair(record, body, native, directory, store, studio) {
       message: String(result?.error?.message ?? '').slice(0, 500),
     };
   }
-  await store.save(child);
-  return generate(child, native, directory, store, studio, evidence);
+  try { await generate(child, native, directory, studio, evidence); }
+  finally { await store.save(child); }
+  return child;
 }
 
-export function createAuthorRoute(injectedStudio) {
-  return args => route(args, injectedStudio);
+export function createAuthorRoute(injectedStudio, getNative = isolatedN8n) {
+  const loadStudio = () => injectedStudio ?? import('../studio/service.mjs');
+  const nativeFor = async record => {
+    const native = await getNative(authorConfig());
+    if (record.instance && native.identity !== record.instance) {
+      conflict('This request belongs to a different n8n publication data binding.');
+    }
+    return native;
+  };
+  const runner = buildRunner({
+    async draft({ context, record }) {
+      return generate(record, await nativeFor(record), context.root, await loadStudio());
+    },
+    async test({ record, operation }) {
+      return test(record, { revision: operation.draftRevision }, await nativeFor(record), await loadStudio());
+    },
+  });
+  return args => route(args, { runner, loadStudio, nativeFor });
 }
 
 export const authorRoute = createAuthorRoute();
 
-async function route({ method, path, body, directory, emit, role }, injectedStudio) {
+async function route({ method, path, body, directory, query = new URLSearchParams(), emit, role }, { runner, loadStudio, nativeFor }) {
   if (path !== collection && !path.startsWith(`${collection}/`)) return undefined;
   if (role && role !== 'ui') fail(403, 'authoring_forbidden', 'Authoring requires a private Hub session.');
   const suffix = path.slice(collection.length);
@@ -352,38 +457,77 @@ async function route({ method, path, body, directory, emit, role }, injectedStud
   const root = resolve(directory, 'author');
   await mkdir(root, { recursive: true, mode: 0o700 });
   const store = persistence(root, emit);
+  const queueLock = operation => serial(root, operation);
+  const lock = (id, operation) => serial(join(root, id), operation);
+  const view = method === 'GET' && !id ? query.get('view') : null;
+  if (view && !['library', 'capabilities'].includes(view)) fail(400, 'invalid_author_view', 'Unknown authoring view.');
+  await runner.open(root, { root, store, queueLock, lock }, view !== 'library' && view !== 'capabilities');
+  if (view === 'library') return library(store, query);
   const config = authorConfig();
-  const loadStudio = () => injectedStudio ?? import('../studio/service.mjs');
   if (method === 'GET') {
     if (id) return detail(await store.get(id));
     const studio = await (await loadStudio()).studioCapabilities();
-    return {
-      requests: (await store.list()).map(detail),
-      capabilities: {
-        ...studio, configured: !!config && studio.configured, isolated: true,
-        publicationTarget: config?.target ?? null,
-        ...(config ? {} : { reason: 'Configure the dedicated loopback n8n publication engine.' }),
-      },
+    const capabilities = {
+      ...studio, configured: !!config && studio.configured, isolated: true,
+      publicationTarget: config?.target ?? null,
+      ...(config ? {} : { reason: 'Configure the dedicated loopback n8n publication engine.' }),
     };
+    return view === 'capabilities' ? { capabilities } :
+      { requests: (await store.list()).map(record => detail(record)), capabilities };
   }
-  return serial(root, async () => {
-    if (!id) {
-      const record = requestRecord(body);
-      await store.save(record);
+  if (!id) {
+    const proposed = requestRecord(body);
+    const result = await lock(proposed.id, () => queueLock(async () => {
+      const current = await store.find(proposed.id);
+      if (current && (current.parentId !== null || !same(
+        [current.request, current.criteria, current.workflowId], [proposed.request, proposed.criteria, proposed.workflowId],
+      ))) {
+        fail(409, 'request_id_conflict', 'This request ID already belongs to different authoring requirements.');
+      }
+      const record = current ?? proposed;
+      if (body.build !== undefined) return detail(record, await queueBuild(record, body.build, store));
+      if (!current) await store.save(record);
       return detail(record);
-    }
+    }));
+    if (body.build !== undefined) runner.kick();
+    return result;
+  }
+  if (action === 'build') {
+    const result = await lock(id, () => queueLock(async () => {
+      const record = await store.get(id);
+      return detail(record, await queueBuild(record, body, store));
+    }));
+    runner.kick();
+    return result;
+  }
+  return lock(id, async () => {
     const record = await store.get(id);
-    if (record.pending) conflict('A prior n8n operation requires verification in the publication engine.');
-    const native = await isolatedN8n(config);
-    if (record.instance && native.identity !== record.instance) {
-      conflict('This request belongs to a different n8n publication data binding.');
+    if (action === 'cancel') return detail(record, await cancelBuild(record, body, store));
+    if (activeOperation(currentOperation(record))) {
+      conflict('Build and test is still active for this request.');
     }
+    if (record.pending && action !== 'reconcile') {
+      conflict('A prior n8n operation requires verification in the publication engine.');
+    }
+    const native = await nativeFor(record);
     if (action === 'publish') return detail(await publish(record, body, native, store));
     if (action === 'rollback') return detail(await rollback(record, body, native, store));
+    if (action === 'reconcile') return detail(await reconcile(record, body, native, store));
     if (action === 'monitor') return detail(await monitor(record, native, store));
-    const studio = await loadStudio();
-    if (action === 'draft') return detail(await generate(record, native, root, store, studio));
-    if (action === 'test') return detail(await test(record, body, native, store, studio));
-    return detail(await repair(record, body, native, root, store, studio));
+    return runner.diagnostic(async () => {
+      const studio = await loadStudio();
+      if (action === 'repair') return detail(await repair(record, native, root, store, studio, body));
+      if (action === 'draft') await generate(record, native, root, studio);
+      if (action === 'test') {
+        if (record.publication) conflict('Create a new request to test a change to a published workflow.');
+        revision(body?.revision, record.draft?.revision);
+        record.test = null;
+        record.status = 'drafted';
+        await store.save(record);
+        await test(record, body, native, studio);
+      }
+      await store.save(record);
+      return detail(record);
+    });
   });
 }

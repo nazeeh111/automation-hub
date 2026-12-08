@@ -95,7 +95,7 @@ function ItemDetail({ api, runId, id, close, onChanged }) {
 
   return <div className="hub-detail-stack">
     <div><button className="hub-button hub-button-plain" onClick={close} disabled={Boolean(pending)}><Icon name="back" /> Back to worker run</button>
-      <h2 className="hub-detail-title" ref={heading} tabIndex={-1}>Worker item: {id}</h2></div>
+      <h1 className="hub-desk-title" ref={heading} tabIndex={-1}>Worker item: {id}</h1></div>
     {loading && !item && <Loading>Loading worker item…</Loading>}
     {error && <Failure error={error} retry={refresh} />}
     {failure && <Failure error={failure} />}
@@ -166,7 +166,7 @@ function RunDetail({ api, id, selected, close, onChanged }) {
   return <div className="hub-detail-stack">
     <div className="hub-section-heading">
       <div><button className="hub-button hub-button-plain" onClick={close} disabled={pending}><Icon name="back" /> Back to worker runs</button>
-        <h2 className="hub-detail-title" ref={heading} tabIndex={-1}>Worker run: {id}</h2></div>
+        <h1 className="hub-desk-title" ref={heading} tabIndex={-1}>Worker run: {id}</h1></div>
       <button className="hub-button" disabled={loading || pending} onClick={refresh}><Icon name="refresh" /> Refresh run</button>
     </div>
     {loading && !run && <Loading>Loading worker run…</Loading>}
@@ -216,7 +216,7 @@ export default function Workers({ api, runId, itemId }) {
     close={() => { window.location.hash = workerLink(); }} onChanged={refresh} />;
   return <section className="hub-auto-section" aria-label="Workers">
     <div className="hub-section-heading">
-      <div><h2>Worker runs</h2><p>Inspect saved checkpoints and resolve items that need an operator</p></div>
+      <div className="hub-desk-heading"><h1>Worker runs</h1><p>Inspect saved checkpoints and resolve items that need an operator</p></div>
       <button className="hub-button" disabled={loading} onClick={refresh}><Icon name="refresh" /> Refresh runs</button>
     </div>
     {loading && !data && <Loading>Loading worker runs…</Loading>}

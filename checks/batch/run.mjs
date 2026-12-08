@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
-import { workerLink } from '../../hub/ui/routes.mjs';
+import { automationLink, workerLink } from '../../hub/ui/routes.mjs';
 import { eventually, image, startInstance } from './instance.mjs';
 import { batchSize, buildWorkflow, headerAuth, triggerPath } from './workflow.mjs';
 
@@ -129,25 +129,34 @@ async function proof() {
     assert.equal((await read('ask-script')).status, 'waiting_input');
 
     browser = await chromium.launch();
-    const page = await browser.newPage();
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     page.setDefaultTimeout(10_000);
     await instance.openOperator(page);
+    const rail = page.getByRole('complementary', { name: 'Automation index', exact: true });
+    await rail.getByRole('heading', { name: /^n8n workflows\b/ }).waitFor();
+    const [railBox, mainBox] = await Promise.all([rail.boundingBox(), page.getByRole('main').boundingBox()]);
+    assert.ok(railBox && mainBox && railBox.x < mainBox.x, 'The desktop workflow rail is to the left of the main view');
+    assert.equal(await page.getByRole('link', { name: /^(Calendar|Passwords)$/ }).count(), 0);
     const inbox = page.getByRole('region', { name: 'Needs you' });
-    async function answerFromInbox(id, value, expectedText) {
+    async function answerFromInbox(id, checkpoint, value, expectedText) {
+      await rail.getByRole('link', { name: /^Needs you(?:\s*\d+\+?)?$/ }).click();
+      await page.getByRole('heading', { name: 'Needs you', level: 1, exact: true }).waitFor();
+      assert.equal(new URL(page.url()).hash, automationLink('attention'));
       await inbox.getByRole('link').filter({ hasText: `${runId} / ${id}` }).click();
-      await page.getByText(expectedText, { exact: true }).waitFor();
-      await page.getByRole('textbox').fill(value);
-      await page.getByRole('button', { name: 'Record answer' }).click();
+      await page.getByRole('heading', { name: `Worker item: ${id}`, exact: true }).waitFor();
+      assert.equal(new URL(page.url()).hash, workerLink(runId, id));
+      if (expectedText) await page.getByText(expectedText, { exact: true }).waitFor();
+      await page.getByRole('textbox', { name: checkpoint.request.prompt, exact: true }).fill(value);
+      await page.getByRole('button', { name: 'Record answer', exact: true }).click();
       await page.getByText('Answer recorded.', { exact: true }).waitFor();
     }
-    await answerFromInbox('ask-script', scriptAnswer, scriptRequest.request.prompt);
+    await answerFromInbox('ask-script', scriptRequest, scriptAnswer);
     const waitingBrowser = await read('ask-browser');
     assert.equal(waitingBrowser.status, 'waiting_input', 'The script answer did not resolve the browser checkpoint');
     const queuedScript = await read('ask-script');
     assert.equal(queuedScript.status, 'queued');
     assert.equal(queuedScript.attempt, 1);
-    await page.goto(instance.hubOrigin);
-    await answerFromInbox('ask-browser', browserAnswer, browserText);
+    await answerFromInbox('ask-browser', browserRequest, browserAnswer, browserText);
     const queuedBrowser = await read('ask-browser');
     assert.equal(queuedBrowser.status, 'queued');
     assert.equal(queuedBrowser.attempt, 1);
@@ -185,11 +194,12 @@ async function proof() {
     assert.equal((await read(lastId)).attempt, 0);
 
     async function operateRun(action, confirmation, notice) {
-      await page.goto(instance.hubOrigin + workerLink(runId));
-      await page.getByRole('button', { name: action }).click();
-      await page.getByRole('button', { name: confirmation }).click();
+      await page.getByRole('heading', { name: `Worker run: ${runId}`, exact: true }).waitFor();
+      await page.getByRole('button', { name: action, exact: true }).click();
+      await page.getByRole('button', { name: confirmation, exact: true }).click();
       await page.getByText(notice, { exact: true }).waitFor();
     }
+    await page.getByRole('button', { name: 'Back to worker run', exact: true }).click();
     await operateRun('Cancel run', 'Confirm cancellation', 'Run status: canceled.');
     const canceled = await readRun();
     assert.equal(canceled.status, 'canceled');
@@ -270,6 +280,8 @@ async function proof() {
       duplicateIdentities: { duplicateItemRejected: true, changedRunRejected: true, sameRunReused: true },
       handoffs: {
         browserUi: 1, scriptUi: 1, browserAnswerCompletedHandoffWithoutCallback: true,
+        operatorPath: 'Automation index → Needs you → exact worker item',
+        desktopRailLeftOfMain: true,
         wrongItemRejected: true, runtimeInputRejected: true,
       },
       receipts: { recordedWriteAttempts: recorded.attempt, initiallyAbsentWriteAttempts: repeated.attempt },
@@ -278,8 +290,11 @@ async function proof() {
       codex: instance.codex ? 'real local CLI, synthetic Responses provider' : 'skipped: executable unavailable',
     };
   } finally {
-    await browser?.close();
-    await instance.stop();
+    try {
+      await browser?.close();
+    } finally {
+      await instance.stop();
+    }
   }
 }
 

@@ -14,8 +14,10 @@ const container = claim => `hub-script-worker-${claim}`;
 const snapshot = (directory, claim) => join(directory, `${container(claim)}.mjs`);
 
 function dockerOptions(directory) {
-  const executable = process.env.HUB_WORKER_DOCKER_EXECUTABLE ?? '/usr/local/bin/docker';
-  const socket = process.env.HUB_WORKER_DOCKER_SOCKET ?? join(homedir(), '.docker/run/docker.sock');
+  const executable = process.env.HUB_WORKER_DOCKER_EXECUTABLE
+    ?? (process.platform === 'linux' ? '/usr/bin/docker' : '/usr/local/bin/docker');
+  const socket = process.env.HUB_WORKER_DOCKER_SOCKET
+    ?? (process.platform === 'linux' ? '/var/run/docker.sock' : join(homedir(), '.docker/run/docker.sock'));
   if (!isAbsolute(executable) || !isAbsolute(socket)) throw new Error('Invalid Docker configuration');
   const installed = lstatSync(realpathSync(executable));
   const local = lstatSync(socket);
