@@ -59,7 +59,7 @@ try {
     data: { name: 'Authorization', value: `Bearer ${runtime}` },
   }]);
   await upload('/home/node/worker-workflow.json', workerWorkflow({
-    origin, items: fixtureItems(), runPrefix: 'fixture', pollSeconds: 1, maxPasses: 45,
+    origin, items: fixtureItems(), runPrefix: 'fixture', pollSeconds: 1, maxPasses: 45, linkNative: false,
   }));
   await inContainer('n8n', 'import:credentials', '--input=/home/node/worker-credential.json');
   await inContainer('n8n', 'import:workflow', '--input=/home/node/worker-workflow.json');
@@ -117,7 +117,7 @@ try {
   await post(`${retryRoute}/restart`, { revision: 1 }, ui);
   const resumeId = `${workflowId}Resume`;
   await upload('/home/node/worker-resume.json', workerWorkflow({
-    origin, id: resumeId, resumeRunId: secondRun, resumeItemIds: ['done', 'left'], pollSeconds: 1,
+    origin, id: resumeId, resumeRunId: secondRun, resumeItemIds: ['done', 'left'], pollSeconds: 1, linkNative: false,
   }));
   await inContainer('n8n', 'import:workflow', '--input=/home/node/worker-resume.json');
   await inContainer('n8n', 'execute', `--id=${resumeId}`);
@@ -145,7 +145,7 @@ try {
   const productionCredentialName = `${credentialName} (production-mode proof)`;
   const productionFlow = workerWorkflow({
     origin: `http://host.docker.internal:${new URL(hub.origin).port}`,
-    id: productionWorkflowId, runPrefix: 'production', pollSeconds: 1,
+    id: productionWorkflowId, runPrefix: 'production', pollSeconds: 1, linkNative: false,
     items: [{ id: 'owner-item', worker: 'owner.normalize', input: { text: '   owner scope   ' } }],
   });
   for (const node of productionFlow.nodes.filter(node => node.credentials)) {

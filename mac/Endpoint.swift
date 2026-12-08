@@ -115,8 +115,6 @@ struct HubEndpoint {
 
 enum BrowserDestination {
     private static let httpsHosts: Set<String> = [
-        "bitwarden.com", "www.bitwarden.com", "vault.bitwarden.com", "vault.bitwarden.eu",
-        "bitwarden.eu", "www.bitwarden.eu", "community.bitwarden.com", "status.bitwarden.com",
         "docs.n8n.io", "community.n8n.io", "support.n8n.io",
     ]
 
@@ -126,33 +124,16 @@ enum BrowserDestination {
               parts.fragment?.hasPrefix("session=") != true else { return false }
         if parts.scheme == "https" {
             guard parts.port == nil || parts.port == 443 else { return false }
-            return httpsHosts.contains(host) || (host == "accounts.google.com" && isGoogleConsent(parts))
+            return httpsHosts.contains(host)
         }
         guard parts.scheme == "http", isLoopback(host), parts.port == n8nEditorPort else { return false }
         let path = parts.percentEncodedPath
         return path.isEmpty || path == "/" || path == "/home/workflows" || path == "/home/workflows/" ||
-            path.range(of: #"^/workflow/[A-Za-z0-9_-]+/?$"#, options: .regularExpression) != nil
+            path.range(of: #"^/workflow/[A-Za-z0-9_-]+(?:/executions/[A-Za-z0-9_-]+)?/?$"#,
+                       options: .regularExpression) != nil
     }
 
     private static func isLoopback(_ host: String?) -> Bool {
         host.map { ["localhost", "127.0.0.1", "[::1]"].contains($0.lowercased()) } ?? false
-    }
-
-    private static func isGoogleConsent(_ parts: URLComponents) -> Bool {
-        guard parts.percentEncodedPath == "/o/oauth2/v2/auth", parts.fragment == nil,
-              let query = parts.queryItems else { return false }
-        func parameter(_ name: String) -> String? {
-            let values = query.filter { $0.name == name }
-            return values.count == 1 ? values[0].value : nil
-        }
-        guard parameter("response_type") == "code",
-              parameter("code_challenge_method") == "S256",
-              parameter("code_challenge")?.range(of: #"^[A-Za-z0-9_-]{43}$"#, options: .regularExpression) != nil,
-              let state = parameter("state"), !state.isEmpty,
-              let redirect = parameter("redirect_uri"), let callback = URLComponents(string: redirect),
-              callback.scheme == "http", isLoopback(callback.host),
-              let port = callback.port, (1...65535).contains(port),
-              callback.user == nil, callback.password == nil, callback.fragment == nil else { return false }
-        return true
     }
 }

@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { authorConfig } from '../hub/author/n8n.mjs';
-import { createAuthorRoute } from '../hub/author/service.mjs';
+import { createAuthor, createAuthorRoute } from '../hub/author/service.mjs';
 
 test('publication configuration accepts only a dedicated loopback n8n container', () => {
   const env = {
@@ -63,13 +63,15 @@ async function setup(t) {
   await mkdir(root, { recursive: true, mode: 0o700 });
   const directory = await mkdtemp(join(root, 'build-test-'));
   t.after(() => rm(directory, { force: true, recursive: true }));
-  const connect = studio => {
-    const route = createAuthorRoute(studio, async () => ({ instance: publicationInstance, identity: 'publication' }));
-    return (method, path = '', body, search) => route({
+  const open = studio => {
+    const { authorRoute, startAuthor } = createAuthor(studio,
+      async () => ({ instance: publicationInstance, identity: 'publication' }));
+    const call = (method, path = '', body, search) => authorRoute({
       method, path: `/api/author${path}`, body, directory, query: new URLSearchParams(search), role: 'ui',
     });
+    return { call, start: () => startAuthor({ directory }) };
   };
-  return { directory, connect };
+  return { directory, connect: studio => open(studio).call, open };
 }
 
 async function until(probe, accept) {
@@ -155,8 +157,8 @@ test('build capacity, exact cancellation and Codex quota are visible in durable 
   assert.equal(drafted, 2);
 });
 
-test('restart holds an interrupted test and library pages remain offline with a stable order', async t => {
-  const { connect, directory } = await setup(t);
+test('restart dispatches queued builds, holds interrupted tests and paginates library offline', async t => {
+  const { connect, directory, open } = await setup(t);
   const save = connect({});
   const records = await Promise.all([1, 2, 3].map(() => save('POST', '', { ...request, id: randomUUID() })));
   const archived = records[0];
@@ -176,7 +178,7 @@ test('restart holds an interrupted test and library pages remain offline with a 
   }
   let drafts = 0;
   let capabilities = 0;
-  const call = connect({
+  const { call, start } = open({
     studioCapabilities() { capabilities++; return { configured: true }; },
     createStudioDraft() { drafts++; return makeDraft(); },
     testStudioDraft() { return isolatedEvidence; },
@@ -197,6 +199,11 @@ test('restart holds an interrupted test and library pages remain offline with a 
   assert.equal(actual.find(row => row.id === records[1].id).operation.state, 'queued');
   assert.equal(capabilities, 0);
   assert.equal(drafts, 0);
+  const stop = await start();
+  t.after(stop);
+  const queuedPath = join(directory, 'author', `${records[1].id}.json`);
+  await until(async () => JSON.parse(await readFile(queuedPath, 'utf8')), record => record.operations[0].state === 'succeeded');
+  assert.equal(drafts, 1, 'Startup alone dispatches the saved queue.');
   const retryId = randomUUID();
   const retry = await call('POST', `/${archived.id}/build`, { operationId: retryId, retryOf: originalId });
   assert.equal(retry.operation.phase, 'test');

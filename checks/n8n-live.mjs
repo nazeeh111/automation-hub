@@ -16,6 +16,7 @@ const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).t
 const secret = () => randomBytes(24).toString('hex');
 const screenshots = process.argv.includes('--screenshots');
 const screenshotFolder = new URL('../docs/screenshots/', import.meta.url);
+let runningContainer = false;
 
 function node(name, type, parameters, x) {
   return { id: name, name, type: `n8n-nodes-base.${type}`, typeVersion: 1, position: [x, 0], parameters };
@@ -55,7 +56,7 @@ async function browserSession(hub, token) {
     });
     page.on('pageerror', () => requests.failures++);
     await page.goto(`${hub.origin}/#session=${encodeURIComponent(token)}`);
-    await page.getByRole('heading', { name: 'Workflow inventory', exact: true }).waitFor();
+    await page.getByRole('complementary', { name: 'Automation index' }).waitFor();
     await page.getByRole('link', { name: /Hub scheduled fixture/ }).waitFor();
     assert.equal(page.url().includes(token), false);
     return { browser, page, requests };
@@ -69,6 +70,7 @@ try {
   docker('run', '--rm', '-d', '--name', name, '-p', '127.0.0.1::5678',
     '-e', 'N8N_SECURE_COOKIE=false', '-e', 'N8N_DIAGNOSTICS_ENABLED=false',
     '-e', 'N8N_VERSION_NOTIFICATIONS_ENABLED=false', '-e', 'GENERIC_TIMEZONE=Etc/UTC', image);
+  runningContainer = true;
   const base = `http://${docker('port', name, '5678/tcp')}`;
   await eventually(async () => {
     try { return (await fetch(`${base}/healthz/readiness`)).ok; } catch { return false; }
@@ -101,11 +103,12 @@ try {
   let cookie;
   let apiKey;
   let mcpToken;
-  const request = async (path, { method = 'GET', body, editor = false } = {}) => {
+  const request = async (path, { method = 'GET', body, editor = false, idempotencyKey } = {}) => {
     const headers = { Accept: 'application/json' };
     if (editor && cookie) headers.Cookie = cookie;
     if (editor) headers['browser-id'] = 'hub-isolated-n8n-fixture';
     if (!editor && apiKey) headers['X-N8N-API-KEY'] = apiKey;
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const response = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'error' });
     if (editor && !cookie) cookie = response.headers.get('set-cookie')?.split(';')[0];
@@ -249,6 +252,10 @@ try {
     const retried = await route('POST', `${failure.run}/actions/retry`, retryCommand);
     assert.notEqual(retried.executionId, failure.id);
     assert.deepEqual(await route('POST', `${failure.run}/actions/retry`, retryCommand), retried);
+    const nativeRetryReceipt = await request(`/api/v1/executions/${failure.id}/retry`, {
+      method: 'POST', body: { loadWorkflow: false }, idempotencyKey: retryCommand.commandId,
+    });
+    assert.equal(nativeRetryReceipt.id, retried.executionId, 'n8n must replay the same native execution for Hub Retry’s command ID');
     const retryReceipt = await eventually(async () => {
       const read = await route('GET', `${failure.path}/executions/${retried.executionId}`).catch(() => null);
       return read?.execution.status === 'error' && read;
@@ -314,7 +321,7 @@ try {
       });
       const baseline = (await getHub('summary')).through;
       const draftName = 'Synthetic report draft';
-      const finalName = 'Synthetic report · Schedule to CSV';
+      const finalName = 'Dispatch receipts';
       assert.ok(initial.workflows.every(item => item.name !== draftName));
       const createdAt = Date.now();
       const nativeDraft = await request('/api/v1/workflows', { method: 'POST', body: { ...payload, name: draftName } });
@@ -327,7 +334,10 @@ try {
       if (viewer) await viewer.page.getByRole('link', { name: new RegExp(draftName) }).waitFor();
 
       const editedAt = Date.now();
-      const edited = await request(`/api/v1/workflows/${nativeDraft.id}`, { method: 'PUT', body: { ...payload, name: finalName } });
+      const finalPayload = { ...payload, name: finalName, nodes: payload.nodes.map(item => item.name === 'Data'
+        ? { ...item, parameters: { ...item.parameters, keepOnlySet: true } } : item) };
+      await request(`/api/v1/workflows/${nativeDraft.id}`, { method: 'PUT', body: finalPayload });
+      const edited = await request(`/api/v1/workflows/${nativeDraft.id}`);
       assert.notEqual(edited.versionId, nativeDraft.versionId);
       await request('/rest/mcp/workflows/toggle-access', { editor: true, method: 'PATCH', body: {
         workflowIds: [nativeDraft.id], availableInMCP: true,
@@ -339,10 +349,32 @@ try {
           item.activeVersionId === edited.versionId && item.state === 'active') && inventory;
       });
       const editDelay = Date.parse(observedEdit.observedAt) - editedAt;
+      const tagName = 'Reporting';
+      const nativeTag = await request('/api/v1/tags', { method: 'POST', body: { name: tagName } });
+      const taggedAt = Date.now();
+      const historyBeforeTags = (await getHub('summary')).through;
+      await request(`/api/v1/workflows/${nativeDraft.id}/tags`, { method: 'PUT', body: [{ id: nativeTag.id }] });
+      const tagged = await eventually(async () => {
+        const inventory = await getHub('n8n');
+        return inventory.workflows.some(item => item.id === nativeDraft.id && item.tags.includes(tagName)) && inventory;
+      });
+      const tagsDelay = Date.parse(tagged.observedAt) - taggedAt;
+      assert.notEqual(tagged.workflows.find(item => item.id === nativeDraft.id).revision,
+        observedEdit.workflows.find(item => item.id === nativeDraft.id).revision);
+      assert.deepEqual(tagged.workflows.find(item => item.id === workflow.id).tags, []);
+      assert.ok((await getHub(`n8n/workflows/${nativeDraft.id}`)).workflow.tags.includes(tagName));
+      const tagEvents = await getHub(`events?after=${historyBeforeTags}`);
+      assert.ok(tagEvents.events.some(event => event.source === 'n8n' && event.status === 'changed'));
       if (viewer) {
         const link = viewer.page.getByRole('link', { name: new RegExp(finalName) });
+        const purpose = viewer.page.getByRole('combobox', { name: 'Purpose' });
+        await purpose.locator('option').filter({ hasText: tagName }).waitFor({ state: 'attached' });
+        await purpose.selectOption(tagName);
         await link.waitFor();
-        assert.match(await link.innerText(), /\bActive\b/);
+        await viewer.page.getByRole('link', { name: /Hub scheduled fixture/ }).waitFor({ state: 'hidden' });
+        await purpose.selectOption('');
+        await viewer.page.getByRole('link', { name: /Hub scheduled fixture/ }).waitFor();
+        await viewer.page.getByRole('listitem').filter({ has: link }).getByText('Active', { exact: true }).waitFor();
         await link.click();
         await viewer.page.getByRole('heading', { name: finalName, exact: true }).waitFor();
         await checkGraph(viewer.page, 'Current graph');
@@ -367,7 +399,7 @@ try {
       const activity = await getHub(`events?after=${baseline}`);
       const events = activity.events.filter(event => event.source === 'n8n');
       for (const status of ['created', 'changed', 'success']) assert.ok(events.some(event => event.status === status));
-      console.log(`Automatic observer, without refresh POST: external creation ${creationDelay} ms; version/publication change ${editDelay} ms; successful external run ${runDelay} ms.`);
+      console.log(`Automatic observer, without refresh POST: external creation ${creationDelay} ms; version/publication change ${editDelay} ms; tag assignment ${tagsDelay} ms; successful external run ${runDelay} ms.`);
 
       if (viewer) {
         const { page, requests } = viewer;
@@ -382,7 +414,9 @@ try {
         await page.evaluate(() => window.scrollTo(0, 0));
         const graphShot = await page.screenshot({ fullPage: true, animations: 'disabled' });
         await execution.click();
-        await page.getByRole('heading', { name: `Execution ${externalRun.executionId}`, exact: true }).waitFor();
+        await page.getByRole('heading', { name: finalName, exact: true }).waitFor();
+        await page.getByRole('combobox',{name:'Snapshot'}).waitFor();
+        assert.equal(await page.getByRole('combobox',{name:'Snapshot'}).inputValue(),`run:${externalRun.executionId}`);
         const metadata = page.locator('.hub-evidence').filter({ has: page.getByRole('heading', { name: 'Execution metadata', exact: true }) });
         await metadata.getByText('Success', { exact: true }).waitFor();
         await metadata.getByText(edited.versionId, { exact: true }).waitFor();
@@ -416,11 +450,44 @@ try {
       await hub.close();
       await rm(hubDirectory, { recursive: true, force: true });
     }
+    const online = await route('GET', '');
+    const inspected = await route('GET', workflowPath);
+    assert.ok(inspected.workflow.controls.includes('publish'));
+    await stop();
+    const retainedFile = await readFile(join(directory, 'n8n-observations.sqlite'));
+    for (const value of [marker, apiKey, mcpToken]) assert.ok(!retainedFile.includes(value));
+    docker('stop', name);
+    runningContainer = false;
+    stop = startObserver({ directory, emit });
+    const offline = await eventually(async () => {
+      const inventory = await route('GET', '');
+      return inventory.connection.state === 'unavailable' && inventory;
+    });
+    assert.equal(offline.observationState, 'offline');
+    assert.equal(offline.connection.instanceId, online.connection.instanceId);
+    assert.ok(Date.parse(offline.observedAt) >= Date.parse(online.observedAt));
+    assert.ok(offline.workflows.some(item => item.id === workflow.id));
+    assert.ok(offline.workflows.every(item => !item.controls.length && !item.latestExecution?.controls.length));
+    const cachedWorkflow = await route('GET', workflowPath);
+    assert.equal(cachedWorkflow.observationState, 'offline');
+    assert.equal(cachedWorkflow.observedAt, inspected.observedAt);
+    assert.deepEqual(cachedWorkflow.graph, inspected.graph);
+    assert.deepEqual(cachedWorkflow.workflow.controls, []);
+    const cachedRun = await route('GET', runPath);
+    assert.equal(cachedRun.observationState, 'offline');
+    assert.equal(cachedRun.observedAt, receipt.observedAt);
+    assert.equal(cachedRun.execution.status, 'success');
+    assert.deepEqual(cachedRun.execution.controls, []);
+    assert.deepEqual(cachedRun.result, receipt.result);
+    const cachedVersion = await route('GET', `${workflowPath}/versions/${initialVersion}`);
+    assert.equal(cachedVersion.observationState, 'offline');
+    assert.deepEqual(cachedVersion.graph, historical.graph);
+    console.log('Offline restart preserved redacted inventory, versions, graph and previously inspected execution evidence; all controls withheld.');
   } finally {
     await stop();
     await rm(directory, { recursive: true, force: true });
   }
   console.log('Isolated n8n 2.49.8: API discovery, native MCP, version history, DST, native timer, authenticated result/artifact/error projection, redacted events, publish, run, retry, stop, and unpublish verified.');
 } finally {
-  try { docker('stop', name); } catch { /* The disposable container may already be gone. */ }
+  if (runningContainer) try { docker('stop', name); } catch { /* The disposable container may already be gone. */ }
 }

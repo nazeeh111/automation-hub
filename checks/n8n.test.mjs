@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { api, configuration } from '../hub/n8n/client.mjs';
+import { openObservationCache } from '../hub/n8n/cache.mjs';
 import { CommandBook, commandIntent } from '../hub/n8n/commands.mjs';
 import { result, schedules } from '../hub/n8n/projection.mjs';
 import { cronFields, occurrences, upcoming } from '../hub/n8n/schedule.mjs';
@@ -56,7 +57,8 @@ test('result projection retains permitted values and artifact details while filt
     id: 'fixture-internal-ref', data: 'fixture-content-bytes', url: 'https://example.invalid/raw' };
   const run = item => [{ data: { main: [[item]] } }];
   const row = {
-    workflowData: { nodes: [
+    workflowId: 'fixture',
+    workflowData: { id: 'fixture', connections: {}, nodes: [
       { name: 'Request', type: 'n8n-nodes-base.httpRequest' },
       { name: 'Summary', type: 'n8n-nodes-base.set' },
     ] },
@@ -130,6 +132,29 @@ test('operator logical instance identity survives an endpoint move without alias
   const logical = { HUB_N8N_INSTANCE_ID: 'same-instance' };
   assert.notEqual(configuration(a).instanceId, configuration(b).instanceId);
   assert.equal(configuration({ ...a, ...logical }).instanceId, configuration({ ...b, ...logical }).instanceId);
+});
+
+test('retained observations are redacted and belong to the configured logical instance', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'hub-n8n-observations-'));
+  const config = configuration({ HUB_N8N_URL: 'https://old.invalid', HUB_N8N_INSTANCE_ID: 'fixture',
+    HUB_N8N_API_KEY: 'temporary-fixture-secret' });
+  const initial = openObservationCache(directory, config);
+  const observedAt = '2026-12-01T14:00:00.000Z';
+  try {
+    initial.set('inventory', { observedAt, workflows: [{ id: 'direct', name: 'temporary-fixture-secret' }], coverage: { workflows: 'complete' } });
+  } finally { initial.close(); }
+  const newConfig = configuration({ HUB_N8N_URL: 'https://different-url.invalid', HUB_N8N_INSTANCE_ID: 'fixture' });
+  const moved = openObservationCache(directory, newConfig);
+  const unrelated = openObservationCache(directory, configuration({ HUB_N8N_URL: 'https://new-instance.invalid' }));
+  try {
+    assert.equal(moved.get('inventory').observedAt, observedAt);
+    assert.equal(moved.get('inventory').workflows[0].name, '[redacted]');
+    assert.equal(unrelated.get('inventory'), null);
+  } finally {
+    moved.close();
+    unrelated.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('incomplete collections preserve last-known workflows/runs without inferring a cancellation', async () => {

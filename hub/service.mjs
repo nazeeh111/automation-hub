@@ -51,12 +51,12 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
   port=Number(process.env.HUB_PORT ?? 4321),modules}={}) {
   if (!isAbsolute(directory)) throw new Error('HUB_DATA_DIR must be absolute.');
   if (!modules) {
-    const [n8n,author,workers,calendar] = await Promise.all([
-      import('./n8n/service.mjs'),import('./author/service.mjs'),
-      import('./workers/service.mjs'),import('./calendar/service.mjs')]);
-    modules = {n8n,author,workers,calendar,connect:{
-      connectRoute:async args=>(await import('./connect/service.mjs')).connectRoute(args),
-    }};
+    const [n8n,author,workers]=await Promise.all([import('./n8n/service.mjs'),import('./author/service.mjs'),import('./workers/service.mjs')]);
+    modules = {
+      n8n,author,workers,
+      connect:{connectRoute:async args=>(await import('./connect/service.mjs')).connectRoute(args)},
+      sample:{sampleRoute:async args=>(await import('./sample/service.mjs')).sampleRoute(args)},
+    };
   }
   await mkdir(directory,{recursive:true,mode:0o700});
   const st = await lstat(directory);
@@ -87,8 +87,8 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
       timer.unref();
       stops.push(async()=>{clearInterval(timer);await running;});
     }
-    const routes = {workers:modules.workers?.workerRoute,author:modules.author?.authorRoute,
-      calendar:modules.calendar?.calendarRoute,n8n:modules.n8n?.n8nRoute,connect:modules.connect?.connectRoute};
+    const routes = {n8n:modules.n8n?.n8nRoute,connect:modules.connect?.connectRoute,sample:modules.sample?.sampleRoute,
+      author:modules.author?.authorRoute,workers:modules.workers?.workerRoute};
     server = createServer(async (req,res)=>{
       res.setHeader('Cache-Control','no-store');
       res.setHeader('Referrer-Policy','no-referrer');
@@ -97,8 +97,7 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
       const json = (status,value)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
       try {
         const dockerWorker = origin && !req.headers.origin &&
-          req.headers.host === `host.docker.internal:${new URL(origin).port}` &&
-          req.url?.startsWith('/api/workers/');
+          req.headers.host === `host.docker.internal:${new URL(origin).port}` && req.url?.startsWith('/api/workers/');
         if (!origin || (req.headers.host !== new URL(origin).host && !dockerWorker) ||
             (req.headers.origin && req.headers.origin !== origin)) reject(403,'Invalid local origin.');
         const url = new URL(req.url,origin);
@@ -123,9 +122,9 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
         const role = roles.find(r=>timingSafeEqual(provided,hash(`Bearer ${tokens[r]}`)));
         if (!role) reject(401,'Reopen Automation Hub to start a private session.');
         if (dockerWorker && role!=='runtime') reject(403,'A Docker worker needs its runtime token.');
+        if (role==='runtime' && !path.startsWith('/api/workers/')) reject(403,'Worker endpoint required.');
         if (role==='reporter' && (method!=='GET' || !['/api/events','/api/summary'].includes(path)))
           reject(403,'The reporting token grants read-only feed access.');
-        if (role==='runtime' && !path.startsWith('/api/workers/')) reject(403,'Worker endpoint required.');
         if (method==='GET' && path==='/api/health') return json(200,{status:'online',version:'1',workerRecovery});
         const source = path.split('/')[2];
         const args = {method,path,role,directory,query:url.searchParams,body:await readBody(req),
@@ -142,9 +141,10 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
     });
     await new Promise((ok,fail)=>server.once('error',fail).listen(port,'127.0.0.1',ok));
     origin = `http://127.0.0.1:${server.address().port}`;
-    for (const [source,start] of [['n8n',modules.n8n?.startObserver],['calendar',modules.calendar?.startReminders]]) {
-      if (start) stops.push(await start({directory,emit:e=>ledger.emit(source,e)}));
-    }
+    if (modules.n8n?.startObserver)
+      stops.push(await modules.n8n.startObserver({directory,emit:e=>ledger.emit('n8n',e)}));
+    if (modules.author?.startAuthor)
+      stops.push(await modules.author.startAuthor({directory,emit:e=>ledger.emit('author',e)}));
     await writeFile(join(directory,'endpoint.tmp'),JSON.stringify({origin}),{mode:0o600});
     await rename(join(directory,'endpoint.tmp'),join(directory,'endpoint.json'));
     return {origin,close:async()=>{

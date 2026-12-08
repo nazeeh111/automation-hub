@@ -1,26 +1,24 @@
-# Ownership and storage
+# How the visualizer works
 
-| Owner | Responsibilities |
-| --- | --- |
-| Docker n8n | Workflow graphs and revisions, credentials used by nodes, triggers, schedules, native waits, retries and executions. The Hub observes the configured instance; it does not copy its scheduler. |
-| Codex / OpenCode | Propose and inspect a change against criteria using the installed n8n capabilities. A draft is separate from permission to publish or operate a live workflow. |
-| Local Hub service | Approval and operation records, per-item worker receipts, calendar data, vault shortcuts and a redacted event feed. Runs on loopback under the logged-in user. |
-| macOS window | Displays the local service in a native window. The window and service have independent lifetimes. Bitwarden and external account consent open in their own clients. |
-| Bitwarden | Vault encryption, unlocking, login sessions and autofill. Only item links and user-chosen labels are stored in Hub. |
+**Docker n8n → local observer → interactive canvas.** The Hub does not schedule workflows or execute their nodes. A successful run means n8n reported success; it does not establish that another service persisted an external result.
 
-The new default application directory is `~/Library/Application Support/Automation Hub Next`. Each installation gets separate tokens for the window, reporting and runtime workers. The service obtains an exclusive SQLite lease before opening that directory. The native window challenges the service before sending its UI credential. Browser launch fragments are removed before API access; the HTTP listener rejects foreign origins. Integration credentials are provisioned separately from the client bundle.
+The observer reads the configured n8n instance through supported interfaces. It checks the installed API capabilities and, if configured, the native MCP tools. It correlates runs with workflows by instance and provider ID. Workflow list, saved version, published version and execution-specific graph are separate reads. A selected execution is never drawn using today's graph as a substitute.
 
-The previous Hub and its Application Support directory are a separate installation. The rebuild does not interpret historical records as new requests, resume an old submission, transfer a vault secret, or attach to a fixture automatically.
+The local service retains bounded redacted observations and timestamps, UI preferences, operation receipts and an append-only replay feed in private SQLite databases. If n8n disconnects, cached evidence is labeled with its original observation time and controls are withheld. A missing or partial response is not evidence that a run was canceled. Upcoming times are projections from supported static triggers; n8n remains the scheduler.
 
-## Integration contracts
+The native window verifies a fresh HMAC challenge before opening the loopback service. The UI, reporting client and scoped worker runtime have separate credentials; the provider keys stay server-side. `~/Library/Application Support/Automation Hub Next` is independent of the previous installation. A per-user LaunchAgent owns the observer, not the window.
 
-- [Engine setup, MCP and official skills](../engine/README.md)
-- [Authoring, diff, test and publication](../hub/author/CONTRACT.md)
-- [Discovery, versions, results and controls](../hub/n8n/CONTRACT.md)
-- [Worker permissions and per-item recovery](../hub/workers/CONTRACT.md)
-- [Authenticated reporting](reporting.md)
-- [Native launch and service lifecycle](../mac/README.md)
+**Studio is a secondary workspace**, separate from viewing n8n data. The private authoring service records a request, acceptance criteria, revision, diff, isolated native execution evidence and specific publication authority. Codex does not receive the publication key. A changed baseline or ambiguous write requires reconciliation. Repair requests preserve the previous record. See the [authoring contract](../hub/author/CONTRACT.md).
 
-## Why n8n is the only workflow engine
+**Workers execute bounded steps called by n8n.** An immutable run/item identity and a revision fence duplicate deliveries. Human answers belong to a single current item checkpoint. Native n8n batching, waits and retries control progression; the Hub records receipts and evidence rather than scheduling a second workflow. [Worker contract](../hub/workers/CONTRACT.md).
 
-n8n's [native MCP](https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/) and [public API](https://docs.n8n.io/api/) locate workflows and runs at their source. [Activepieces](https://github.com/activepieces/activepieces/tree/ca29079c604c38db8e668acd0cb8a3bbf2657843) is a useful comparison for durable waitpoints and explicit retry strategies. Adding its engine, or [LangGraph checkpoints](https://github.com/langchain-ai/langgraph/tree/02f2c2e6c992ffccce9e9129781fdd04f015c6fa), would introduce another owner of scheduling or run progress. Neither is a dependency. Installed capability probes and execution receipts determine what the UI offers; an upstream feature list alone is insufficient.
+The **recorded sample** is an explicit separate source. Its graphs, outputs and execution versions come from an isolated n8n instance. Sample requests cannot run a workflow, call a live integration, seed the live inventory or publish activity to the live reporting feed.
+
+## Design and implementation references
+
+- [n8n's native canvas](https://docs.n8n.io/build-your-first-workflow/) provides the source geometry, port relationships and execution semantics. Workflow editing stays there.
+- [Things' sidebar and Quick Find](https://culturedcode.com/things/features/) and [GitHub Desktop's review layout](https://desktop.github.com/) informed the persistent collection and contextual inspector. Selecting evidence keeps its parent workflow in view.
+- [React Flow's viewport API](https://reactflow.dev/api-reference/react-flow) was considered for navigation and large canvases. The Hub's viewer uses the native n8n layout with React and SVG; it does not need a second editing model.
+- [Activepieces](https://github.com/activepieces/activepieces/tree/ca29079c604c38db8e668acd0cb8a3bbf2657843) and [LangGraph](https://github.com/langchain-ai/langgraph/tree/02f2c2e6c992ffccce9e9129781fdd04f015c6fa) informed the comparison of waitpoints and recovery. Neither is required: n8n already owns those workflow transitions.
+
+See [the observer contract](../hub/n8n/CONTRACT.md), [event replay](reporting.md), and [the macOS launcher](../mac/README.md).

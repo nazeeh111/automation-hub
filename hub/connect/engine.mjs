@@ -1,14 +1,16 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { api, mcpTools, withMCP } from '../n8n/client.mjs';
+import { api } from '../n8n/client.mjs';
+import { readScopes } from './scopes.mjs';
 
 export const managedProject = 'automation-hub-engine-local';
-
-export const readScopes = ['workflow:list', 'workflow:read', 'execution:list', 'execution:read'];
-export const publicationScopes = [
-  'workflow:create', 'workflow:read', 'workflow:delete', 'workflow:activate', 'workflow:deactivate',
-  'execution:list', 'execution:read',
-];
+// When the Compose image changes, only add a new mapping after checking the
+// scheduler projection against that release. Installed bundles omit Compose.
+const scheduleRelease = {
+  version: '2.49.8',
+  repository: 'docker.n8n.io/n8nio/n8n',
+  digest: 'sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33',
+};
 
 export function problem(status, code, message) {
   return Object.assign(new Error(message), { status, code });
@@ -58,47 +60,38 @@ export async function attestEngine(project, env, docker = runDocker) {
         !volume.CreatedAt || !volume.Mountpoint || mount.Source !== volume.Mountpoint ||
         volume.Labels?.['com.docker.compose.project'] !== project ||
         volume.Labels?.['com.docker.compose.volume'] !== 'data' || Object.keys(volume.Options ?? {}).length) return null;
-    return { origin, container, timezone, identity: [socket, inspection.Id, volume.CreatedAt, origin, timezone] };
+    const { repository, version, digest } = scheduleRelease;
+    let scheduleVersion;
+    if (inspection.Config.Image === `${repository}:${version}@${digest}` && inspection.Image) {
+      const image = await inspect('image', inspection.Image).catch(() => null);
+      if (image?.Id === inspection.Image && image.RepoDigests?.includes(`${repository}@${digest}`)) scheduleVersion = version;
+    }
+    return { origin, timezone, scheduleVersion,
+      identity: [socket, inspection.Id, volume.CreatedAt, origin, timezone, inspection.Image, scheduleVersion] };
   } catch {
     return null;
   }
 }
 
-async function checkKey(origin, key, scopes, role, lists) {
+export async function checkReadKey(origin, key) {
   const config = { baseUrl: origin, apiKey: key };
   try {
     const { data } = await api(config, '/discover');
-    const enabled = new Set(data?.scopes);
-    if (!Array.isArray(data?.scopes) || enabled.size !== scopes.length || scopes.some(scope => !enabled.has(scope))) {
-      throw problem(422, `connect_${role}_scopes`, `The ${role} key must have exactly the scopes listed in this form.`);
+    const enabled = Array.isArray(data?.scopes) ? new Set(data.scopes) : null;
+    if (!enabled || enabled.size !== readScopes.length || readScopes.some(scope => !enabled.has(scope))) {
+      throw problem(422, 'connect_read_scopes', 'The read key must have exactly the scopes listed in this form.');
     }
     // These checks work on an empty installation; discovery checks the detail
-    // and publish scopes without creating, activating, or executing anything.
-    await Promise.all(lists.map(async path => {
+    // scopes without creating, activating, or executing anything.
+    await Promise.all(['/workflows?limit=1', '/executions?limit=1&includeData=false'].map(async path => {
       const result = await api(config, path);
       if (!Array.isArray(result?.data)) throw new Error('Invalid list response');
     }));
   } catch (error) {
-    if (error.code === `connect_${role}_scopes`) throw error;
+    if (error.code === 'connect_read_scopes') throw error;
     if (error.code === 'N8N_AUTH' || error.code === 'N8N_API_KEY') {
-      throw problem(422, `connect_${role}_key`, `n8n did not accept the ${role} key. Check that you copied it from this editor and that it has not expired.`);
+      throw problem(422, 'connect_read_key', 'n8n did not accept the read key. Check that you copied it from this editor and that it has not expired.');
     }
     throw problem(502, 'connect_api_unavailable', 'The managed n8n Public API could not complete verification. Check that the editor is ready, then try again.');
-  }
-}
-
-export function checkReadKey(origin, key) {
-  return checkKey(origin, key, readScopes, 'read', ['/workflows?limit=1', '/executions?limit=1&includeData=false']);
-}
-
-export function checkPublicationKey(origin, key) {
-  return checkKey(origin, key, publicationScopes, 'publication', ['/executions?limit=1&includeData=false']);
-}
-
-export async function checkMcpToken(origin, mcpToken) {
-  try {
-    await withMCP({ baseUrl: origin, mcpToken }, mcpTools);
-  } catch {
-    throw problem(422, 'connect_mcp_token', 'n8n did not accept the MCP token. Check that instance-level MCP is enabled and copy its current token.');
   }
 }

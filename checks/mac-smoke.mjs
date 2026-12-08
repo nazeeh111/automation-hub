@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 assert.equal(process.platform, 'darwin', 'Requires a logged-in macOS desktop');
 const identifier = 'local.automationhub.next';
@@ -23,7 +23,45 @@ const acceptance = join(working, 'Automation Hub Next Check.app');
 const inspector = join(working, 'mac-window');
 const swift = fileURLToPath(new URL('./mac-window.swift', import.meta.url));
 let started = false;
-let browserServer;
+let engine;
+const engineWrites = [];
+const fixtureKey = randomBytes(24).toString('hex');
+const node = (id, name, x, type = 'set') => ({
+  id, name, type: `n8n-nodes-base.${type}`, typeVersion: type === 'set' ? 3.4 : 1, position: [x, 0],
+});
+const workflow = {
+  id: 'mac-fixture', name: 'Native workflow fixture', active: true,
+  activeVersionId: 'version-1', versionId: 'version-1',
+  nodes: [node('start', 'Manual trigger', 0, 'manualTrigger'), node('step-1', 'Prepare report', 240),
+    node('step-2', 'Send report', 480)],
+  connections: {
+    'Manual trigger': { main: [[{ node: 'Prepare report', type: 'main', index: 0 }]] },
+    'Prepare report': { main: [[{ node: 'Send report', type: 'main', index: 0 }]] },
+  },
+  settings: { timezone: 'Etc/UTC' },
+};
+const inventory = [workflow, ...Array.from({ length: 36 }, (_, index) => ({
+  id: `mac-list-${index}`, name: `Synthetic workflow ${String(index + 1).padStart(2, '0')}`, active: false,
+}))];
+const startTime = Date.now() - 1000;
+const attempt = (executionIndex, json, previousNode) => ({
+  executionIndex, executionStatus: 'success', startTime: startTime + executionIndex * 20, executionTime: 20,
+  source: previousNode ? [{ previousNode, previousNodeOutput: 0, previousNodeRun: 0 }] : [],
+  data: { main: [[{ json }]] },
+});
+const executionSummary = {
+  id: '42', workflowId: workflow.id, status: 'success', mode: 'manual',
+  startedAt: new Date(startTime).toISOString(), stoppedAt: new Date(startTime + 60).toISOString(),
+  workflowVersionId: workflow.versionId,
+};
+const execution = {
+  ...executionSummary, workflowData: workflow,
+  data: { resultData: { lastNodeExecuted: 'Send report', runData: {
+    'Manual trigger': [attempt(0, {})],
+    'Prepare report': [attempt(1, { message: 'Native pipeline output' }, 'Manual trigger')],
+    'Send report': [attempt(2, { status: 'Report ready' }, 'Prepare report')],
+  } } },
+};
 
 function command(file, args) {
   const result = spawnSync(file, args, { encoding: 'utf8' });
@@ -69,29 +107,31 @@ async function health(directory) {
 async function waitFor(check, description, timeout = 25_000) {
   const deadline = Date.now() + timeout;
   do {
-    if (check()) return;
+    if (await check()) return;
     await setTimeout(350);
   } while (Date.now() < deadline);
   assert.fail(description);
 }
 
-function startService() {
+function startService(engineOrigin) {
   const resources = join(bundle, 'Contents', 'Resources');
   const plist = join(working, `${agent}.plist`);
   const entries = [
     ['Label', 'string', agent],
     ['ProgramArguments', 'array'],
     ['ProgramArguments.0', 'string', process.execPath],
-    ['ProgramArguments.1', 'string', join(resources, 'hub', 'service.mjs')],
+    ['ProgramArguments.1', 'string', '--import'],
+    ['ProgramArguments.2', 'string', pathToFileURL(join(resources, 'service-environment.mjs')).href],
+    ['ProgramArguments.3', 'string', join(resources, 'hub', 'service.mjs')],
     ['WorkingDirectory', 'string', resources],
     ['EnvironmentVariables', 'dictionary'],
     ['EnvironmentVariables.HUB_DATA_DIR', 'string', directory],
     ['EnvironmentVariables.HUB_PORT', 'string', '0'],
-    ['EnvironmentVariables.HUB_WORKER_FIXTURES', 'string', '1'],
     ['RunAtLoad', 'bool', 'YES'],
     ['StandardErrorPath', 'string', join(working, 'service.err')],
   ];
   mkdirSync(directory, { mode: 0o700 });
+  writeFileSync(join(directory, 'service.env'), `HUB_N8N_URL=${engineOrigin}\nHUB_N8N_API_KEY=${fixtureKey}\n`, { mode: 0o600 });
   output('/usr/bin/plutil', ['-create', 'xml1', plist]);
   for (const [key, type, value] of entries) {
     output('/usr/bin/plutil', ['-insert', key, `-${type}`, ...(value === undefined ? [] : [value]), plist]);
@@ -119,17 +159,8 @@ function buildAcceptanceApp(directory, browserPort) {
     let acceptance = NativeAcceptance(results: URL(fileURLWithPath: args[1]), phase: args[2], browserURL: args[3])
     Task { await acceptance.run() }
 ${injectionPoint}`));
-  // The system file chooser runs outside this process. Observe the real sheet,
-  // then supply the disposable choice so the actual WebKit download still runs.
-  const calendar = join(working, 'CalendarFiles.swift');
-  const fileSource = readFileSync(join(mac, 'CalendarFiles.swift'), 'utf8');
-  const choice = 'guard result == .OK, let destination = panel.url else { completionHandler(nil); return }';
-  assert.ok(fileSource.includes(choice));
-  writeFileSync(calendar, fileSource.replace(choice, `
-    let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-    let destination = directory.appendingPathComponent("Native-export.ics")`));
   output('/usr/bin/swiftc', [
-    join(mac, 'Endpoint.swift'), calendar,
+    join(mac, 'Endpoint.swift'),
     fileURLToPath(new URL('./mac-acceptance.swift', import.meta.url)), main, '-o', executable,
   ]);
   output('/usr/bin/codesign', ['--force', '--sign', '-', acceptance]);
@@ -141,57 +172,86 @@ async function runPhase(phase, browserURL) {
   await waitFor(() => existsSync(report), `Native app did not complete the ${phase} WebKit readback`, 95_000);
   const text = readFileSync(report, 'utf8').trim();
   assert.ok(!text.startsWith('FAILED:'), text);
-  assert.match(text, /^Automations, Calendar, Passwords/m);
-  assert.match(text, /^Calendar: Personal events, synced calendars/m);
-  assert.match(text, /^Passwords: Bitwarden vault/m);
-  assert.match(text, /^Automations: Nothing waiting for you/m);
+  assert.match(text, /^Workflow visualizer: scrolled the workflow list and selected the fixture graph/m);
+  assert.match(text, /^Run evidence: opened a successful run, fitted its graph, and inspected the selected node/m);
+  assert.match(text, /^Appearance: applied light and dark palettes/m);
   return text;
 }
 
 try {
   output('/usr/bin/codesign', ['--verify', '--strict', bundle]);
   output('/usr/bin/swiftc', [swift, '-o', inspector]);
-  browserServer = createServer((request, response) => {
-    if (request.url === '/workflow/mac-fixture' && request.method === 'GET') {
-      writeFileSync(join(working, 'browser-receipt'), 'opened\n', { mode: 0o600 });
+  engine = createServer((request, response) => {
+    const { pathname: path, searchParams } = new URL(request.url, 'http://127.0.0.1');
+    if (request.method !== 'GET') {
+      engineWrites.push(`${request.method} ${path}`);
+      return response.writeHead(405, { Allow: 'GET' }).end();
+    }
+    if (path === '/workflow/mac-fixture') {
+      const privateHeaders = ['authorization', 'referer', 'x-n8n-api-key'].some(header => request.headers[header]);
+      writeFileSync(join(working, 'browser-receipt'), privateHeaders ? 'unexpected headers\n' : 'opened\n', { mode: 0o600 });
       response.writeHead(200, { 'Content-Type': 'text/html' });
       response.end('<title>Native handoff check</title><h1>Native Hub test editor</h1>');
-    } else {
-      response.writeHead(404);
-      response.end();
+      return;
     }
+    if (!path.startsWith('/api/')) return response.writeHead(404).end();
+    if (request.headers['x-n8n-api-key'] !== fixtureKey) return response.writeHead(401).end();
+    const records = {
+      '/api/v1/workflows': { data: inventory, nextCursor: null },
+      '/api/v1/workflows/mac-fixture': workflow,
+      '/api/v1/executions': { data: [executionSummary], nextCursor: null },
+      '/api/v1/executions/42': searchParams.get('includeData') === 'true' ? execution : executionSummary,
+    };
+    if (!Object.hasOwn(records, path)) return response.writeHead(404).end();
+    response.setHeader('Content-Type', 'application/json').end(JSON.stringify(records[path]));
   });
-  await new Promise(resolve => browserServer.listen(0, '127.0.0.1', resolve));
-  const browserPort = browserServer.address().port;
-  const browserURL = `http://127.0.0.1:${browserPort}/workflow/mac-fixture`;
+  await new Promise(resolve => engine.listen(0, '127.0.0.1', resolve));
+  const browserPort = engine.address().port;
+  const engineOrigin = `http://127.0.0.1:${browserPort}`;
+  const browserURL = `${engineOrigin}/workflow/mac-fixture`;
   buildAcceptanceApp(directory, browserPort);
-  startService();
+  startService(engineOrigin);
   await waitFor(() => existsSync(join(directory, 'endpoint.json')), 'Disposable LaunchAgent did not start');
   const origin = await health(directory);
+  const token = readFileSync(join(directory, 'ui.token'), 'utf8').trim();
+  await waitFor(async () => {
+    const response = await fetch(`${origin}/api/n8n`, {
+      redirect: 'error', signal: AbortSignal.timeout(2000), headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) return false;
+    const state = await response.json();
+    return state.workflows?.length === inventory.length;
+  }, 'The disposable Hub did not load the full n8n fixture inventory');
   const pid = servicePID();
 
   const first = await runPhase('first', browserURL);
   assert.match(first, /AppKit performClose closed the native window/);
-  assert.match(first, /showed native Open and Save dialogs; a synthetic ICS was imported and exported/);
-  assert.ok(existsSync(join(working, 'browser-receipt')), 'User-clicked link did not reach the system browser');
+  assert.equal(readFileSync(join(working, 'browser-receipt'), 'utf8'), 'opened\n',
+    'The editor handoff must reach the browser without Hub credentials or referrer');
   await waitFor(() => command(inspector, ['gone', acceptance]).status === 0, 'App stayed open after window close');
   assert.equal(await health(directory), origin);
   assert.equal(servicePID(), pid);
 
   await runPhase('reopened', browserURL);
-  assert.equal(command(inspector, ['visible', acceptance]).status, 0, 'Reopened native window is not visible');
+  try {
+    await waitFor(() => command(inspector, ['visible', acceptance]).status === 0, 'Reopened native window is not visible');
+  } catch {
+    output(inspector, ['visible', acceptance]);
+  }
   assert.equal(await health(directory), origin);
   assert.equal(servicePID(), pid);
+  assert.deepEqual(engineWrites, [], 'The visualizer must only read this disposable n8n fixture');
   const screenshot = join(artifacts, 'native-workspace.png');
   copyFileSync(join(working, 'native-workspace.png'), screenshot);
+  copyFileSync(join(working, 'native-workspace-dark.png'), join(artifacts, 'native-workspace-dark.png'));
   console.log(first);
-  console.log(`Reopened functional native sections with unchanged LaunchAgent PID ${pid}; screenshot: ${screenshot}`);
+  console.log(`Reopened the workflow visualizer with unchanged LaunchAgent PID ${pid}; screenshot: ${screenshot}`);
 } finally {
   if (existsSync(inspector)) {
     command(inspector, ['test-terminate', acceptance]);
     await waitFor(() => command(inspector, ['gone', acceptance]).status === 0, 'Native test window remained open', 5000);
   }
   if (started) command('/bin/launchctl', ['bootout', label]);
-  if (browserServer) await new Promise(resolve => browserServer.close(resolve));
+  if (engine) await new Promise(resolve => engine.close(resolve));
   rmSync(working, { recursive: true, force: true });
 }

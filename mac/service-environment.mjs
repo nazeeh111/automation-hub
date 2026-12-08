@@ -24,3 +24,6 @@ process.umask(0o077);
 for (const [key, value] of Object.entries(privateEnvironment(join(process.env.HUB_DATA_DIR, 'service.env')))) {
   if (!Object.hasOwn(process.env, key)) process.env[key] = value;
 }
+if (process.env.HUB_MAC_DOCKER_DEFAULT && !Object.hasOwn(process.env, 'HUB_WORKER_DOCKER_EXECUTABLE')) {
+  process.env.HUB_WORKER_DOCKER_EXECUTABLE = process.env.HUB_MAC_DOCKER_DEFAULT;
+}

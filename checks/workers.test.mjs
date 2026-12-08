@@ -81,6 +81,56 @@ test('scoped roles validate routes and inputs before any worker executes', async
   }), { status: 403 });
 });
 
+test('native scopes require explicit matching correlation and preserve the original batch identity', async t => {
+  const env = ['HUB_N8N_URL', 'HUB_N8N_INSTANCE_ID', 'HUB_N8N_API_KEY', 'HUB_N8N_MCP_TOKEN'];
+  const previous = Object.fromEntries(env.map(key => [key, process.env[key]]));
+  t.after(() => {
+    for (const key of env) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  process.env.HUB_N8N_URL = 'http://127.0.0.1:1';
+  process.env.HUB_N8N_INSTANCE_ID = 'worker-scope-fixture';
+  delete process.env.HUB_N8N_API_KEY;
+  delete process.env.HUB_N8N_MCP_TOKEN;
+
+  const { directory, send, create, step } = await workspace(t);
+  const items = [inputItem('exact', 'script.normalize', { text: 'review me', review: true })];
+  const provider = { workflowId: 'workflow', executionId: '100' };
+  const body = { runId: 'batch', items, provider };
+  const { run } = await send('POST', '/runs', body);
+  const { instanceId } = run.provider;
+  const query = fields => ({ query: new URLSearchParams({ instanceId, ...fields }) });
+  const scoped = fields => send('GET', '/scoped', undefined, 'ui', query(fields));
+  const resume = (runId, nativeExecution, role) =>
+    send('POST', `/runs/${runId}/resume`, { provider: nativeExecution }, role);
+  const next = { workflowId: 'resume-workflow', executionId: '101' };
+
+  assert.equal((await create('legacy', items)).run.provider, null);
+  assert.equal((await resume('legacy', provider)).run.provider, null);
+  await assert.rejects(resume('batch', next, 'ui'), { status: 403 });
+  await assert.rejects(send('POST', '/runs', { ...body, provider: { ...provider, instanceId } }), { status: 400 });
+  await assert.rejects(send('POST', '/runs', { ...body, provider: next }), { status: 409 });
+  assert.deepEqual((await send('POST', '/runs', body)).run, run);
+  assert.deepEqual((await resume('batch', next)).run, run);
+  assert.deepEqual((await resume('batch', next)).run, run);
+  await step('batch', 'exact');
+  await step('legacy', 'exact');
+  await startWorkers({ directory });
+  const match = await scoped({ ...next, verify: '1' });
+  assert.deepEqual(match.runs.map(row => [row.id, row.participation]), [['batch', ['resume']]]);
+  assert.deepEqual(match.runs[0].provider, run.provider);
+  assert.deepEqual(match.counts, { waiting_input: 1 });
+  assert.deepEqual(match.attention.map(row => row.itemPath), ['/api/workers/runs/batch/items/exact']);
+  assert.deepEqual(match.nativeExecution, { state: 'unavailable', workflowId: null, executionId: null, versionId: null });
+  assert.deepEqual((await scoped({ workflowId: provider.workflowId, executionId: next.executionId })).runs, []);
+  assert.deepEqual((await scoped({ ...provider, instanceId: 'another-instance' })).runs, []);
+  process.env.HUB_N8N_INSTANCE_ID = 'different-worker-scope-fixture';
+  await assert.rejects(resume('batch', next), { status: 409 });
+  assert.deepEqual((await scoped(provider)).runs, []);
+});
+
 test('320 synthetic inputs persist, paginate and replay without a duplicate step', async t => {
   const { create, send, step, get } = await workspace(t);
   const items = Array.from({ length: 320 }, (_, index) => inputItem(
@@ -154,7 +204,7 @@ test('browser handoff survives a canceled checkpoint, matches exact item and res
   const handoff = await send('GET', handoffPath, undefined, 'ui');
   assert.deepEqual(handoff, {
     runId: 'browser', itemId: 'browser', revision: original.revision,
-    request: { id: original.request.id, kind: 'browser',
+    request: { id: original.request.id, operationId: 'browser/browser', kind: 'browser',
       prompt: 'Review the browser text and enter the exact text to confirm.',
       screen: { title: 'Review text', text: literal } },
   });
@@ -169,6 +219,7 @@ test('browser handoff survives a canceled checkpoint, matches exact item and res
   const { revision } = await get('browser', 'browser');
   const { item: reopened } = await step('browser', 'browser', revision);
   assert.notEqual(reopened.request.id, original.request.id);
+  assert.equal(reopened.request.operationId, original.request.operationId);
   await assert.rejects(input('browser', original, 'old request'), { status: 409 });
   const { item: answered } = await input('browser', reopened, 'reviewed by an operator');
   assert.equal(answered.status, 'queued');

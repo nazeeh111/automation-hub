@@ -3,7 +3,10 @@ import Icon from './Icon.jsx';
 import { Empty, Failure, Loading, Status, Timestamp, useResource } from './AutomationParts.jsx';
 import { automationLink } from './routes.mjs';
 
-function RequestForm({ busy, onSubmit, onCancel, workflowId }) {
+const activeBuild = operation => ['queued', 'running', 'canceling'].includes(operation?.state);
+const newBuild = () => ({ operationId: crypto.randomUUID() });
+
+function RequestForm({ busy, configured, onSubmit, onCancel, workflowId }) {
   const input = useRef(null);
   useEffect(() => { input.current?.focus(); }, []);
   return <form className="hub-auto-form" onSubmit={event => {
@@ -14,7 +17,7 @@ function RequestForm({ busy, onSubmit, onCancel, workflowId }) {
       request: fields.get('request').trim(),
       criteria: fields.get('criteria').split(/\r?\n/).map(line => line.trim()).filter(Boolean),
       ...(workflowId && { workflowId }),
-    });
+    }, event.nativeEvent.submitter?.value === 'build');
   }}>
     <header className="hub-desk-heading">
       <p className="hub-record-kind"><Icon name="document" /> {workflowId ? 'Proposed revision' : 'Hub request'}</p>
@@ -22,14 +25,16 @@ function RequestForm({ busy, onSubmit, onCancel, workflowId }) {
       <p>Describe the trigger, the work, and what will prove it succeeded.</p>
     </header>
     <label>What should the workflow do?
-      <textarea ref={input} name="request" required rows={3} placeholder="Describe the trigger and what should happen" />
+      <textarea ref={input} name="request" required maxLength={4000} rows={3} placeholder="Describe the trigger and what should happen" />
     </label>
     <label>Acceptance criteria
       <textarea name="criteria" required rows={3} placeholder="One verifiable outcome per line" />
     </label>
-    <label>Existing n8n workflow ID (optional)<input name="workflowId" type="text" defaultValue={workflowId ?? ''} /></label>
+    <label>Existing n8n workflow ID (optional)<input name="workflowId" type="text" maxLength={36}
+      pattern="[A-Za-z0-9_\-]+" defaultValue={workflowId ?? ''} /></label>
     <div className="hub-actions">
-      <button className="hub-button hub-button-primary" disabled={busy}>Record request</button>
+      {configured && <button className="hub-button hub-button-primary" disabled={busy} value="build">Build and test</button>}
+      <button className="hub-button" disabled={busy}>Record request</button>
       <button className="hub-button" type="button" onClick={onCancel} disabled={busy}>Cancel</button>
     </div>
   </form>;
@@ -69,6 +74,14 @@ function DraftEvidence({ detail }) {
         <small>Expected <code>{JSON.stringify(check.expected)}</code></small>
       </li>)}</ul>
     </details>}
+    {draft.cases?.length > 0 && <details className="hub-disclosure">
+      <summary>Review fixture inputs</summary>
+      {draft.cases.map(({ name, input, http, stubs }) => <section key={name}>
+        <h4>{name}</h4>
+        <pre className="hub-item-result">{JSON.stringify({ input,
+          ...(http?.length && { http }), ...(stubs?.length && { stubs }) }, null, 2)}</pre>
+      </section>)}
+    </details>}
     {draft.untestedCriteria?.length > 0 && <div className="hub-run-evidence">
       <h4>Criteria to verify separately</h4>
       <ul className="hub-criteria">{draft.untestedCriteria.map(criterion => <li key={criterion.criterion}>{criterion.text}</li>)}</ul>
@@ -81,6 +94,11 @@ function DraftEvidence({ detail }) {
       {test.executionId && <p>Execution <code>{test.executionId}</code></p>}
       {test.method && <p>{test.method}</p>}
       {test.diagnostic && <p>{test.diagnostic}</p>}
+      {test.cases?.length > 0 && <ul className="hub-compact-rows">{test.cases.map(item => <li key={item.name}>
+        <span>{item.name}</span>
+        <Status value={item.completed && item.requestsMatched ? 'passed' : 'failed'} />
+        {item.executionId && <code>{item.executionId}</code>}
+      </li>)}</ul>}
       {test.checks?.length > 0 && <ul className="hub-checks">{test.checks.map((check, index) => (
         <li key={`${check.criterion}-${index}`}>
           <Status value={check.passed ? 'passed' : 'failed'} />
@@ -103,8 +121,10 @@ function PublishedEvidence({ detail }) {
       <div><dt>Published n8n workflow</dt><dd><code>{publication.workflowId}</code></dd></div>
       <div><dt>Published</dt><dd><Timestamp value={publication.publishedAt} /></dd></div>
       {publication.nativeVersionId && <div><dt>n8n version</dt><dd><code>{publication.nativeVersionId}</code></dd></div>}
+      {publication.operationId && <div><dt>Publish receipt</dt><dd><code>{publication.operationId}</code></dd></div>}
       {publication.previousWorkflowId && <div><dt>Original workflow</dt><dd><code>{publication.previousWorkflowId}</code></dd></div>}
       {rollback && <div><dt>Rolled back</dt><dd><Timestamp value={rollback.rolledBackAt} /></dd></div>}
+      {rollback?.operationId && <div><dt>Rollback receipt</dt><dd><code>{rollback.operationId}</code></dd></div>}
       {monitor && <>
         <div><dt>Last checked</dt><dd><Timestamp value={monitor.checkedAt} /></dd></div>
         <div><dt>Workflow health</dt><dd><Status value={monitor.health} /></dd></div>
@@ -120,37 +140,79 @@ function PublishedEvidence({ detail }) {
   </section>;
 }
 
+function BuildReceipts({ detail }) {
+  const operation = detail.operation;
+  if (!operation) return null;
+  return <section className="hub-evidence" aria-label="Build receipts">
+    <h3>Build and test</h3>
+    <div className="hub-evidence-meta">
+      <Status value={operation.state} /> <span>{operation.phase === 'test' ? 'Isolated test' : 'Draft generation'}</span>
+    </div>
+    {activeBuild(operation) && <p>You can leave this screen while the Hub completes the build.</p>}
+    {operation.error && <Failure error={operation.error.message} />}
+    <details className="hub-disclosure">
+      <summary>Build receipts ({detail.buildReceipts?.length ?? 1})</summary>
+      <ul className="hub-compact-rows">{[...(detail.buildReceipts ?? [operation])].reverse().map(receipt => <li key={receipt.id}>
+        <Status value={receipt.state} /> <code>{receipt.id}</code>
+        <Timestamp value={receipt.finishedAt ?? receipt.startedAt ?? receipt.createdAt} />
+        {receipt.executionId && <small>Execution <code>{receipt.executionId}</code></small>}
+      </li>)}</ul>
+    </details>
+  </section>;
+}
+
 function RequestDetail({ api, id, capabilities, back, onChanged }) {
   const route = `/api/author/${encodeURIComponent(id)}`;
   const { data, loading, error, refresh } = useResource(api, route);
-  const [updated, setUpdated] = useState(null);
   const [pending, setPending] = useState('');
   const [failure, setFailure] = useState('');
   const [confirmation, setConfirmation] = useState(null);
   const [repair, setRepair] = useState(false);
-  const detail = updated ?? data;
+  const detail = data;
+  const building = activeBuild(detail?.operation);
+  const command = useRef(null);
   const heading = useRef(null);
   useEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => {
+    if (!building) return;
+    const poll = window.setInterval(() => {
+      if (!document.hidden) refresh({ quiet: true });
+    }, 1200);
+    return () => window.clearInterval(poll);
+  }, [building, refresh]);
 
   async function action(operation, body) {
     setFailure('');
     setPending(operation);
     try {
       const next = await api(`${route}/${operation}`, { method: 'POST', body });
+      command.current = null;
       setConfirmation(null);
       setRepair(false);
-      if (next.id === id) setUpdated(next);
-      onChanged(next.id);
+      if (next.id === id) await refresh();
+      else onChanged(next.id);
     } catch (error) {
       setFailure(error.message);
       if (error.status === 409 || ['publish', 'rollback', 'reconcile'].includes(operation)) {
-        setUpdated(null);
         setConfirmation(null);
-        refresh();
       }
+      if (operation === 'repair' && body?.id && !error.status) {
+        const accepted = await api(`/api/author/${body.id}`).catch(() => null);
+        if (accepted?.parentId === id) onChanged(accepted.id);
+      }
+      await refresh();
     } finally {
       setPending('');
     }
+  }
+
+  function enqueue(operation, fields = {}) {
+    const fingerprint = JSON.stringify([operation, fields]);
+    if (command.current?.fingerprint !== fingerprint) {
+      command.current = { fingerprint, body: operation === 'repair'
+        ? { ...fields, id: crypto.randomUUID(), build: newBuild() } : { ...fields, ...newBuild() } };
+    }
+    return action(operation, command.current.body);
   }
 
   function confirm(operation, revision, fields) {
@@ -158,7 +220,8 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
     setConfirmation({ operation, revision, ...fields });
   }
 
-  const canEdit = detail && ['requested', 'drafted', 'tested', 'test_failed'].includes(detail.status);
+  const canEdit = detail && !building && ['requested', 'drafted', 'tested', 'test_failed'].includes(detail.status);
+  const retryable = ['failed', 'canceled', 'interrupted'].includes(detail?.operation?.state);
   const canPublish = canEdit && detail.test?.passed === true && detail.test.revision === detail.draft?.revision;
   const canManage = detail?.status === 'published';
   const sibling = detail?.draft?.publicationMode === 'sibling';
@@ -166,9 +229,11 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
   const strategy = dualRun ? 'dual-run-sibling' : sibling ? 'sibling' : null;
   const recovery = detail?.status === 'recovery_required' ? detail.recovery : null;
   const rebuilding = Boolean(loading || error || pending);
-  const disabled = rebuilding || !capabilities?.configured;
+  const buildDisabled = rebuilding || !capabilities?.configured;
+  const nativeDisabled = rebuilding || !capabilities?.publicationReady;
   return <>
     <header className="hub-desk-heading">
+      <button type="button" className="hub-button hub-button-plain" onClick={back}>All requests</button>
       <p className="hub-record-kind"><Icon name="document" /> Hub request</p>
       <h1 className="hub-detail-title" tabIndex={-1} ref={heading}>{detail?.request ?? 'Automation request'}</h1>
       {detail && <div className="hub-evidence-meta"><Status value={detail.status} /><Timestamp value={detail.updatedAt} /></div>}
@@ -180,7 +245,7 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
         <li data-complete="true">Request</li>
         <li data-complete={Boolean(detail.draft)}>Draft</li>
         <li data-complete={detail.test?.passed === true && detail.test.revision === detail.draft?.revision}>Test</li>
-        <li data-complete={detail.status === 'published'}>Publication</li>
+        <li data-complete={Boolean(detail.publication)}>Publication</li>
       </ol>
       <section className="hub-evidence">
         {detail.parentId && <p>Repair of request <button className="hub-button hub-button-plain" type="button"
@@ -190,6 +255,7 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
           <ol className="hub-criteria">{detail.criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ol>
         </>}
       </section>
+      <BuildReceipts detail={detail} />
       <DraftEvidence detail={detail} />
       <PublishedEvidence detail={detail} />
       {recovery && <section className="hub-evidence">
@@ -204,27 +270,28 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
           {recovery.retryUntil && <div><dt>Replay deadline</dt><dd><Timestamp value={recovery.retryUntil} /></dd></div>}
         </dl>
         {recovery.operationId && recovery.revision != null && <button className="hub-button" type="button"
-          disabled={disabled || Boolean(confirmation)} onClick={() => confirm('reconcile', recovery.revision, {
+          disabled={nativeDisabled || Boolean(confirmation)} onClick={() => confirm('reconcile', recovery.revision, {
             operationId: recovery.operationId, name: recovery.action,
           })}>Review reconciliation</button>}
       </section>}
-      {!capabilities?.configured && <p className="hub-notice">{capabilities?.reason ?? 'An isolated n8n runtime is required for authoring actions.'}</p>}
       {failure && <Failure error={failure} />}
       {pending && <Loading>Waiting for {pending} to finish…</Loading>}
       <div className="hub-actions">
-        {canEdit && <button className="hub-button" disabled={disabled || Boolean(confirmation)} onClick={() => action('draft')}>
-          {detail.draft ? 'Regenerate draft' : 'Generate draft'}
+        {building && detail.operation.state !== 'canceling' && <button className="hub-button" disabled={rebuilding}
+          onClick={() => action('cancel', { operationId: detail.operation.id })}>Cancel build</button>}
+        {canEdit && <button className={`hub-button${canPublish ? '' : ' hub-button-primary'}`}
+          disabled={buildDisabled || Boolean(confirmation)}
+          onClick={() => enqueue('build', retryable ? { retryOf: detail.operation.id } : undefined)}>
+          {retryable ? 'Retry build' : canPublish ? 'Rebuild and test' : 'Build and test'}
         </button>}
-        {canEdit && detail.draft && <button className="hub-button hub-button-primary" disabled={disabled || Boolean(confirmation)}
-          onClick={() => action('test', { revision: detail.draft.revision })}>Test draft</button>}
-        {canPublish && <button className="hub-button" disabled={disabled || Boolean(confirmation)}
+        {canPublish && <button className="hub-button hub-button-primary" disabled={nativeDisabled || Boolean(confirmation)}
           onClick={() => confirm('publish', detail.draft.revision, strategy ? { strategy } : undefined)}>
           {dualRun ? 'Review dual-run publication' : 'Publish revision'}
         </button>}
         {canManage && <>
-          <button className="hub-button" disabled={disabled || Boolean(confirmation)} onClick={() => action('monitor')}>Check published workflow</button>
-          <button className="hub-button" disabled={disabled || Boolean(confirmation)} onClick={() => setRepair(true)}>Propose repair</button>
-          <button className="hub-button hub-button-danger" disabled={disabled || Boolean(confirmation)}
+          <button className="hub-button" disabled={nativeDisabled || Boolean(confirmation)} onClick={() => action('monitor')}>Check published workflow</button>
+          <button className="hub-button" disabled={buildDisabled || Boolean(confirmation)} onClick={() => setRepair(true)}>Propose repair</button>
+          <button className="hub-button hub-button-danger" disabled={nativeDisabled || Boolean(confirmation)}
             onClick={() => confirm('rollback', detail.publication.revision)}>Roll back publication</button>
         </>}
       </div>
@@ -241,7 +308,7 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
         </>}
         <div className="hub-actions">
           <button className={`hub-button ${confirmation.operation === 'rollback' ? 'hub-button-danger' : 'hub-button-primary'}`}
-            disabled={disabled} onClick={() => {
+            disabled={nativeDisabled} onClick={() => {
               const { operation, revision, strategy, operationId } = confirmation;
               action(operation, { revision, approved: true, ...(strategy && { strategy }), ...(operationId && { operationId }) });
             }}>
@@ -254,12 +321,16 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
       </div>}
       {repair && <form className="hub-auto-form" onSubmit={event => {
         event.preventDefault();
-        const request = new FormData(event.currentTarget).get('request').trim();
-        action('repair', request ? { request } : {});
+        const fields = new FormData(event.currentTarget);
+        const request = fields.get('request').trim();
+        const criteria = fields.get('criteria').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+        enqueue('repair', { ...(request && { request }), criteria });
       }}>
-        <label>Repair instructions (optional)<textarea name="request" rows={3} /></label>
+        <label>Repair instructions (optional)<textarea name="request" maxLength={4000} rows={3} /></label>
+        <label>Additional acceptance criteria (optional)<textarea name="criteria" rows={2}
+          placeholder="One verifiable outcome per line" /></label>
         <div className="hub-actions">
-          <button className="hub-button hub-button-primary" disabled={disabled}>Create repair draft</button>
+          <button className="hub-button hub-button-primary" disabled={buildDisabled}>Build and test repair</button>
           <button type="button" className="hub-button" disabled={Boolean(pending)} onClick={() => setRepair(false)}>Cancel</button>
         </div>
       </form>}
@@ -267,59 +338,85 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
   </>;
 }
 
-export default function Authoring({ api, resource, openNew = false, requestId, workflowId }) {
-  const { data, loading, error, refresh } = resource;
+function RequestLibrary({ api, openCreate, select }) {
+  const [pages, setPages] = useState([]);
+  const cursor = pages.at(-1);
+  const query = new URLSearchParams({ view: 'library', ...(cursor && { cursor }) });
+  const { data, loading, error, refresh } = useResource(api, `/api/author?${query}`, 3000);
+  const requests = data?.requests ?? [];
+  return <>
+    <div className="hub-section-heading">
+      <div className="hub-desk-heading"><h1>Automation requests</h1><p>Draft, test and review revisions before publishing to n8n.</p></div>
+      <button className="hub-button hub-button-primary" onClick={openCreate}><Icon name="plus" /> New request</button>
+    </div>
+    {error && <Failure error={error} retry={refresh} />}
+    {loading && !data ? <Loading>Loading authoring requests…</Loading>
+      : requests.length > 0 ? <ul className="hub-object-list">
+        {requests.map(request => <li key={request.id}>
+          <button className="hub-object-button" onClick={() => select(request.id)}>
+            <span className="hub-object-name">{request.title ?? request.request}</span>
+            <Status value={activeBuild(request.operation) ? request.operation.state : request.status} /><Icon name="arrow" />
+          </button>
+        </li>)}
+      </ul> : !error && <Empty title="No automation requests yet">
+        Start by describing what should happen and how you’ll know it worked.
+      </Empty>}
+    {(pages.length > 0 || data?.nextCursor) && <div className="hub-actions">
+      <button type="button" className="hub-button" disabled={!pages.length || loading}
+        onClick={() => setPages(pages.slice(0, -1))}>Previous requests</button>
+      <button type="button" className="hub-button" disabled={!data?.nextCursor || loading}
+        onClick={() => setPages([...pages, data.nextCursor])}>More requests</button>
+    </div>}
+  </>;
+}
+
+export default function Authoring({ api, openNew = false, requestId, workflowId }) {
+  const { data, loading, error, refresh } = useResource(api, '/api/author?view=capabilities');
+  const capabilities = data?.capabilities;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
-  const list = () => { window.location.hash = automationLink(); };
+  const command = useRef(null);
+  const list = () => { window.location.hash = automationLink('authoring'); };
   const select = id => { window.location.hash = automationLink('authoring', { request: id }); };
-  async function create(body) {
+  async function create(body, build) {
     setFailure('');
     if (!body.request || !body.criteria.length) {
       setFailure('Describe the workflow and enter at least one acceptance criterion.');
       return;
     }
+    const fingerprint = JSON.stringify([body, build]);
+    if (command.current?.fingerprint !== fingerprint) {
+      command.current = { fingerprint, body: { ...body, id: crypto.randomUUID(), ...(build && { build: newBuild() }) } };
+    }
+    const input = command.current.body;
     setBusy(true);
     try {
-      const detail = await api('/api/author', { method: 'POST', body });
+      const detail = await api('/api/author', { method: 'POST', body: input });
+      command.current = null;
       select(detail.id);
-      refresh();
     } catch (error) {
-      setFailure(error.message);
+      const accepted = !error.status && await api(`/api/author/${input.id}`).catch(() => null);
+      if (accepted?.id && (!build || accepted.operation?.id === input.build.operationId)) {
+        command.current = null;
+        select(accepted.id);
+      } else setFailure(error.message);
     } finally {
       setBusy(false);
     }
   }
   const openCreate = () => { setFailure(''); window.location.hash = automationLink('authoring', { new: '1' }); };
-  useEffect(() => { setFailure(''); }, [openNew, requestId]);
-  const requests = data?.requests ?? [];
-  return <section className="hub-auto-section" aria-label="Authoring">
-    {requestId ? <RequestDetail key={requestId} id={requestId} api={api} capabilities={data?.capabilities}
-      onChanged={id => {
-        select(id);
-        refresh();
-      }} /> : <>
-      {!openNew && <div className="hub-section-heading">
-        <div className="hub-desk-heading"><h1>Automation requests</h1><p>Draft, test and review revisions before publishing to n8n</p></div>
-        {requests.length > 0 && <button className="hub-button hub-button-primary" onClick={openCreate}>
-          <Icon name="plus" /> New request
-        </button>}
+  return <section className="hub-auto hub-auto-section" aria-label="Authoring">
+    {requestId ? <RequestDetail key={requestId} id={requestId} api={api} capabilities={capabilities} back={list}
+      onChanged={select} /> : openNew ? <>
+      <RequestForm key={workflowId ?? ''} workflowId={workflowId} onSubmit={create}
+        onCancel={list} busy={busy} configured={capabilities?.configured} />
+      {failure && <Failure error={failure} />}
+    </> : <RequestLibrary api={api} openCreate={openCreate} select={select} />}
+    {(openNew || requestId) && loading && <Loading>Checking authoring runtimes…</Loading>}
+    {(openNew || requestId) && !loading && !capabilities?.configured && capabilities?.reason &&
+      <div className="hub-notice">{capabilities.reason}{' '}
+        <button type="button" className="hub-button" onClick={refresh}>Check runtimes again</button>
       </div>}
-      {error && <Failure error={error} retry={refresh} />}
-      {failure && openNew && <Failure error={failure} />}
-      {openNew ? <RequestForm key={workflowId ?? ''} workflowId={workflowId} onSubmit={create} onCancel={list} busy={busy} />
-        : loading && !data ? <Loading>Loading authoring requests…</Loading>
-          : requests.length > 0 ? <ul className="hub-object-list">
-            {requests.map(request => <li key={request.id}>
-              <button className="hub-object-button" onClick={() => select(request.id)}>
-                <span className="hub-object-name">{request.request}</span>
-                <Status value={request.status} /><Icon name="arrow" />
-              </button>
-            </li>)}
-          </ul> : !error && <Empty title="No automation requests yet"
-            action={<button className="hub-button hub-button-primary" onClick={openCreate}><Icon name="plus" /> New request</button>}>
-              Start by describing what should happen and how you’ll know it worked.
-            </Empty>}
-    </>}
+    {error && <Failure error={error} retry={refresh} />}
   </section>;
 }

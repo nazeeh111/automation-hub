@@ -1,134 +1,115 @@
-import React, { useState } from 'react';
-import Authoring from './Authoring.jsx';
-import Icon from './Icon.jsx';
+import React,{useCallback,useEffect,useRef,useState} from 'react';
+import AutomationIndex from './AutomationIndex.jsx';
 import Workflows from './Workflows.jsx';
+import Authoring from './Authoring.jsx';
 import Workers from './Workers.jsx';
-import { Empty, Failure, label, Loading, Status, Timestamp, useResource } from './AutomationParts.jsx';
-import { automationLink, workerLink } from './routes.mjs';
+import {Failure,Loading,Status,Timestamp,useResource} from './AutomationParts.jsx';
+import Icon from './Icon.jsx';
+import {automationLink} from './routes.mjs';
+import NeedsYou from './NeedsYou.jsx';
+import {applyTheme} from './preferences.mjs';
 import './automations.css';
 
-const sections = {
-  workflows: 'Workflows',
-  authoring: 'Requests',
-  workers: 'Worker runs',
-  activity: 'Activity',
-};
-const sources = {
-  n8n: 'n8n', author: 'Authoring', workers: 'Workers',
-  calendar: 'Calendar', passwords: 'Passwords', system: 'Hub',
-};
+const defaults={theme:'system',sidebarCollapsed:false,favorites:[],collapsedGroups:[]};
 
-export async function readSchedules(api, signal) {
-  const data = await api('/api/n8n/upcoming?limit=200', { signal });
-  return data.entries
-    .map(({ title, start }) => ({ title, start }));
+function Studio({api,route}) {
+  const resource=useResource(api,'/api/author?view=library&limit=100');
+  return <Authoring api={api} resource={resource} openNew={route.get('new')==='1'} requestId={route.get('request')} workflowId={route.get('workflow')}/>;
 }
 
-function Activity({ api }) {
-  const summary = useResource(api, '/api/summary');
-  const [page, setPage] = useState([0]);
-  const after = page.at(-1);
-  const events = useResource(api, `/api/events?after=${after}&limit=20`);
-  const total = summary.data?.counts.reduce((count, entry) => count + entry.count, 0);
-  const records = events.data?.events ?? [];
-  return <section className="hub-auto-section" aria-label="Activity">
-    <div className="hub-section-heading">
-      <div><h2>Activity ledger</h2><p>Recorded state changes from across this workspace</p></div>
-      <button className="hub-button" disabled={events.loading || summary.loading} onClick={() => {
-        events.refresh();
-        summary.refresh();
-      }}><Icon name="refresh" /> Refresh activity</button>
-    </div>
-    {summary.error && <Failure error={summary.error} retry={summary.refresh} />}
-    {events.error && <Failure error={events.error} retry={events.refresh} />}
-    {events.loading && !events.data && <Loading>Reading workspace activity…</Loading>}
-    {typeof total === 'number' && <p className="hub-muted">{total} recorded {total === 1 ? 'change' : 'changes'}</p>}
-    {records.length > 0 ? <ol className="hub-activity-ledger" aria-label="Recorded changes">
-      {records.map(event => <li key={event.cursor}>
-        <span className="hub-activity-source">{sources[event.source] ?? event.source}</span>
-        <Status value={event.status} />
-        <Timestamp value={event.at} />
-      </li>)}
-    </ol> : events.data && <Empty title="No recorded changes on this page">
-      Changes will appear as workflows, worker items and workspace records change state.
-    </Empty>}
-    {(page.length > 1 || events.data?.more) && <div className="hub-actions hub-pagination">
-      <button className="hub-button" disabled={page.length === 1 || events.loading}
-        onClick={() => setPage(current => current.slice(0, -1))}>Earlier changes</button>
-      <button className="hub-button" disabled={!events.data?.more || events.loading}
-        onClick={() => setPage(current => [...current, events.data.nextCursor])}>Later changes</button>
-    </div>}
+function RunMonitor({api,sample}) {
+  const [state,setState]=useState('active');
+  const feed=useResource(api,`/api/n8n/runs?state=${state}`,sample?0:4000);
+  const rows=feed.data?.runs ?? [];
+  return <section className="viz-monitor">
+    <header className="hub-desk-heading"><h1>Run monitor</h1><p>{sample?'Execution records from the sample capture.':'Execution state reported by n8n.'}</p></header>
+    <div className="viz-tabs" aria-label="Execution filter">{['active','recent'].map(value=><button aria-pressed={state===value} key={value}
+      onClick={()=>setState(value)}>{value==='active'?'In progress':'Recent runs'}</button>)}</div>
+    {feed.error && <Failure error={feed.error} retry={feed.refresh}/>}
+    {!feed.data && feed.loading && <Loading>Reading execution state…</Loading>}
+    {feed.data && <>
+      <p className="hub-muted">{sample?'Captured':feed.data.observationState==='offline'?'Last observed':'Observed'} <Timestamp value={feed.data.observedAt}/>
+        {feed.data.coverage!=='complete' && <> · {feed.data.coverage==='partial'?'Partial coverage':'No current coverage'}</>}</p>
+      {rows.length ? <ul className="viz-run-list">{rows.map(run=><li key={run.id}><a href={automationLink(null,{workflow:run.workflowId,execution:run.id,instance:feed.data.instanceId})}>
+        <span><strong>{run.workflowName ?? run.workflowId}</strong><small>Execution {run.id}</small></span>
+        <Timestamp value={run.startedAt}/><span><Status value={run.status}/>{!sample && run.observationState==='offline' &&
+          <small>Last known · <Timestamp compact value={run.observedAt}/></small>}</span><Icon name="arrow"/></a></li>)}</ul> :
+        <p>{feed.data.coverage!=='complete'?'No matching runs in the available observations.':state==='active'?'No executions in progress.':'No executions recorded.'}</p>}
+    </>}
   </section>;
 }
 
-function NeedsYou({ api }) {
-  const [pages, setPages] = useState(['']);
-  const after = pages.at(-1);
-  const { data, error, loading, refresh } = useResource(api, `/api/workers/needs-you?limit=10${after ? `&after=${encodeURIComponent(after)}` : ''}`);
-  const items = data?.items ?? [];
-  return <section className="hub-needs-you" aria-labelledby="hub-needs-heading">
-    <div className="hub-needs-heading">
-      <div><h2 id="hub-needs-heading">Needs you</h2><p>Questions and worker results to check</p></div>
-      <div className="hub-needs-tools">
-        {data && <span className="hub-needs-count" aria-label={`${items.length}${data.nextCursor ? ' or more' : ''} ${pages.length > 1 ? 'on this page' : 'awaiting attention'}`}>
-          {items.length}{data.nextCursor ? '+' : ''}
-        </span>}
-        <button className="hub-button hub-icon-button" type="button" disabled={loading}
-          aria-label="Refresh items needing attention" title="Refresh items needing attention" onClick={refresh}><Icon name="refresh" /></button>
+export default function Automations({api,route}) {
+  const sample=route.get('source')==='sample';
+  const scopedApi=useCallback((path,opts={})=>{
+    if(!sample) return api(path,opts);
+    if((opts.method ?? 'GET')!=='GET' || !/^\/api\/n8n(?:[/?]|$)/.test(path)) throw new Error('This is a read-only recording.');
+    return api(path.replace('/api/n8n','/api/sample/n8n'),opts);
+  },[api,sample]);
+  const inventory=useResource(scopedApi,'/api/n8n',sample?0:4000);
+  const active=useResource(scopedApi,'/api/n8n/runs?state=active',sample?0:4000);
+  const needsApi=useCallback((path,options)=>sample?Promise.resolve({items:[]}):api(path,options),[api,sample]);
+  const attention=useResource(needsApi,'/api/workers/needs-you?limit=100',sample?0:5000);
+  const settings=useResource(api,'/api/preferences');
+  const [saved,setSaved]=useState(null);
+  const [demo,setDemo]=useState({favorites:[],collapsedGroups:[]});
+  const [error,setError]=useState('');
+  const lock=useRef(false);
+  const pref=saved ?? settings.data ?? defaults;
+  const visiblePref=sample?{...pref,...demo}:pref;
+  const workflows=[...(inventory.data?.workflows ?? [])].sort((a,b)=>a.name.localeCompare(b.name));
+  const chosen=route.get('workflow') || inventory.data?.defaultWorkflowId || workflows[0]?.id;
+  const workflow=workflows.find(row=>row.id===chosen);
+  const wrongInstance=route.has('instance') && inventory.data && inventory.data.connection.instanceId!==route.get('instance');
+  const view=route.get('view');
+  const selectedExecution=route.get('execution') || (sample && !route.has('workflow') && !view ? inventory.data?.defaultExecutionId : null);
+  const explicit=view!=='library' && Boolean(route.get('workflow') || view || sample);
+  const main=useRef(null);
+  useEffect(()=>{if(settings.data || saved) applyTheme(pref.theme);},[pref.theme,settings.data,saved]);
+  useEffect(()=>{main.current?.scrollTo(0,0);},[view,chosen,route.get('execution'),sample]);
+  async function change(update) {
+    if(sample && (update.favorite || update.group)) {
+      setDemo(current=>{
+        if(update.group) {
+          const groups=new Set(current.collapsedGroups);
+          if(update.group.collapsed) groups.add(update.group.name);else groups.delete(update.group.name);
+          return {...current,collapsedGroups:[...groups]};
+        }
+        const {enabled,...row}=update.favorite;
+        const favorites=current.favorites.filter(f=>f.id!==row.id || f.instanceId!==row.instanceId);
+        if(enabled) favorites.push(row);
+        return {...current,favorites};
+      });return;
+    }
+    if(lock.current) return;
+    lock.current=true;setError('');
+    try {setSaved(await api('/api/preferences',{method:'PUT',body:update}));}
+    catch(e){setError(e.message);}finally{lock.current=false;}
+  }
+  return <div className="hub-book" data-mobile-pane={explicit?'detail':'index'} data-index-collapsed={pref.sidebarCollapsed}>
+    <a className="hub-skip" href="#hub-main" onClick={e=>{e.preventDefault();main.current?.focus();}}>Skip to canvas</a>
+    <AutomationIndex workflows={workflows} inventory={inventory} current={!view?chosen:null} sample={sample}
+      preferences={visiblePref} change={change} liveRuns={active.data?.runs?.filter(run=>run.observationState==='observed')} view={view} attentionCount={attention.data?.items.length}/>
+    <main ref={main} className="hub-sheet" id="hub-main" tabIndex="-1">
+      <header className="hub-desk-top">
+        <a className="hub-desk-back" href={sample?'#automations?source=sample&view=library':automationLink()}><Icon name="back"/> Workflows</a>
+        <span className={`hub-desk-label${sample?' viz-sample-label':''}`}><Icon name="device"/>{sample?'Recorded sample':'Local observer'}</span>
+        <div className="hub-desk-tools">
+          {sample && <a href={automationLink(null,{source:'live'})}>Back to live</a>}
+          <label className="hub-theme"><Icon name="appearance"/><select aria-label="Appearance" value={pref.theme} onChange={e=>change({theme:e.target.value})}>
+            <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+        </div>
+      </header>
+      <div className="hub-content">{error && <Failure error={error}/>}
+        {wrongInstance?<section className="hub-desk-heading"><h1>Different n8n connection</h1>
+          <p>This link belongs to another instance. <a href={automationLink()}>Open the current library</a></p></section>:
+          !sample && view==='authoring'?<Studio api={api} route={route}/>:
+          !sample && view==='workers'?<Workers api={api} runId={route.get('run')} itemId={route.get('item')}/>:
+          !sample && view==='attention'?<NeedsYou api={api}/>:
+          view==='runs'?<RunMonitor api={scopedApi} sample={sample}/>:
+          <Workflows key={`${sample}:${chosen}:${view}`} api={scopedApi} resource={inventory} workflowId={view==='setup'?null:chosen} executionId={selectedExecution} versionId={route.get('version')}
+            workflowName={workflow?.name} setupOnly={view==='setup'} sample={sample}/>}
       </div>
-    </div>
-    {loading && !data && <Loading>Checking worker items…</Loading>}
-    {error && <Failure error={error} retry={refresh} />}
-    {data && (items.length > 0 ? <ul className="hub-inbox-list">{items.map(item => (
-      <li key={`${item.runId}/${item.id}`}>
-        <a href={workerLink(item.runId, item.id)}>
-          <span><strong>{item.status === 'needs_reconciliation' ? 'Check durable receipt' : item.request?.prompt ?? label(item.status)}</strong>
-            <small>{item.runId} / {item.id}</small></span>
-          <Icon name="arrow" />
-        </a>
-      </li>
-    ))}</ul> : <div className="hub-needs-empty">
-      <span className="hub-inbox-line" aria-hidden="true" />
-      <div><h3>{pages.length > 1 ? 'Nothing else on this page' : 'Nothing waiting for you'}</h3><p>Open worker runs to check progress or review completed items.</p>
-        <a href={workerLink()}>View worker runs <Icon name="arrow" /></a>
-      </div>
-    </div>)}
-    {(pages.length > 1 || data?.nextCursor) && <div className="hub-actions">
-      <button className="hub-button" disabled={pages.length === 1 || loading}
-        onClick={() => setPages(current => current.slice(0, -1))}>Previous items</button>
-      <button className="hub-button" disabled={!data?.nextCursor || loading}
-        onClick={() => setPages(current => [...current, data.nextCursor])}>More items</button>
-    </div>}
-  </section>;
-}
-
-export default function Automations({ api, route, openRoute }) {
-  const view = route.get('view');
-  const section = Object.hasOwn(sections, view) ? view : 'workflows';
-  const workflowId = route.get('workflow');
-  const inventory = useResource(api, '/api/n8n');
-  return <div className="hub-auto">
-    <header className="hub-auto-title">
-      <div className="hub-page-intro">
-        <h1>Automations</h1>
-        <p>Create workflows and see what needs your attention</p>
-      </div>
-      <a className="hub-button hub-button-primary" href={automationLink('authoring', { new: '1' })} onClick={openRoute}>
-        <Icon name="plus" /> New automation
-      </a>
-    </header>
-    <nav className="hub-auto-tabs" aria-label="Automation views">
-      {Object.entries(sections).map(([id, name]) => (
-        <a key={id} href={automationLink(id === 'workflows' ? null : id)}
-          aria-current={section === id ? 'page' : undefined}>{name}</a>
-      ))}
-    </nav>
-    {section === 'workflows' && <div className={`hub-workbench${workflowId ? ' is-detail' : ''}`}>
-      {!workflowId && <NeedsYou api={api} />}
-      <Workflows api={api} resource={inventory} workflowId={workflowId} executionId={route.get('execution')} />
-    </div>}
-    {section === 'authoring' && <Authoring api={api} openNew={route.get('new') === '1'} requestId={route.get('request')} />}
-    {section === 'workers' && <Workers api={api} runId={route.get('run')} itemId={route.get('item')} />}
-    {section === 'activity' && <Activity api={api} />}
+    </main>
   </div>;
 }

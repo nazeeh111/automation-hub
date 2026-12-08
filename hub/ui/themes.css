@@ -1,0 +1,134 @@
+/*
+ * Import after the workspace styles. The document's data-theme is
+ * light, dark, or system (also the default when the attribute is missing).
+ */
+html:root {
+  color-scheme: light;
+
+  /* The active palette falls back to its color; the inactive one expands to
+     an empty value. This keeps one pair per token on older macOS WebKit, too. */
+  --hub-day: initial;
+  --hub-night: ;
+
+  --hub-ground: var(--hub-day, #eef1f1) var(--hub-night, #131218);
+  --hub-surface: var(--hub-day, #fcfdfc) var(--hub-night, #201f25);
+  --hub-raised: var(--hub-day, #f0f3f2) var(--hub-night, #2b2931);
+  --hub-text: var(--hub-day, #182225) var(--hub-night, #f4f2f6);
+  --hub-secondary: var(--hub-day, #3c494c) var(--hub-night, #d0ccd5);
+  --hub-muted: var(--hub-day, #536165) var(--hub-night, #aaa5b2);
+  --hub-line: var(--hub-day, #d9dfde) var(--hub-night, #38363f);
+  --hub-control: var(--hub-day, #788382) var(--hub-night, #797581);
+
+  --hub-accent: var(--hub-day, #146477) var(--hub-night, #79dce5);
+  --hub-accent-pale: var(--hub-day, #e4f1f2) var(--hub-night, #25383d);
+  --hub-good: var(--hub-day, #216648) var(--hub-night, #8fdab2);
+  --hub-bad: var(--hub-day, #a12943) var(--hub-night, #ff9baa);
+  --hub-bad-pale: var(--hub-day, #faedf0) var(--hub-night, #3b242f);
+  --hub-warn: var(--hub-day, #805516) var(--hub-night, #f3c47c);
+
+  --hub-rail: var(--hub-day, #edf0ef) var(--hub-night, #17151c);
+  --hub-rail-line: var(--hub-day, #d5dcdb) var(--hub-night, #38343e);
+  --hub-rail-ink: var(--hub-day, #1d292b) var(--hub-night, #eeeaf1);
+  --hub-rail-muted: var(--hub-day, #4d5c5e) var(--hub-night, #b6b0bf);
+  --hub-rail-hover: var(--hub-day, #e3e8e7) var(--hub-night, #232029);
+  --hub-rail-selected: var(--hub-day, #dce4e3) var(--hub-night, #312d38);
+  --hub-rail-field: var(--hub-day, #f8faf9) var(--hub-night, #211e27);
+
+  --hub-canvas: var(--hub-day, #edf2f1) var(--hub-night, #19181e);
+  --hub-node: var(--hub-day, #fcfdfc) var(--hub-night, #28262e);
+  --hub-wire: var(--hub-day, #657777) var(--hub-night, #96929f);
+  --hub-graph-chrome: var(--hub-day, #f6f8f7) var(--hub-night, #222127);
+  --hub-code: var(--hub-day, #eaf0ef) var(--hub-night, #18171d);
+
+  --hub-font: system-ui, -apple-system, sans-serif;
+  --hub-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --hub-editorial: var(--hub-font);
+
+  background-color: var(--hub-ground);
+  accent-color: var(--hub-accent);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --hub-day: ;
+  --hub-night: initial;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]), :root[data-theme="system"] {
+    color-scheme: dark;
+    --hub-day: ;
+    --hub-night: initial;
+  }
+}
+
+::selection {
+  background-color: var(--hub-accent-pale);
+  color: var(--hub-text);
+}
+
+:root .hub-index { color-scheme: inherit; }
+:root .hub-index :focus-visible { outline-color: var(--hub-accent); }
+:root .hub-index :is(input, select) {
+  background-color: var(--hub-rail-field);
+  border-color: var(--hub-control);
+}
+:root .hub-index-item:hover { background-color: var(--hub-rail-hover); }
+:root .hub-index-item[aria-current="page"] {
+  background-color: var(--hub-rail-selected);
+  border-inline-start-color: var(--hub-rail-muted);
+}
+:root .hub-index-item > .hub-icon:last-child { opacity: 1; }
+.hub-index .hub-status[data-tone="good"]::before { background-color: var(--hub-good); }
+.hub-index .hub-status[data-tone="progress"]::before { background-color: var(--hub-accent); }
+.hub-index .hub-status[data-tone="bad"]::before { background-color: var(--hub-bad); }
+.hub-index .hub-status[data-tone="warn"]::before { background-color: var(--hub-warn); }
+
+.hub-theme select, .viz-tabs button { border-color: var(--hub-control); }
+.viz-tabs button[aria-pressed="true"] {
+  color: var(--hub-text);
+  background-color: var(--hub-rail-selected);
+  border-color: var(--hub-rail-muted);
+}
+.viz-run-list a:hover { background-color: var(--hub-raised); }
+
+.viz-cover {
+  color: var(--hub-text);
+  background-color: var(--hub-canvas);
+  border: 1px solid var(--hub-line);
+}
+.viz-cover-caption { border-color: var(--hub-line); }
+.viz-cover-caption small { color: var(--hub-muted); }
+.viz-cover-caption .hub-icon { color: var(--hub-accent); }
+.viz-cover-art > svg > rect { fill: var(--hub-canvas); }
+.viz-cover-art > svg > path { stroke: var(--hub-wire); }
+.viz-cover-art > svg > g > rect { fill: var(--hub-node); stroke: var(--hub-control); }
+.viz-cover-art > svg > g > path { stroke: var(--hub-secondary); }
+.viz-cover-art > svg > g > circle { fill: var(--hub-wire); }
+
+.hub-signed-out h1, .hub-desk-heading h1, .hub-desk-title {
+  font-weight: 600;
+  font-size: clamp(24px, 2.3vw, 32px);
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+}
+
+.hub-auto-error, .hub-connect .hub-connect-error { color: var(--hub-text); }
+.hub-connect .hub-connect-error { border-inline-start: 2px solid var(--hub-bad); }
+.hub-auto :is(pre, code) { font-family: var(--hub-mono); }
+.hub-auto pre, .hub-connect pre {
+  background-color: var(--hub-code);
+  color: var(--hub-text);
+}
+
+.hub-workflow-graph :is(.hub-graph-tools, .hub-graph-caption, .hub-graph-inspector, .hub-graph-cleared) {
+  background-color: var(--hub-graph-chrome);
+}
+
+@media (forced-colors: active) {
+  :root .hub-index-item[aria-current="page"] { border-inline-start-color: Highlight; }
+  .hub-workflow-graph .hub-graph-node[aria-pressed="true"] { border-color: Highlight; }
+  .hub-graph-edges > path[data-incident="true"], .hub-graph-signal { color: Highlight; }
+  .hub-graph-edges text { stroke: Canvas; }
+  .hub-workflow-graph .hub-graph-node:focus-visible { outline-color: CanvasText; }
+}

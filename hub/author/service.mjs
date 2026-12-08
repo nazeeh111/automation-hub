@@ -67,8 +67,9 @@ function persistence(directory, emit) {
 }
 
 function detail(record, operation = currentOperation(record)) {
-  const { instance, base, pending, operations, ...result } = record;
+  const { instance, base, pending, operations, monitorEvidence, ...result } = record;
   result.operation = operation;
+  result.buildReceipts = operations ?? [];
   if (pending) {
     const deadline = Date.parse(pending.startedAt) + replayWindow;
     result.status = 'recovery_required';
@@ -372,6 +373,13 @@ async function completeRollback(record, native, store, recovering = false) {
 
 async function reconcile(record, body, native, store) {
   approval(body);
+  if (!record.pending) {
+    const { publication, rollback } = record;
+    const published = publication?.operationId === body.operationId && publication?.draftRevision === body.revision;
+    const rolledBack = rollback?.operationId === body.operationId && publication?.revision === body.revision;
+    if (body.operationId && (published || rolledBack)) return record;
+    conflict('No matching recorded n8n operation needs reconciliation.');
+  }
   revision(body.operationId, record.pending?.operationId);
   revision(body.revision, record.pending.approvalRevision);
   if (record.pending.action === 'publish') return completePublication(record, native, store, true);
@@ -395,8 +403,8 @@ async function monitor(record, native, store) {
   return record;
 }
 
-async function repair(record, body, native, directory, store, studio) {
-  await monitor(record, native, store);
+async function repair(record, body, nativeFor, store, lock, queueLock) {
+  if (!record.publication) conflict('Create a repair from a published workflow.');
   const request = body?.request === undefined
     ? `Repair this workflow while preserving the original requirements: ${record.request}`.slice(0, 4_000)
     : body.request;
@@ -404,23 +412,31 @@ async function repair(record, body, native, directory, store, studio) {
     fail(400, 'invalid_request', 'Additional repair criteria must be a list.');
   }
   const criteria = [...record.criteria, ...(body?.criteria ?? [])];
-  const child = requestRecord({ request, criteria, workflowId: record.publication.workflowId }, record.id);
-  const evidence = { ...record.monitor };
-  const failure = evidence.executions.find(failedExecution);
-  if (failure) {
-    const execution = await native.execution(failure.id);
-    const result = execution.data?.resultData;
-    evidence.failure = {
-      executionId: failure.id, node: result?.lastNodeExecuted ?? null,
-      message: String(result?.error?.message ?? '').slice(0, 500),
-    };
+  const id = checkId(body?.id, 'Repair request ID');
+  const operationId = checkId(body?.build?.operationId, 'Build operation ID');
+  const child = requestRecord({ id, request, criteria, workflowId: record.publication.workflowId }, record.id);
+  const existing = await store.find(child.id);
+  if (existing && existing.parentId !== record.id) {
+    conflict('This repair ID already belongs to another request.');
   }
-  try { await generate(child, native, directory, studio, evidence); }
-  finally { await store.save(child); }
-  return child;
+  return lock(child.id, async () => {
+    const existing = await store.find(child.id);
+    if (existing) {
+      if (!same([existing.parentId, existing.request, existing.criteria, existing.workflowId, existing.operations?.[0]?.id],
+        [child.parentId, child.request, child.criteria, child.workflowId, operationId])) {
+        fail(409, 'request_id_conflict', 'This request ID already belongs to different authoring requirements.');
+      }
+      return detail(existing);
+    }
+    const native = await nativeFor(record);
+    await monitor(record, native, store);
+    child.monitorEvidence = record.monitor;
+    child.instance = native.identity;
+    return detail(child, await queueLock(() => queueBuild(child, { operationId }, store)));
+  });
 }
 
-export function createAuthorRoute(injectedStudio, getNative = isolatedN8n) {
+export function createAuthor(injectedStudio, getNative = isolatedN8n) {
   const loadStudio = () => injectedStudio ?? import('../studio/service.mjs');
   const nativeFor = async record => {
     const native = await getNative(authorConfig());
@@ -431,16 +447,31 @@ export function createAuthorRoute(injectedStudio, getNative = isolatedN8n) {
   };
   const runner = buildRunner({
     async draft({ context, record }) {
-      return generate(record, await nativeFor(record), context.root, await loadStudio());
+      return generate(record, await nativeFor(record), context.root, await loadStudio(), record.monitorEvidence);
     },
     async test({ record, operation }) {
       return test(record, { revision: operation.draftRevision }, await nativeFor(record), await loadStudio());
     },
   });
-  return args => route(args, { runner, loadStudio, nativeFor });
+  return {
+    startAuthor: async ({ directory, emit }) => {
+      const context = await authorContext(directory, emit);
+      await runner.open(context.root, context, true);
+      return () => runner.close(context.root);
+    },
+    authorRoute: args => route(args, { runner, loadStudio, nativeFor }),
+  };
 }
 
-export const authorRoute = createAuthorRoute();
+export const createAuthorRoute = (...args) => createAuthor(...args).authorRoute;
+export const { authorRoute, startAuthor } = createAuthor();
+
+async function authorContext(directory, emit) {
+  const root = resolve(directory, 'author');
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  return { root, store: persistence(root, emit), queueLock: operation => serial(root, operation),
+    lock: (id, operation) => serial(join(root, id), operation) };
+}
 
 async function route({ method, path, body, directory, query = new URLSearchParams(), emit, role }, { runner, loadStudio, nativeFor }) {
   if (path !== collection && !path.startsWith(`${collection}/`)) return undefined;
@@ -454,24 +485,25 @@ async function route({ method, path, body, directory, query = new URLSearchParam
   if (!(method === 'GET' && !action) && !(method === 'POST' && (!id || action))) {
     fail(405, 'method_not_allowed', 'Method is unavailable for this authoring route.');
   }
-  const root = resolve(directory, 'author');
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const store = persistence(root, emit);
-  const queueLock = operation => serial(root, operation);
-  const lock = (id, operation) => serial(join(root, id), operation);
+  const context = await authorContext(directory, emit);
+  const { root, store, queueLock, lock } = context;
   const view = method === 'GET' && !id ? query.get('view') : null;
   if (view && !['library', 'capabilities'].includes(view)) fail(400, 'invalid_author_view', 'Unknown authoring view.');
-  await runner.open(root, { root, store, queueLock, lock }, view !== 'library' && view !== 'capabilities');
+  await runner.open(root, context, view !== 'library' && view !== 'capabilities');
   if (view === 'library') return library(store, query);
   const config = authorConfig();
   if (method === 'GET') {
     if (id) return detail(await store.get(id));
-    const studio = await (await loadStudio()).studioCapabilities();
-    const capabilities = {
-      ...studio, configured: !!config && studio.configured, isolated: true,
-      publicationTarget: config?.target ?? null,
-      ...(config ? {} : { reason: 'Configure the dedicated loopback n8n publication engine.' }),
-    };
+    const capabilities = { configured: false, publicationReady: false, isolated: true, publicationTarget: config?.target ?? null };
+    try {
+      if (!config) fail(503, 'authoring_unconfigured', 'Configure the dedicated loopback n8n publication engine.');
+      await nativeFor({});
+      capabilities.publicationReady = true;
+      const { configured, reason, engineVersion } = await (await loadStudio()).studioCapabilities();
+      Object.assign(capabilities, { configured, reason, engineVersion });
+    } catch (error) {
+      capabilities.reason = error.status ? error.message : 'Could not verify the Author runtime.';
+    }
     return view === 'capabilities' ? { capabilities } :
       { requests: (await store.list()).map(record => detail(record)), capabilities };
   }
@@ -506,9 +538,14 @@ async function route({ method, path, body, directory, query = new URLSearchParam
     if (activeOperation(currentOperation(record))) {
       conflict('Build and test is still active for this request.');
     }
-    if (record.pending && action !== 'reconcile') {
-      conflict('A prior n8n operation requires verification in the publication engine.');
-    }
+     if (record.pending && action !== 'reconcile') {
+       conflict('A prior n8n operation requires verification in the publication engine.');
+     }
+     if (action === 'repair') {
+       const result = await repair(record, body, nativeFor, store, lock, queueLock);
+       runner.kick();
+       return result;
+     }
     const native = await nativeFor(record);
     if (action === 'publish') return detail(await publish(record, body, native, store));
     if (action === 'rollback') return detail(await rollback(record, body, native, store));
@@ -516,8 +553,7 @@ async function route({ method, path, body, directory, query = new URLSearchParam
     if (action === 'monitor') return detail(await monitor(record, native, store));
     return runner.diagnostic(async () => {
       const studio = await loadStudio();
-      if (action === 'repair') return detail(await repair(record, native, root, store, studio, body));
-      if (action === 'draft') await generate(record, native, root, studio);
+      if (action === 'draft') await generate(record, native, root, studio, record.monitorEvidence);
       if (action === 'test') {
         if (record.publication) conflict('Create a new request to test a change to a published workflow.');
         revision(body?.revision, record.draft?.revision);

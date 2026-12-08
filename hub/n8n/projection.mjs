@@ -2,6 +2,7 @@ import { fault } from './client.mjs';
 import { cleanCron } from './schedule.mjs';
 
 const states = new Set(['canceled', 'crashed', 'error', 'new', 'queued', 'running', 'success', 'unknown', 'waiting']);
+export const activeRunStatuses = ['running', 'new', 'waiting'];
 const modes = new Set(['agent', 'chat', 'cli', 'error', 'evaluation', 'integrated', 'internal', 'manual', 'retry', 'trigger', 'webhook']);
 const triggerTypes = new Set(['n8n-nodes-base.scheduleTrigger', 'n8n-nodes-base.cron', 'n8n-nodes-base.interval']);
 const scheduleFields = new Set(['seconds', 'minutes', 'hours', 'days', 'weeks', 'months', 'cronExpression', 'everyMinute', 'everyHour', 'everyDay', 'everyWeek', 'everyMonth', 'everyX', 'custom']);
@@ -18,8 +19,10 @@ export function workflow(row, config) {
   const activeVersionId = id(row.publicationStatus?.liveVersionId ?? row.activeVersionId ?? row.activeVersion?.versionId);
   const active = row.publicationStatus && 'liveVersionId' in row.publicationStatus
     ? Boolean(activeVersionId) : typeof row.active === 'boolean' ? row.active : null;
+  const tags = Array.isArray(row.tags) ? [...new Set(row.tags.slice(0, 100)
+    .map(tag => text(typeof tag === 'string' ? tag : tag?.name)?.trim()).filter(Boolean))].sort() : [];
   return {
-    id: row.id, name: text(row.name) ?? 'Workflow', url: `${config.baseUrl}/workflow/${row.id}`,
+    id: row.id, name: text(row.name) ?? 'Workflow', tags, url: `${config.baseUrl}/workflow/${row.id}`,
     state: archived ? 'archived' : active === true ? 'active' : active === false ? 'inactive' : 'unknown',
     active, archived, createdAt: time(row.createdAt), updatedAt: time(row.updatedAt),
     versionId: id(row.versionId), activeVersionId, latestExecution: null, latestExecutionState: 'unavailable',
@@ -32,9 +35,9 @@ export function execution(row) {
   if (!executionId || !id(row.workflowId)) throw fault('N8N_IDENTITY', 'n8n did not supply a valid execution identity.');
   return {
     id: executionId, workflowId: row.workflowId, status: states.has(row.status) ? row.status : 'unknown',
-    mode: modes.has(row.mode) ? row.mode : 'unknown', startedAt: time(row.startedAt), stoppedAt: time(row.stoppedAt),
+    mode: modes.has(row.mode) ? row.mode : 'unknown', createdAt: time(row.createdAt), startedAt: time(row.startedAt), stoppedAt: time(row.stoppedAt),
     waitTill: time(row.waitTill), retryOf: id(row.retryOf), retrySuccessId: id(row.retrySuccessId),
-    versionId: id(row.workflowData?.versionId ?? row.workflowVersionId ?? row.versionId), controls: [],
+    versionId: id(row.workflowVersionId) ?? id(row.workflowData?.versionId) ?? id(row.versionId), controls: [],
   };
 }
 
@@ -80,6 +83,16 @@ export function graph(row) {
   return { nodes, edges };
 }
 
+export function executionGraph(row) {
+  const snapshot = row?.workflowData;
+  if (!snapshot || !id(row.workflowId)) return null;
+  const executedVersion = id(row.workflowVersionId ?? row.versionId);
+  if (snapshot.id != null && snapshot.id !== row.workflowId) return null;
+  if (snapshot.versionId != null && executedVersion && snapshot.versionId !== executedVersion) return null;
+  if (snapshot.id !== row.workflowId && !(executedVersion && snapshot.versionId === executedVersion)) return null;
+  return graph(snapshot);
+}
+
 function rules(node) {
   const parameters = node.parameters ?? {};
   const intervals = parameters.rule?.interval ?? parameters.triggerTimes?.item ??
@@ -116,19 +129,21 @@ export function schedules(row, { active, versionId, timezoneFallback }) {
     versionId: id(versionId), triggers };
 }
 
-const excludedField = /(?:password|passphrase|secret|token|key|credential|auth|cookie|session|header|body|request|response|payload|binary|data|url|email|phone|address|user.?id|private|sensitive|ssn|content)/i;
+const excludedField = /(?:password|passphrase|secret|token|key|credential|auth|cookie|session|header|body|request|response|payload|binary|data|url|email|phone|address|user.?id|private|sensitive|ssn|content|account|routing|bank|iban|card|(?:^|[^a-z])pin(?:$|[^a-z]))/i;
 const excludedNode = /(?:\.httpRequest|\.webhook|\.respondToWebhook|\.formTrigger|\.chatTrigger|\.mcpTrigger)$/i;
 const sensitiveText = /(?:https?:|www\.|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|[\\/]|bearer|password|passphrase|secret|token|credentials?|api[\s_-]*key|authorization|cookie|private[\s_-]*key|-----BEGIN|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|akia|asia|eyJ[A-Za-z0-9]+[.])|\b[a-f0-9]{16,}\b|\d{7,}|\b[A-Za-z0-9_+.-]{24,}\b)/i;
 const resultTextFields = /^(?:message|summary|status|state|outcome|result|label|category|severity|type|unit|currency|timestamp|date|time|readable date|readable time|day of week|day of month|year|month|hour|minute|second|timezone)$/i;
+const resultNumberFields = /^(?:count|(?:item|row|record|match)[_ -]?count|quantity|duration[_ -]?ms|elapsed[_ -]?ms|year|month|day of month|hour|minute|second)$/i;
 const plainText = value => typeof value === 'string' && value.length <= 180 &&
   /^[\p{L}\p{N}\p{Zs}.,:!?()_'%-]+$/u.test(value) && !sensitiveText.test(value) ? value : null;
+const permitsPreview = node => Boolean(node?.id && node.type !== 'unknown' && !excludedNode.test(node.type));
 
 function safeOutput(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
   const output = Object.create(null);
   for (const [key, value] of Object.entries(data).slice(0, 25)) {
     if (!/^[A-Za-z][A-Za-z0-9_ -]{0,44}$/.test(key) || excludedField.test(key)) continue;
-    if (typeof value === 'boolean' || Number.isFinite(value) || value === null) output[key] = value;
+    if (typeof value === 'boolean' || value === null || (Number.isFinite(value) && resultNumberFields.test(key))) output[key] = value;
     else if (resultTextFields.test(key)) {
       const safe = plainText(value);
       if (safe !== null) output[key] = safe;
@@ -158,30 +173,73 @@ function errorDetails(error, redacted, fallbackNode) {
   return { kind, httpStatus, nodeName, message, messageOmitted: Boolean(error.message && !message) };
 }
 
+const nonnegative = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+const maxAttempts = 150;
+const maxOutputs = 24;
+const edgeKey = ({ source, target, type, sourceIndex, targetIndex }) => JSON.stringify([source, target, type, sourceIndex, targetIndex]);
+
 export function result(row) {
+  const snapshot = executionGraph(row);
   const data = row?.data?.resultData;
   const redacted = row?.data?.redactionInfo?.isRedacted === true || row?.redactionInfo?.isRedacted === true;
   const runData = data?.runData;
   const nodes = [];
   const artifacts = [];
   let previewCount = 0;
-  const nodeTypes = new Map((Array.isArray(row?.workflowData?.nodes) ? row.workflowData.nodes : []).map(node => [node.name, node.type]));
-  const error = errorDetails(data?.error ?? data?.redactedError, redacted, data?.lastNodeExecuted);
-  if (!runData || typeof runData !== 'object') return { state: redacted ? 'redacted' : error ? 'available' : 'unavailable', nodes, artifacts, error };
-  for (const [name, runs] of Object.entries(runData).slice(0, 100)) {
-    if (!Array.isArray(runs)) continue;
+  let attemptCount = 0;
+  const definitions = new Map(snapshot ? row.workflowData.nodes.map((node, index) => [node.name, snapshot.nodes[index]]) : []);
+  const graphEdges = new Map((snapshot?.edges ?? []).map(edge => [edgeKey(edge), edge]));
+  const observedEdges = new Map();
+  const error = errorDetails(data?.error ?? data?.redactedError, redacted || Boolean(data?.redactedError), data?.lastNodeExecuted);
+  const hasRunData = runData && typeof runData === 'object' && !Array.isArray(runData);
+  const entries = hasRunData ? Object.entries(runData) : [];
+  let bounded = entries.length > 100;
+  for (const [name, runs] of data?.failedBeforeStart ? [] : entries.slice(0, 100)) {
+    if (!Array.isArray(runs) || !runs.length) continue;
+    if (attemptCount >= maxAttempts) { bounded = true; break; }
     const displayName = text(name);
-    const canPreview = !redacted && nodeTypes.has(name) && !excludedNode.test(nodeTypes.get(name));
+    const node = definitions.get(name);
+    const canPreview = !redacted && permitsPreview(node);
     let outputItemCount = 0;
-    let failed = false;
     const preview = [];
-    for (const run of runs) {
-      failed ||= Boolean(run?.error || run?.executionStatus === 'error');
-      for (const outputs of Object.values(run?.data ?? {})) {
+    const attempts = [];
+    const captured = runs.slice(0, maxAttempts - attemptCount);
+    const attemptsTruncated = captured.length !== runs.length;
+    bounded ||= attemptsTruncated;
+    let hasOutputCounts = false;
+    for (const [index, run] of captured.entries()) {
+      if (!run || typeof run !== 'object' || Array.isArray(run)) continue;
+      const attempt = {
+        index, executionIndex: nonnegative(run.executionIndex), startTime: nonnegative(run.startTime),
+        executionTime: nonnegative(run.executionTime), status: states.has(run.executionStatus) ? run.executionStatus : null,
+        outputPorts: [], error: errorDetails(run.error ?? run.redactedError, redacted || Boolean(run.redactedError), displayName),
+      };
+      attempts.push(attempt);
+      attemptCount++;
+      if (node?.id && Array.isArray(run.source)) {
+        for (const [targetIndex, origin] of run.source.entries()) {
+          const upstream = definitions.get(origin?.previousNode);
+          const sourceIndex = nonnegative(origin?.previousNodeOutput ?? 0);
+          const upstreamIndex = nonnegative(origin?.previousNodeRun ?? 0);
+          const upstreamRuns = Object.hasOwn(runData, origin?.previousNode) && runData[origin.previousNode];
+          if (!upstream?.id || sourceIndex === null || upstreamIndex === null || !Array.isArray(upstreamRuns)) continue;
+          const upstreamAttempt = upstreamRuns[upstreamIndex];
+          if (!upstreamAttempt || typeof upstreamAttempt !== 'object') continue;
+          const key = edgeKey({ source: upstream.id, target: node.id, type: 'main', sourceIndex, targetIndex });
+          if (graphEdges.has(key)) observedEdges.set(key, graphEdges.get(key));
+        }
+      }
+      for (const [channel, outputs] of Object.entries(run.data ?? {})) {
         if (!Array.isArray(outputs)) continue;
-        for (const output of outputs) {
+        for (const [port, output] of outputs.entries()) {
           if (!Array.isArray(output)) continue;
+          hasOutputCounts = true;
           outputItemCount += output.length;
+          if (attempt.outputPorts.length < maxOutputs) {
+            attempt.outputPorts.push({ type: type(channel), index: port, count: redacted ? null : output.length });
+          } else {
+            bounded = true;
+          }
           if (!canPreview) continue;
           for (const item of output.slice(0, 5)) {
             if (preview.length < 3 && previewCount < 20) {
@@ -199,9 +257,44 @@ export function result(row) {
         }
       }
     }
-    nodes.push({ name: displayName, runs: runs.length, outputItemCount: redacted ? null : outputItemCount, failed, preview });
+    if (!attempts.length) continue;
+    const starts = attempts.flatMap(attempt => attempt.startTime === null ? [] : [attempt.startTime]);
+    const completeAttempts = attempts.length === runs.length;
+    nodes.push({
+      nodeId: node?.id ?? null, name: displayName, runs: runs.length,
+      startTime: starts.length ? Math.min(...starts) : null,
+      executionTime: completeAttempts && attempts.every(attempt => attempt.executionTime !== null)
+        ? attempts.reduce((total, attempt) => total + attempt.executionTime, 0) : null,
+      attempts, outputItemCount: !redacted && completeAttempts && hasOutputCounts ? outputItemCount : null,
+      failed: attempts.some(attempt => Boolean(attempt.error) || attempt.status === 'error'), preview,
+    });
   }
-  return { state: redacted ? 'redacted' : 'available', nodes, artifacts, error };
+  const active = activeRunStatuses.includes(row?.status) || row?.status === 'queued';
+  const state = redacted ? 'redacted' : hasRunData || error ? 'available' : 'unavailable';
+  const evidenceState = !nodes.length ? 'unavailable' : active || bounded || !snapshot ? 'partial' : 'available';
+  const evidenceReason = !nodes.length ? row?.dataTooLargeToDisplay ? 'size_limit' : redacted ? 'redacted' : 'not_saved'
+    : !snapshot ? 'unbound_snapshot' : bounded ? 'bounded' : active ? 'active' : null;
+  return { state, evidenceState, evidenceReason, nodes, edges: [...observedEdges.values()], artifacts, error };
+}
+
+export function safeCachedExecution(key, record, { legacy = false } = {}) {
+  const [, workflowId, executionId] = key.split(':');
+  if (record?.execution?.workflowId !== workflowId || record.execution.id !== executionId) return null;
+  if (!record.result) return record;
+  const { result: evidence } = record;
+  const graphNodes = new Map((record.graphSource === 'execution' ? record.graph?.nodes ?? [] : []).map(node => [node.id, node]));
+  const previewNames = new Set();
+  const nodes = (evidence.nodes ?? []).map(node => {
+    if (!graphNodes.size) return { ...node, nodeId: null, preview: [] };
+    const definition = graphNodes.get(node.nodeId);
+    if (legacy || evidence.state === 'redacted' || !permitsPreview(definition) || definition.name !== node.name) return { ...node, preview: [] };
+    previewNames.add(node.name);
+    return { ...node, preview: (node.preview ?? []).map(safeOutput).filter(Boolean) };
+  });
+  const artifacts = (evidence.artifacts ?? []).filter(item => previewNames.has(item.nodeName));
+  const provenance = graphNodes.size > 0;
+  return { ...record, result: { ...evidence, nodes, artifacts, edges: provenance ? evidence.edges ?? [] : [],
+    ...(!provenance && evidence.evidenceState && nodes.length && { evidenceState: 'partial', evidenceReason: 'unbound_snapshot' }) } };
 }
 
 // Preserve the local contract even if upstream intentionally echoes the two

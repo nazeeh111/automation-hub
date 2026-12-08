@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { api as nativeApi, configuration } from '../n8n/client.mjs';
+import { execution, id as nativeId } from '../n8n/projection.mjs';
 import {
   decode, drainOutbox, findItem, now, openLedger, publicItem, publicRun, queueEvent, transact, transition,
 } from './ledger.mjs';
@@ -91,8 +93,21 @@ async function cleanSandboxes(db, directory, claim = null) {
   }));
 }
 
+function nativeConfig() {
+  try { return configuration(process.env); } catch { return null; }
+}
+
+function reportedProvider(value) {
+  fields(value, ['workflowId', 'executionId']);
+  if (!nativeId(value.workflowId) || !nativeId(value.executionId)) throw invalid('Supply exact n8n workflow and execution IDs.');
+  const config = nativeConfig();
+  if (!config) throw conflict('Configure this Hub’s n8n instance before registering a native run.');
+  return { instanceId: config.instanceId, ...value };
+}
+
 function createRun(db, body, workers) {
-  fields(body, ['runId', 'items']);
+  const linked = body && Object.hasOwn(body, 'provider');
+  fields(body, linked ? ['runId', 'items', 'provider'] : ['runId', 'items']);
   if (!isId(body.runId) || !Array.isArray(body.items)
       || body.items.length < 1 || body.items.length > 1000) {
     throw invalid('Supply a valid run ID and 1–1,000 items.');
@@ -108,11 +123,17 @@ function createRun(db, body, workers) {
     return [item.id, item.worker, JSON.stringify(Object.fromEntries(Object.entries(item.input).sort()))];
   });
   const signature = digest(JSON.stringify(values));
+  const provider = linked ? reportedProvider(body.provider) : null;
   return transact(db, () => {
     const prior = db.prepare('SELECT * FROM runs WHERE id = ?').get(body.runId);
     if (prior) {
       if (prior.digest !== signature) throw conflict('Run ID already belongs to different work.');
-      return { run: publicRun(db, prior) };
+      const run = publicRun(db, prior);
+      if (Boolean(run.provider) !== linked || provider && ['instanceId', 'workflowId', 'executionId']
+        .some(key => run.provider[key] !== provider[key])) {
+        throw conflict('Run ID already has a different native origin.');
+      }
+      return { run };
     }
     for (const [id, worker, input] of values) {
       if (!Object.hasOwn(workers, worker) || !workers[worker].valid(JSON.parse(input))) {
@@ -122,6 +143,10 @@ function createRun(db, body, workers) {
     const at = now();
     db.prepare('INSERT INTO runs (id, digest, created_at, updated_at) VALUES (?, ?, ?, ?)')
       .run(body.runId, signature, at, at);
+    if (provider) {
+      db.prepare("INSERT INTO native_runs VALUES (?, ?, ?, ?, 'origin')")
+        .run(body.runId, provider.instanceId, provider.workflowId, provider.executionId);
+    }
     const insert = db.prepare(`
       INSERT INTO items (run_id, id, worker, input, worker_version, effect_key, metered, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -136,6 +161,23 @@ function createRun(db, body, workers) {
   });
 }
 
+function resumeRun(db, runId, body) {
+  fields(body, ['provider']);
+  fields(body.provider, ['workflowId', 'executionId']);
+  if (!nativeId(body.provider.workflowId) || !nativeId(body.provider.executionId)) {
+    throw invalid('Supply exact n8n workflow and execution IDs.');
+  }
+  return transact(db, () => {
+    const run = publicRun(db, getRun(db, runId));
+    if (!run.provider) return { run };
+    const provider = reportedProvider(body.provider);
+    if (provider.instanceId !== run.provider.instanceId) throw conflict('Run belongs to a different n8n instance.');
+    db.prepare("INSERT OR IGNORE INTO native_runs VALUES (?, ?, ?, ?, 'resume')")
+      .run(runId, provider.instanceId, provider.workflowId, provider.executionId);
+    return { run };
+  });
+}
+
 function page(query, validCursor = isId) {
   const after = query?.get('after') ?? '';
   const rawLimit = query?.get('limit') ?? '50';
@@ -143,6 +185,68 @@ function page(query, validCursor = isId) {
     throw invalid('Use a valid cursor and a limit from 1 to 100.');
   }
   return { after, limit: Number(rawLimit) };
+}
+
+async function verifyExecution(config, scope) {
+  const unknown = state => ({ state, workflowId: null, executionId: null, versionId: null });
+  try {
+    const run = execution(await nativeApi(config, `/executions/${scope.executionId}?includeData=false`));
+    return {
+      state: run.id === scope.executionId && (!scope.workflowId || run.workflowId === scope.workflowId) ? 'verified' : 'mismatch',
+      workflowId: run.workflowId, executionId: run.id, versionId: run.versionId,
+    };
+  } catch (error) {
+    return unknown(error.code === 'N8N_NOT_FOUND' ? 'not_found' : 'unavailable');
+  }
+}
+
+async function scopedRuns(db, query, role) {
+  const config = nativeConfig();
+  const instanceId = query?.get('instanceId');
+  const workflowId = query?.get('workflowId') ?? null;
+  const executionId = query?.get('executionId') ?? null;
+  const verify = query?.get('verify') ?? null;
+  if (!nativeId(instanceId) || !(workflowId || executionId) ||
+      (workflowId !== null && !nativeId(workflowId)) || (executionId !== null && !nativeId(executionId)) ||
+      (verify !== null && (verify !== '1' || !executionId))) {
+    throw invalid('Supply an instance ID and at least one exact n8n workflow or execution ID.');
+  }
+  if (verify && role !== 'ui') throw error(403, 'WORKER_FORBIDDEN', 'Only the private UI can verify a native execution.');
+  const scope = { instanceId, workflowId, executionId };
+  const { after, limit } = page(query);
+  const empty = { scope, runs: [], counts: {}, attention: [], attentionMore: false, nextCursor: null, nativeExecution: null };
+  if (config?.instanceId !== instanceId) return empty;
+  const value = transact(db, () => {
+    const matching = `SELECT run_id, kind FROM native_runs WHERE instance_id = ?
+      ${workflowId ? 'AND workflow_id = ?' : ''} ${executionId ? 'AND execution_id = ?' : ''}`;
+    const args = [instanceId, ...[workflowId, executionId].filter(Boolean)];
+    const matchingRuns = `SELECT DISTINCT run_id FROM (${matching})`;
+    const rows = db.prepare(`SELECT * FROM runs WHERE id IN (${matchingRuns}) AND id > ? ORDER BY id LIMIT ?`)
+      .all(...args, after, limit + 1);
+    const kinds = db.prepare(`SELECT DISTINCT kind FROM (${matching}) WHERE run_id = ? ORDER BY kind`);
+    const runs = rows.slice(0, limit).map(run => ({
+      ...publicRun(db, run), runPath: `${prefix}/runs/${run.id}`,
+      participation: kinds.all(...args, run.id).map(row => row.kind),
+    }));
+    const countRows = db.prepare(`SELECT status, count(*) AS count
+      FROM items WHERE run_id IN (${matchingRuns}) GROUP BY status`).all(...args);
+    const attentionRows = db.prepare(`SELECT * FROM items WHERE run_id IN (${matchingRuns})
+      AND status IN ('waiting_input', 'needs_reconciliation') ORDER BY run_id, id LIMIT 21`).all(...args);
+    return {
+      ...empty, runs, counts: Object.fromEntries(countRows.map(({ status, count }) => [status, count])),
+      attention: attentionRows.slice(0, 20).map(row => {
+        const item = publicItem(row);
+        return {
+          runId: item.runId, itemId: item.id, operationId: `${item.runId}/${item.id}`, status: item.status,
+          request: item.request, itemPath: `${prefix}/runs/${item.runId}/items/${item.id}`,
+        };
+      }),
+      attentionMore: attentionRows.length > 20,
+      nextCursor: rows.length > limit ? runs.at(-1).id : null,
+    };
+  });
+  if (verify && value.runs.length) value.nativeExecution = await verifyExecution(config, scope);
+  return value;
 }
 
 function needsYou(db, query) {
@@ -370,16 +474,18 @@ export async function workerRoute({ method, path, body, directory, query, emit, 
   const [runs, runId, items, itemId, action] = parts;
   const root = method === 'GET' && (parts.length === 0 || (parts.length === 1 && runs === 'catalog'));
   const attention = method === 'GET' && parts.length === 1 && runs === 'needs-you';
+  const scoped = method === 'GET' && parts.length === 1 && runs === 'scoped';
   const collection = parts.length === 1 && runs === 'runs' && ['GET', 'POST'].includes(method);
   const run = parts.length === 2 && isId(runId) && method === 'GET';
+  const resume = parts.length === 3 && isId(runId) && items === 'resume' && method === 'POST';
   const runAction = parts.length === 3 && isId(runId) && ['cancel', 'restart'].includes(items) && method === 'POST';
   const exactItem = parts.length === 4 && items === 'items' && isId(itemId) && method === 'GET';
   const handoff = parts.length === 5 && items === 'items' && isId(itemId) && action === 'handoff' && method === 'GET';
   const itemAction = parts.length === 5 && items === 'items' && isId(itemId)
     && ['step', 'input', 'retry', 'reconcile'].includes(action) && method === 'POST';
-  if (!root && !attention && (runs !== 'runs' || (!collection && !isId(runId)
-      || ![collection, run, runAction, exactItem, handoff, itemAction].some(Boolean)))) throw missing();
-  const runtimeOnly = (collection && method === 'POST') || (itemAction && action === 'step');
+  if (!root && !attention && !scoped && (runs !== 'runs' || (!collection && !isId(runId)
+       || ![collection, run, resume, runAction, exactItem, handoff, itemAction].some(Boolean)))) throw missing();
+  const runtimeOnly = resume || (collection && method === 'POST') || (itemAction && action === 'step');
   const uiOnly = runAction || handoff || (itemAction && action === 'input');
   if (!['ui', 'runtime'].includes(role) || (runtimeOnly && role !== 'runtime') || (uiOnly && role !== 'ui')) {
     throw error(403, 'WORKER_FORBIDDEN', 'This credential cannot perform the requested worker action.');
@@ -402,7 +508,9 @@ export async function workerRoute({ method, path, body, directory, query, emit, 
       return { mode: policy.fixtures ? 'fixture' : 'production', setup: policy.setup ?? 'ready', workers: catalog };
     }
     if (attention) return needsYou(db, query);
+    if (scoped) return await scopedRuns(db, query, role);
     if (collection && method === 'POST') return createRun(db, body, workers);
+    if (resume) return resumeRun(db, runId, body);
     if (collection || run) return list(db, query, runId);
     if (runAction) return changeRun(db, items, runId, body);
     if (itemAction && action === 'step') {
@@ -412,7 +520,7 @@ export async function workerRoute({ method, path, body, directory, query, emit, 
     const item = getItem(db, runId, itemId);
     if (!handoff) return { item: publicItem(item) };
     if (item.status !== 'waiting_input') throw conflict('This item is not waiting for human input.');
-    return { runId, itemId, revision: item.revision, request: decode(item.request) };
+    return { runId, itemId, revision: item.revision, request: { ...decode(item.request), operationId: `${runId}/${itemId}` } };
   } finally {
     try {
       if (!policy.fixtures) await cleanSandboxes(db, folder);

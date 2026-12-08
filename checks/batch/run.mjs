@@ -100,12 +100,28 @@ async function proof() {
     const initial = await readRun();
     assert.deepEqual(initial.counts,
       { completed: 4, waiting_input: 2, needs_reconciliation: 2, queued: tailSize });
+    const { instanceId } = initial.provider;
+    assert.deepEqual(initial.provider, { instanceId, workflowId: workflow.id, executionId: began, evidence: 'runtime_reported' });
+    const scope = (fields = {}, options) => worker(`/scoped?${new URLSearchParams({ instanceId, workflowId: workflow.id, ...fields })}`, options);
+    const limited = await scope({ executionId: began, verify: '1' });
+    assert.deepEqual(limited.counts, initial.counts);
+    assert.deepEqual(limited.attention.map(item => item.itemId), ['api-absent', 'api-recorded', 'ask-browser', 'ask-script']);
+    assert.deepEqual(limited.runs[0].participation, ['origin']);
+    assert.equal(limited.nativeExecution.state, 'verified');
+    assert.equal(limited.nativeExecution.executionId, began);
+    if (limited.nativeExecution.versionId) assert.equal(limited.nativeExecution.versionId, published.activeVersionId);
+    await scope({ executionId: began, verify: '1' }, { role: 'runtime', status: 403 });
+    assert.deepEqual((await scope({ instanceId: 'another-instance', executionId: began })).runs, []);
+    assert.deepEqual((await scope({ workflowId: 'another-workflow', executionId: began })).runs, []);
 
     const duplicateItems = { runId: `${runId}-duplicate`, items: [items[0], items[0]] };
     await post('/runs', duplicateItems, 'runtime', 400);
     assert.deepEqual((await worker('/runs')).runs.map(run => run.id), [runId]);
     const changedItems = [{ ...items[0], input: { text: 'Different synthetic input' } }, ...items.slice(1)];
-    await post('/runs', { runId, items: changedItems }, 'runtime', 409);
+    const provider = { workflowId: workflow.id, executionId: began };
+    await post('/runs', { runId, items: changedItems, provider }, 'runtime', 409);
+    await post('/runs', { ...payload, provider: { ...provider, executionId: 'different' } }, 'runtime', 409);
+    await post('/runs', { ...payload, provider }, 'runtime');
     assert.deepEqual(await readRun(), initial);
 
     const handoffRoute = id => `${itemPath(id)}/handoff`;
@@ -133,15 +149,35 @@ async function proof() {
     page.setDefaultTimeout(10_000);
     await instance.openOperator(page);
     const rail = page.getByRole('complementary', { name: 'Automation index', exact: true });
-    await rail.getByRole('heading', { name: /^n8n workflows\b/ }).waitFor();
+    await rail.getByRole('link', { name: workflow.name, exact: true }).click();
     const [railBox, mainBox] = await Promise.all([rail.boundingBox(), page.getByRole('main').boundingBox()]);
     assert.ok(railBox && mainBox && railBox.x < mainBox.x, 'The desktop workflow rail is to the left of the main view');
     assert.equal(await page.getByRole('link', { name: /^(Calendar|Passwords)$/ }).count(), 0);
+    const batch = page.getByRole('region', { name: 'Related worker batches' });
+    await batch.getByText('Runtime-reported correlation.', { exact: false }).waitFor();
+    assert.equal(await batch.getByText(/verified in n8n/).count(), 0, 'The workflow view does not claim execution verification');
+    const executionLink = automationLink(null, { workflow: workflow.id, execution: began, instance: instanceId });
+    await page.evaluate(hash => { location.hash = hash; }, executionLink);
+    await batch.getByText(/verified in n8n/).waitFor();
+    assert.equal(new URL(page.url()).hash, executionLink);
+    const exactBrowser = batch.getByRole('link', { name: new RegExp(`${runId} / ask-browser`) });
+    assert.equal(await exactBrowser.getAttribute('href'), workerLink(runId, 'ask-browser'));
     const inbox = page.getByRole('region', { name: 'Needs you' });
-    async function answerFromInbox(id, checkpoint, value, expectedText) {
+    async function openInbox() {
       await rail.getByRole('link', { name: /^Needs you(?:\s*\d+\+?)?$/ }).click();
       await page.getByRole('heading', { name: 'Needs you', level: 1, exact: true }).waitFor();
       assert.equal(new URL(page.url()).hash, automationLink('attention'));
+    }
+    await openInbox();
+    const scriptRow = inbox.getByRole('listitem').filter({ hasText: `${runId} / ask-script` });
+    await scriptRow.getByRole('button', { name: 'Answer here', exact: true }).click();
+    await scriptRow.getByRole('textbox', { name: scriptRequest.request.prompt, exact: true }).fill(scriptAnswer);
+    await scriptRow.getByRole('button', { name: 'Record answer', exact: true }).click();
+    await inbox.getByText(`${runId} / ask-script: Answer recorded.`, { exact: true }).waitFor();
+    const recordedRow = inbox.getByRole('listitem').filter({ hasText: `${runId} / api-recorded` });
+    await recordedRow.getByRole('button', { name: 'Check durable receipt', exact: true }).click();
+    await inbox.getByText(`${runId} / api-recorded: Matching receipt found.`, { exact: true }).waitFor();
+    async function answerFromInbox(id, checkpoint, value, expectedText) {
       await inbox.getByRole('link').filter({ hasText: `${runId} / ${id}` }).click();
       await page.getByRole('heading', { name: `Worker item: ${id}`, exact: true }).waitFor();
       assert.equal(new URL(page.url()).hash, workerLink(runId, id));
@@ -150,7 +186,6 @@ async function proof() {
       await page.getByRole('button', { name: 'Record answer', exact: true }).click();
       await page.getByText('Answer recorded.', { exact: true }).waitFor();
     }
-    await answerFromInbox('ask-script', scriptRequest, scriptAnswer);
     const waitingBrowser = await read('ask-browser');
     assert.equal(waitingBrowser.status, 'waiting_input', 'The script answer did not resolve the browser checkpoint');
     const queuedScript = await read('ask-script');
@@ -176,7 +211,7 @@ async function proof() {
     assert.deepEqual(browserDone.result, { confirmedText: browserAnswer });
     assert.deepEqual(scriptDone.result, { normalized: scriptAnswer });
     assert.ok([browserDone, scriptDone].every(item => item.status === 'completed' && item.attempt === 2));
-    const recorded = output(secondWait, 'Reconcile recorded receipt')[0].item;
+    const recorded = output(secondWait, 'Observe recorded receipt item')[0].item;
     const absent = output(secondWait, 'Reconcile absent receipt')[0].item;
     const repeated = output(secondWait, 'Repeat only proven absent write')[0].item;
     assert.equal(recorded.status, 'completed');
@@ -225,6 +260,13 @@ async function proof() {
     assert.deepEqual(await Promise.all(items.slice(0, batchSize).map(item => read(item.id))), retained);
     const final = await readRun();
     assert.deepEqual(final.counts, { completed: size - 1, failed: 1 });
+    const participation = await scope();
+    assert.deepEqual(participation.runs.map(run => [run.id, run.participation]), [[runId, ['origin', 'resume']]]);
+    assert.deepEqual(participation.counts, final.counts);
+    const resumedScope = await scope({ executionId: continued, verify: '1' });
+    assert.deepEqual(resumedScope.runs[0].participation, ['resume']);
+    assert.equal(resumedScope.nativeExecution.state, 'verified');
+    assert.equal(resumedScope.nativeExecution.executionId, continued);
 
     let nextCursor = null;
     const rows = [];
@@ -278,9 +320,13 @@ async function proof() {
       finalCounts: final.counts,
       hubProcessRestartedDuringNativeWait: true,
       duplicateIdentities: { duplicateItemRejected: true, changedRunRejected: true, sameRunReused: true },
+      correlation: {
+        exactNativeIds: true, unrelatedScopesEmpty: true, reportedAndVerifiedLabelsInUi: true,
+        originAndContinuationDeduplicated: true, durableAcrossHubRestart: true,
+      },
       handoffs: {
         browserUi: 1, scriptUi: 1, browserAnswerCompletedHandoffWithoutCallback: true,
-        operatorPath: 'Automation index → Needs you → exact worker item',
+        operatorPath: 'Automation index → Needs you → inline script answer, inline receipt check, exact browser worker item',
         desktopRailLeftOfMain: true,
         wrongItemRejected: true, runtimeInputRejected: true,
       },

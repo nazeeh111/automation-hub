@@ -7,7 +7,7 @@ export const credentialName = 'Automation Hub Worker Runtime';
 
 export function workerWorkflow({
   origin, items, resumeRunId, resumeItemIds, id = workflowId, runPrefix = `workers-${id}`,
-  pollSeconds = 5, maxPasses = 120,
+  pollSeconds = 65, maxPasses = 45, linkNative = true,
 }) {
   const target = new URL(origin);
   if (target.protocol !== 'http:' || !['127.0.0.1', 'host.docker.internal'].includes(target.hostname)
@@ -29,16 +29,18 @@ export function workerWorkflow({
       options: { batching: { batch: { batchSize: 4, batchInterval: 50 } }, timeout: 18_000 },
     }, { credentials: workerAuth, retryOnFail: true, maxTries: 3, waitBetweenTries: 1000 },
   );
+  const provider = linkNative ? ', provider: {workflowId: String($workflow.id), executionId: String($execution.id)}' : '';
   add('Manual Trigger', 'manualTrigger', 1, [0, 0], {});
   code('Build run', [220, 0], resumeRunId ? `
-return [{json: {runId: ${JSON.stringify(resumeRunId)}, itemIds: ${JSON.stringify(resumeItemIds)}}}];
+ return [{json: {runId: ${JSON.stringify(resumeRunId)}, itemIds: ${JSON.stringify(resumeItemIds)}${provider}}}];
   `.trim() : `
 const items = ${JSON.stringify(items)};
-return [{json: {runId: ${JSON.stringify(`${runPrefix}-`)} + $execution.id, items}}];
+ return [{json: {runId: ${JSON.stringify(`${runPrefix}-`)} + $execution.id, items${provider}}}];
   `.trim());
-  http('Create run', [440, 0], resumeRunId ? 'GET' : 'POST',
-    resumeRunId ? `={{ "${base}/runs/" + $json.runId + "?limit=1" }}` : `${base}/runs`,
-    '={{ JSON.stringify($json) }}', !resumeRunId);
+  http('Create run', [440, 0], resumeRunId && !linkNative ? 'GET' : 'POST',
+    resumeRunId ? `={{ "${base}/runs/" + $json.runId + "${linkNative ? '/resume' : '?limit=1'}" }}` : `${base}/runs`,
+    resumeRunId ? '={{ JSON.stringify({provider: $json.provider}) }}' : '={{ JSON.stringify($json) }}',
+    !resumeRunId || linkNative);
   code('Expand run items', [660, 0], `
 const runId = $input.first().json.run.id;
 const {items, itemIds} = $('Build run').first().json;
@@ -114,10 +116,12 @@ export function fixtureItems() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [origin, worker, text, ...ids] = process.argv.slice(2);
+  const [origin, ...args] = process.argv.slice(2);
+  const linkNative = args[0] !== '--unlinked';
+  const [worker, text, ...ids] = linkNative ? args : args.slice(1);
   const validId = value => /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(value ?? '');
   if (!origin || !worker || (worker === '--resume' && (!validId(text) || ids.length === 0 || !ids.every(validId)))) {
-    console.error('Usage: node hub/workers/n8n-workflow.mjs HUB_ORIGIN WORKER_ID [TEXT] | --fixtures | --resume RUN_ID ITEM_ID [...]');
+    console.error('Usage: node hub/workers/n8n-workflow.mjs HUB_ORIGIN [--unlinked] (WORKER_ID [TEXT] | --fixtures | --resume RUN_ID ITEM_ID [...])');
     process.exitCode = 1;
   } else {
     const options = worker === '--resume'
@@ -126,7 +130,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         items: [{ id: 'one', worker, input: text === undefined ? {} : { text } }],
       };
     console.log(JSON.stringify(workerWorkflow({
-      origin, id: randomBytes(8).toString('hex'), ...options,
+      origin, id: randomBytes(8).toString('hex'), linkNative, ...options,
     }), null, 2));
   }
 }

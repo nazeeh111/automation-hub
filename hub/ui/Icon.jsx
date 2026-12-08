@@ -15,6 +15,12 @@ const icons = {
   minus: <path d="M5 12h14" />,
   settings: <><path d="M3 6h18M3 12h18M3 18h18" /><path d="M8 4v4m8 2v4m-6 2v4" strokeWidth="2.5" /></>,
   clock: <><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></>,
+  chevron: <path d="m9 6 6 6-6 6" />,
+  document: <><path d="M6 3h8l4 4v14H6zM14 3v5h4m-7 4h3m-5 4h6" /></>,
+  inbox: <><path d="M4 5h16l2 10v4H2v-4zm-2 10h6l2 2h4l2-2h6" /></>,
+  sidebar: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>,
+  star: <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z" />,
+  appearance: <><circle cx="12" cy="12" r="8" /><path d="M12 4v16" /></>,
 };
 
 export default function Icon({ name }) {

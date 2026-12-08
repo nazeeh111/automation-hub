@@ -43,6 +43,15 @@ export function openLedger(directory, fixtures = false) {
       CREATE INDEX IF NOT EXISTS items_by_claim ON items(claim) WHERE claim IS NOT NULL;
       CREATE INDEX IF NOT EXISTS attention_by_item ON items(run_id, id)
         WHERE status IN ('waiting_input', 'needs_reconciliation');
+      CREATE TABLE IF NOT EXISTS native_runs (
+        run_id TEXT NOT NULL REFERENCES runs(id), instance_id TEXT NOT NULL,
+        workflow_id TEXT NOT NULL, execution_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('origin', 'resume')),
+        PRIMARY KEY(run_id, instance_id, workflow_id, execution_id)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS native_run_origin ON native_runs(run_id) WHERE kind = 'origin';
+      CREATE INDEX IF NOT EXISTS native_runs_by_scope ON native_runs(instance_id, workflow_id, execution_id);
+      CREATE INDEX IF NOT EXISTS native_runs_by_execution ON native_runs(instance_id, execution_id);
       CREATE TABLE IF NOT EXISTS receipts (
         effect_key TEXT PRIMARY KEY REFERENCES items(effect_key), result TEXT NOT NULL
       );
@@ -98,7 +107,7 @@ export function publicItem(item) {
     status: item.status,
     revision: item.revision,
     attempt: item.attempt,
-    request: request ? { id: request.id, kind: request.kind, prompt: request.prompt } : null,
+    request: request ? { id: request.id, operationId: `${item.run_id}/${item.id}`, kind: request.kind, prompt: request.prompt } : null,
     result: decode(item.result),
     error: decode(item.error),
     updatedAt: item.updated_at,
@@ -109,6 +118,10 @@ export function publicRun(db, run) {
   const rows = db.prepare('SELECT status, count(*) AS count FROM items WHERE run_id = ? GROUP BY status').all(run.id);
   const counts = Object.fromEntries(rows.map(({ status, count }) => [status, count]));
   const done = rows.every(({ status }) => status === 'completed' || status === 'failed');
+  const origin = db.prepare(`
+    SELECT instance_id AS instanceId, workflow_id AS workflowId, execution_id AS executionId
+    FROM native_runs WHERE run_id = ? AND kind = 'origin'
+  `).get(run.id);
   return {
     id: run.id,
     status: run.canceled ? 'canceled' : done ? 'finished' : 'active',
@@ -116,6 +129,7 @@ export function publicRun(db, run) {
     counts,
     createdAt: run.created_at,
     updatedAt: run.updated_at,
+    provider: origin ? { ...origin, evidence: 'runtime_reported' } : null,
   };
 }
 

@@ -1,25 +1,13 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { attestEngine, checkMcpToken, checkPublicationKey, checkReadKey, managedProject, problem } from './engine.mjs';
+import { attestEngine, checkReadKey, managedProject, problem } from './engine.mjs';
 import { connectionState, readSettings, saveSettings, stale } from './settings.mjs';
 
 const statusPath = '/api/connect/status';
 const savePath = '/api/connect/save';
-const fields = new Set(['revision', 'readKey', 'publicationKey', 'mcpToken']);
+const fields = new Set(['revision', 'readKey']);
 // Native n8n keys are compact tokens. Restrict their alphabet so a submitted
 // secret can never alter the meaning of the private service settings file.
 const credential = /^[A-Za-z0-9_.~-]{8,8192}$/;
-
-function keys(body) {
-  const result = { readKey: body.readKey, publicationKey: body.publicationKey ?? '', mcpToken: body.mcpToken ?? '' };
-  const provided = Object.values(result).filter(value => value !== '');
-  if (!result.readKey || provided.some(value => typeof value !== 'string' || !credential.test(value))) {
-    throw problem(422, 'connect_credentials', 'Paste the key or token itself, with no spaces or surrounding text.');
-  }
-  if (new Set(provided).size !== provided.length) {
-    throw problem(422, 'connect_credential_roles', 'Use a different credential for each role.');
-  }
-  return result;
-}
 
 export function createConnectRoute({ project = managedProject, env = process.env, docker } = {}) {
   const revisionSecret = randomBytes(32);
@@ -49,22 +37,14 @@ export function createConnectRoute({ project = managedProject, env = process.env
     if (state !== 'ready') {
       throw problem(503, 'connect_engine_unavailable', 'The Hub could not verify its managed local n8n instance. Check that Docker and n8n are running.');
     }
-    const credentials = keys(body);
-    const recheck = async () => {
-      const target = await inspect();
-      if (revisionOf(readSettings(directory), target) !== revision) throw stale();
-    };
-    await checkReadKey(engine.origin, credentials.readKey);
-    if (credentials.publicationKey) {
-      await recheck();
-      await checkPublicationKey(engine.origin, credentials.publicationKey);
+    const { readKey } = body;
+    if (typeof readKey !== 'string' || !credential.test(readKey)) {
+      throw problem(422, 'connect_credentials', 'Paste the read key itself, with no spaces or surrounding text.');
     }
-    if (credentials.mcpToken) {
-      await recheck();
-      await checkMcpToken(engine.origin, credentials.mcpToken);
-    }
-    await recheck();
-    saveSettings(directory, settings, env, engine, credentials);
+    await checkReadKey(engine.origin, readKey);
+    const target = await inspect();
+    if (revisionOf(readSettings(directory), target) !== revision) throw stale();
+    saveSettings(directory, settings, env, engine, readKey);
     return { state: 'restart_required', restartRequired: true };
   };
 }

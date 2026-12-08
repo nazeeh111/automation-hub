@@ -5,10 +5,10 @@ import { workerLink } from './routes.mjs';
 
 const runsPath = '/api/workers/runs';
 const runPath = id => `${runsPath}/${encodeURIComponent(id)}`;
-const itemPath = (run, item) => `${runPath(run)}/items/${encodeURIComponent(item)}`;
-const pagePath = (path, cursor) => cursor ? `${path}?after=${encodeURIComponent(cursor)}` : path;
+export const itemPath = (run, item) => `${runPath(run)}/items/${encodeURIComponent(item)}`;
+export const pagePath = (path, cursor) => cursor ? `${path}${path.includes('?') ? '&' : '?'}after=${encodeURIComponent(cursor)}` : path;
 
-function useCursor() {
+export function useCursor() {
   const [history, setHistory] = useState(['']);
   return {
     after: history.at(-1),
@@ -17,7 +17,7 @@ function useCursor() {
   };
 }
 
-function PageButtons({ pager, nextCursor, disabled }) {
+export function PageButtons({ pager, nextCursor, disabled }) {
   if (!pager.previous && !nextCursor) return null;
   return <div className="hub-actions hub-pagination">
     <button className="hub-button" disabled={!pager.previous || disabled} onClick={pager.previous}>Previous page</button>
@@ -25,7 +25,7 @@ function PageButtons({ pager, nextCursor, disabled }) {
   </div>;
 }
 
-function CountList({ counts }) {
+export function CountList({ counts }) {
   const values = Object.entries(counts ?? {}).filter(([, count]) => count > 0);
   if (!values.length) return null;
   return <span className="hub-run-counts">
@@ -33,7 +33,7 @@ function CountList({ counts }) {
   </span>;
 }
 
-function Handoff({ api, path, busy, save }) {
+export function Handoff({ api, path, busy, save }) {
   const { data, error, loading, refresh } = useResource(api, `${path}/handoff`);
   if (loading && !data) return <Loading>Loading the operator checkpoint…</Loading>;
   if (error) return <Failure error={error} retry={refresh} />;
@@ -57,14 +57,14 @@ function Handoff({ api, path, busy, save }) {
 
 function ItemDetail({ api, runId, id, close, onChanged }) {
   const path = itemPath(runId, id);
-  const { data, loading, error, refresh } = useResource(api, path);
+  const { data, loading, error, refresh } = useResource(api, path, 5000);
   const [updated, setUpdated] = useState(null);
   const [pending, setPending] = useState('');
   const [failure, setFailure] = useState('');
   const [notice, setNotice] = useState('');
   const heading = useRef(null);
   useEffect(() => { heading.current?.focus(); }, []);
-  const item = updated ?? data?.item;
+  const item = updated && (!data || updated.revision >= data.item.revision) ? updated : data?.item;
 
   async function save(operation, body) {
     if (pending) return;
@@ -178,6 +178,7 @@ function RunDetail({ api, id, selected, close, onChanged }) {
         <h3>Run state</h3>
         <div className="hub-evidence-meta"><Status value={run.status} /><Timestamp value={run.updatedAt} /></div>
         <CountList counts={run.counts} />
+        {run.provider && <p className="hub-muted">n8n origin (runtime reported): workflow <code>{run.provider.workflowId}</code>, execution <code>{run.provider.executionId}</code>.</p>}
         {run.status === 'active' && <button className="hub-button hub-button-danger" disabled={Boolean(confirmation || error || loading)}
           onClick={() => setConfirmation({ operation: 'cancel', revision: run.revision })}>Cancel run</button>}
         {run.status === 'canceled' && <button className="hub-button" disabled={Boolean(confirmation || error || loading)}

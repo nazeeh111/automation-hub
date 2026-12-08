@@ -123,7 +123,7 @@ All take `{text}` as a nonblank string of up to 500 UTF-16 code units. Worker ID
 
    Use the installed worker ID. API and browser workers take no text argument. To test only synthetic inputs in an isolated fixture process, use `--fixtures` instead of a worker ID. Edit **Build run** to provide a batch; maintain stable item IDs and use a new run ID for a different batch.
 
-4. Manually execute the workflow. n8n batches steps, waits and reads exact items that are still running or awaiting input. The operator opens the exact Hub item, reviews the retained handoff, and enters a decision. The next n8n pass sees its new revision and resumes it. Retryable responses are requeued selectively; uncertain writes are reconciled before any retry. Transport retries reuse the exact request revision.
+4. Manually execute the workflow. n8n batches steps, waits and reads exact items that are still running or awaiting input. The operator can review and answer the retained checkpoint from **Needs you**, or open the exact item there. The next n8n pass sees its new revision and resumes it. Retryable responses are requeued selectively; uncertain writes are reconciled before any retry. Transport retries reuse the exact request revision. The generated workflow includes native correlation; when using an unconnected Hub, put `--unlinked` immediately after the Hub origin to omit it.
 5. After an n8n execution stops or the Hub run is restarted, reattach to the same explicit items without issuing a new run:
 
    ```sh

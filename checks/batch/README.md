@@ -15,26 +15,31 @@ nonzero exit on failure. It uses a new randomly named, memory-backed n8n
 container with a random loopback port, and a separate temporary `HUB_DATA_DIR`.
 `BATCH_PROOF_TMP` can select a private parent for that temporary directory.
 The Hub process uses the normal service entry point with fixture mode on.
-The n8n credential is the Hub's dedicated runtime bearer; operator actions
-use the separate UI session. If a local `codex` is on `PATH`, or
+The n8n workflow uses the Hub's dedicated runtime bearer; operator actions
+use the separate UI session. The Hub reads the isolated instance with a
+disposable API key. If a local `codex` is on `PATH`, or
 `HUB_WORKER_CODEX_EXECUTABLE` names a trusted absolute executable, the check
 also exercises the real CLI against the worker's local Responses fixture.
 
 The first n8n execution splits 320 identities, runs the first group of eight,
 and waits for the operator. The check kills and restarts Hub on the same
 data and port during this persisted timed wait. It submits the script answer
-and then the exact browser answer in the rendered Hub via **Automation index
-→ Needs you → worker item**.
+inline and then the exact browser answer on its item page in the rendered Hub
+via **Automation index → Needs you**. It checks the recorded receipt inline.
 n8n wakes after its 65-second interval, reads the two exact queued items,
-and advances the same execution without a handoff callback. It reconciles
-the two lost replies and repeats only the effect proven absent. A separate
-native webhook wait lets the operator cancel the 312 unstarted items at the
+and advances the same execution without a handoff callback. It observes
+the recorded receipt, reconciles the missing one, and repeats only the
+effect proven absent. A separate native webhook wait lets the operator
+cancel the 312 unstarted items at the
 batch boundary; the proof explicitly releases that independent cancellation
 gate.
 
-After the operator reopens the run, a second n8n execution submits the same
-run identity and input and processes all identities in 40 native groups.
-Native HTTP transport retries reuse the same run payload or item revision.
+After the operator reopens the run, a second n8n execution records an explicit
+continuation for the same batch and processes all identities in 40 native
+groups. Native HTTP transport retries reuse the same registration payload or
+item revision. The check verifies that both native executions resolve to the
+same batch, unrelated native scopes stay empty, and the selected execution
+labels the worker linkage and independent native verification separately.
 The check compares the first eight items with their original complete
 records, verifies every normalized result and its attempt count, and checks
 that one terminal item failure did not prevent the 319 successes. The n8n

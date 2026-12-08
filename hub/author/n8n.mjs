@@ -2,7 +2,8 @@ import { fail, fingerprint, run, workflowBody } from './support.mjs';
 import { attestEngine, managedProject } from '../connect/engine.mjs';
 
 const engineContainer = `${managedProject}-n8n-1`;
-export const verifiedImage = 'docker.n8n.io/n8nio/n8n:2.49.8@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
+const verifiedVersion = '2.49.8';
+export const verifiedImage = `docker.n8n.io/n8nio/n8n:${verifiedVersion}@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33`;
 
 export function authorConfig(env = process.env) {
   let url;
@@ -32,12 +33,11 @@ const inspectContainer = async (socket, container) =>
 async function attestPublication(config) {
   if (config.target === 'production') {
     const manifest = await attestEngine(managedProject, process.env);
-    if (!manifest || manifest.origin !== config.origin || manifest.container !== config.container) return null;
+    if (!manifest || manifest.origin !== config.origin) return null;
     const [socket, instance, volumeCreatedAt] = manifest.identity;
-    const inspected = await inspectContainer(socket, instance);
     return {
       instance, identity: fingerprint({ project: managedProject, socket, volumeCreatedAt }),
-      idempotencyVerified: inspected.Config.Image === verifiedImage,
+      idempotencyVerified: manifest.scheduleVersion === verifiedVersion,
     };
   }
   const socket = await localDockerSocket();
@@ -87,12 +87,24 @@ export async function isolatedN8n(config) {
       throw error;
     }
   };
-  const remove = id => api('DELETE', workflowPath(id));
   const executions = async id => {
     const query = new URLSearchParams({ workflowId: id, limit: '20', includeData: 'false' });
     const response = await api('GET', `executions?${query}`);
     return response.data.map(({ id, status, startedAt, stoppedAt }) => ({ id, status, startedAt, stoppedAt }));
   };
+
+  const { data } = await api('GET', 'discover');
+  const required = ['workflow:create', 'workflow:read', 'workflow:activate', 'workflow:deactivate',
+    'execution:list', 'execution:read'];
+  if (!Array.isArray(data?.scopes) || !required.every(scope => data.scopes.includes(scope))) {
+    fail(503, 'native_authorization', 'Use a separate Author key with workflow create, read, activate and deactivate, and execution list and read scopes.');
+  }
+  const operations = new Set(Object.values(data.resources ?? {}).flatMap(resource =>
+    (resource.endpoints ?? []).map(endpoint => endpoint.operationId)));
+  if (!['createWorkflow', 'getWorkflow', 'publishWorkflow', 'unpublishWorkflow', 'getExecutions', 'getExecution']
+    .every(operation => operations.has(operation))) {
+    fail(503, 'native_authoring_api', 'The publication engine did not advertise the required Author operations.');
+  }
 
   async function assertDefinition(id, expected) {
     const saved = await get(id);
@@ -104,7 +116,7 @@ export async function isolatedN8n(config) {
 
   return {
     ...attestation, credentialFingerprint: fingerprint(config.key),
-    get, getOrNull, remove, executions, assertDefinition,
+    get, getOrNull, executions, assertDefinition,
     create: (workflow, key) => api('POST', 'workflows', workflow, key),
     publish: (id, versionId, key) => api('POST', `${workflowPath(id)}/publish`, { versionId }, key),
     unpublish: (id, key) => api('POST', `${workflowPath(id)}/unpublish`, {}, key),

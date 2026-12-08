@@ -1,35 +1,38 @@
 # Automation Hub
 
-A local-first macOS app for describing an automation, reviewing what Codex built, and following the work n8n actually ran.
+A local-first macOS workspace for n8n. Pick a workflow, follow its connections, and inspect what happened at each node in an actual execution. Open Studio when you want Codex to build and test a new automation. n8n owns the workflow, triggers, schedules and runs.
 
-| Workspace | What you can do |
-| --- | --- |
-| **Automations** | Inspect workflows and execution-specific graphs, review drafts and test evidence, and open the item that needs your input. Docker n8n owns the workflows and schedules. |
-| **Calendar** | Plan local events and recurring series, import a calendar, inspect projected n8n triggers, and optionally connect a private Google calendar. |
-| **Passwords** | Open your Bitwarden web vault, save item shortcuts and set up browser autofill. Sign-in, vault storage and unlocking stay with Bitwarden. |
+[![Recorded dispatch workflow with an execution overlay and node evidence](docs/screenshots/dispatch-dark.png)](docs/verification.md)
 
-## Open the app
+*Recorded n8n execution, isolated sample workspace. The live library starts empty.*
 
-On macOS, install **Node.js 24.14 or later** and the **Xcode Command Line Tools**. In this checkout:
+## Open on your Mac
+
+With Node.js 24.14+ and the Xcode Command Line Tools installed, run:
 
 ```sh
 bash mac/hub install
 bash mac/hub open
 ```
 
-The installed app is **Automation Hub Next** in `~/Applications`. Closing it leaves the service running. Your first workspace starts empty. Calendar and vault shortcuts work independently of n8n. [Native setup, updates and service controls →](mac/README.md)
+The installer places **Automation Hub Next** in `~/Applications`. The local observer keeps running when the window closes.
 
-For automations, start Docker Desktop and follow [Connect a clean n8n instance](engine/README.md). The engine guide separates observer, authoring, and runtime credentials and shows how to connect native n8n MCP to Codex or OpenCode. Review the diff and isolated execution before authorizing a publication. A workflow execution marked successful is not proof of an external effect; inspect the item result or destination receipt.
+- **Explore a recording:** open the sample workspace to inspect a workflow and its recorded executions without connecting an account. It is separate from the live library.
+- **Connect your workflows:** use [the n8n connection guide](engine/README.md) to connect your instance, or start a clean Docker engine. The default connection is read-only. Create the API key in your own n8n editor; the Hub never asks for your n8n account password.
+- **Inspect a run:** select a workflow in the sidebar, choose its execution and select a node. A run uses its execution-specific graph. Outputs and errors are bounded, redacted previews; open the native editor for the complete provider record.
+- **Build an automation:** choose **Add automation** and record the trigger, desired result and success criteria. [Studio](hub/studio/README.md) uses Codex and the installed n8n SDK to generate a draft. Review the diff, fixture substitutions and native execution evidence before authorizing that exact version for publication. [Authoring, repair and rollback](hub/author/CONTRACT.md).
+- **Resolve a handoff:** **Needs you** opens the exact blocked item. Inspect the receipt before retrying an uncertain action. In the [320-item rehearsal](checks/batch/evidence.json), both n8n executions succeeded while one item deliberately failed. Eight completed items survived cancellation without rerunning.
 
-The app stores its own private state under `~/Library/Application Support/Automation Hub Next`. It does not import a previous installation, enroll a Google account, or populate example workflows on launch.
+## Details
 
-## Guides
+| | |
+| --- | --- |
+| [Workflow and execution data](hub/n8n/README.md) | Discovery, versions, node evidence, projected triggers, freshness and optional controls |
+| [Architecture](docs/architecture.md) | Local service, data owners, credentials and offline behavior |
+| [Scoped workers](hub/workers/CONTRACT.md) | API, browser, script and Codex steps; item-level progress and reconciliation |
+| [macOS setup](mac/README.md) | Installation, service settings and lifecycle |
+| [Backup and restore](maintenance/README.md) | Separate, verified recovery of Hub state and n8n data |
+| [Reporting](docs/reporting.md) | Authenticated, redacted, replayable events for another local client |
+| [Verification and screenshots](docs/verification.md) | Reproduce the running interface and its n8n evidence |
 
-- [Architecture and integration boundaries](docs/architecture.md)
-- [Worker permissions, item progress and recovery](hub/workers/CONTRACT.md)
-- [Private Google Calendar setup](hub/google/CONTRACT.md#local-setup)
-- [Back up and verify a restore](maintenance/README.md)
-- [Read the redacted event feed](docs/reporting.md)
-- [Verification and screenshots](docs/verification.md)
-
-The MIT license applies to the Hub. Docker n8n, Bitwarden, coding clients and optional services retain their respective licenses.
+Original Hub code is MIT licensed. n8n retains its own license.

@@ -117,23 +117,20 @@ function trustedExecutable(path) {
 }
 
 function serviceTools() {
-  const search = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/usr/local/bin', '/opt/homebrew/bin',
+  const search = ['/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin',
     '/Applications/Docker.app/Contents/Resources/bin', dirname(process.execPath)];
   const path = [...new Set(search)].filter(directory => {
     if (!existsSync(directory)) return false;
     const entry = statSync(directory);
     return entry.isDirectory() && !(entry.mode & 0o022) && [0, process.getuid()].includes(entry.uid);
   });
-  const docker = path.map(directory => trustedExecutable(join(directory, 'docker'))).find(Boolean);
-  const values = { HOME: home, PATH: path.join(':') };
-  if (docker) values.HUB_WORKER_DOCKER_EXECUTABLE = docker;
-  for (const key of ['HUB_AUTHOR_CODEX_BIN', 'HUB_WORKER_CODEX_EXECUTABLE']) {
-    if (process.env[key] === undefined) continue;
-    const executable = trustedExecutable(process.env[key]);
-    if (!executable) throw new Error(`${key} must point to an absolute, trusted executable.`);
-    values[key] = executable;
+  for (const directory of path) {
+    const executable = trustedExecutable(join(directory, 'docker'));
+    if (!executable) continue;
+    const ordered = [directory, ...path.filter(entry => entry !== directory)];
+    return { HOME: home, PATH: ordered.join(':'), HUB_MAC_DOCKER_DEFAULT: executable };
   }
-  return values;
+  return { HOME: home, PATH: path.join(':') };
 }
 
 function xml(value) {
@@ -196,7 +193,7 @@ function stageBundle(bundle, settings) {
   run('/usr/bin/swiftc', [
     '-O', '-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos13.0`,
     '-o', join(executables, 'AutomationHubNext'),
-    join(mac, 'Endpoint.swift'), join(mac, 'CalendarFiles.swift'), join(mac, 'main.swift'),
+    join(mac, 'Endpoint.swift'), join(mac, 'main.swift'),
   ]);
   cpSync(join(project, 'hub'), join(resources, 'hub'), {
     recursive: true, filter: source => basename(source) !== 'node_modules',

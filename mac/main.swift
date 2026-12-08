@@ -8,7 +8,6 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     private let status = NSTextField(wrappingLabelWithString: "Connecting to the local service…")
     private let connectionPanel = NSView()
     private var retry: NSButton!
-    private var calendarFiles: CalendarFiles!
     private var web: WKWebView?
     private var origin: URL?
     private var connection: Task<Void, Never>?
@@ -24,7 +23,6 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         window.minSize = NSSize(width: 620, height: 460)
         window.contentView = content
         window.isReleasedWhenClosed = false
-        calendarFiles = CalendarFiles(window: window)
         window.center()
         window.setFrameAutosaveName("AutomationHubNext")
         makeConnectionPanel()
@@ -195,12 +193,6 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
-        if action.shouldPerformDownload {
-            let source = url.scheme == "blob" ? URL(string: String(url.absoluteString.dropFirst(5))) : nil
-            let approved = isTrustedFrame(action.sourceFrame) && source.map(isWorkspace) == true
-            decisionHandler(approved ? .download : .cancel)
-            return
-        }
         if isWorkspace(url) && action.targetFrame?.isMainFrame == true {
             decisionHandler(.allow)
             return
@@ -241,16 +233,6 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if webView === web {
             showFailure("The workspace was closed by macOS. Retry to reopen it.")
         }
-    }
-
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = calendarFiles
-    }
-
-    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
-                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
-        guard isTrustedFrame(frame) else { completionHandler(nil); return }
-        calendarFiles.chooseImport(parameters: parameters, completion: completionHandler)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,

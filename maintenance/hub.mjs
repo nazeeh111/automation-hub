@@ -7,6 +7,7 @@ import { BackupError, contains, copyTree, inventory, privateDirectory, publish, 
 
 const hubDirectory = join(homedir(), 'Library', 'Application Support', 'Automation Hub Next');
 const leaseFiles = ['service-lock.sqlite', 'service-lock.sqlite-journal', 'service-lock.sqlite-shm', 'service-lock.sqlite-wal'];
+const lsofPath = process.platform === 'linux' ? '/usr/bin/lsof' : '/usr/sbin/lsof';
 
 export class BusyHub extends BackupError {}
 
@@ -17,7 +18,10 @@ async function assertQuiescent(directory) {
   }
   // Covers workers without a control socket and external processes holding
   // SQLite or attachments open. No process identifiers or paths reach logs.
-  const result = spawnSync('/usr/sbin/lsof', ['-w', '-t', '+D', directory], { encoding: 'utf8' });
+  const result = spawnSync(lsofPath, ['-w', '-t', '+D', directory], { encoding: 'utf8' });
+  if (result.error?.code === 'ENOENT') {
+    throw new BackupError(`Could not establish that the Hub data directory is quiescent: lsof is required at ${lsofPath}.`);
+  }
   if (result.error || result.signal || result.stderr || ![0, 1].includes(result.status)) {
     throw new BackupError('Could not establish that the Hub data directory is quiescent.');
   }

@@ -1,15 +1,12 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import Icon from '../ui/Icon.jsx';
+import { readScopes } from './scopes.mjs';
 import './connect.css';
 
 const saveErrors = {
-  connect_credentials: 'Paste the key or token itself, without spaces or surrounding text.',
-  connect_credential_roles: 'Use a different credential for each role.',
+  connect_credentials: 'Paste the read key itself, without spaces or surrounding text.',
   connect_read_key: 'n8n didn’t accept the read key. Check that it came from this editor and hasn’t expired.',
   connect_read_scopes: 'The read key needs exactly the four permissions shown below its field.',
-  connect_publication_key: 'n8n didn’t accept the publication key. Check that it came from this editor and hasn’t expired.',
-  connect_publication_scopes: 'The publication key needs exactly the permissions shown under Optional capabilities.',
-  connect_mcp_token: 'Enable Instance-level MCP in n8n and copy its current access token.',
   connect_stale: 'The setup changed. Check again before saving.',
   connect_configured: 'The Hub already has n8n settings. Check again to see the current state.',
   connect_engine_unavailable: 'Start the managed n8n instance and check again.',
@@ -18,20 +15,23 @@ const saveErrors = {
   connect_api_unavailable: 'The managed n8n Public API couldn’t complete verification. Check that the editor is ready and try again.',
 };
 
-function KeyField({ name, label, children, required = false }) {
+function ReadKeyField() {
   const id = useId();
-  return <label className="hub-connect-field" htmlFor={id}>
-    <strong>{label}</strong>
-    <input id={id} name={name} type="password" required={required} spellCheck={false}
+  return <div className="hub-connect-field">
+    <label htmlFor={id}><strong>Read key</strong></label>
+    <input id={id} name="readKey" type="password" required spellCheck={false}
       autoCapitalize="none" autoComplete="new-password" aria-describedby={`${id}-hint`} maxLength={8192} />
-    <span id={`${id}-hint`}>{children}</span>
-  </label>;
+    <span id={`${id}-hint`}>Select only {readScopes.map((scope, index) => <React.Fragment key={scope}>
+      {index === 0 ? '' : index === readScopes.length - 1 ? ' and ' : ', '}
+      <code>{scope}</code>
+    </React.Fragment>)}.</span>
+  </div>;
 }
 
 function Restart() {
   return <div className="hub-connect-note" role="status">
     <h4>Settings saved. Restart the Hub to connect.</h4>
-    <p>From the Hub checkout, stop and reopen the Mac app. Then return to Automations to see your workflows.</p>
+    <p>Quit Automation Hub. From your Hub checkout, stop and reopen it with the commands below. Then return to Automations to see your workflows.</p>
     <pre><code>{'bash mac/hub stop\nbash mac/hub open'}</code></pre>
   </div>;
 }
@@ -82,12 +82,7 @@ export default function ConnectN8n({ api, onConnected }) {
     event.preventDefault();
     if (savePending.current) return;
     const form = event.currentTarget;
-    const formData = new FormData(form);
-    const body = { revision: status.revision };
-    for (const name of ['readKey', 'publicationKey', 'mcpToken']) {
-      const value = formData.get(name)?.trim();
-      if (value) body[name] = value;
-    }
+    const body = { revision: status.revision, readKey: new FormData(form).get('readKey').trim() };
     savePending.current = true;
     setSaving(true);
     setError(null);
@@ -117,7 +112,7 @@ export default function ConnectN8n({ api, onConnected }) {
       <span className="hub-connect-mark"><Icon name="workflow" /></span>
       <div>
         <h3 id={heading}>Connect local n8n</h3>
-        <p>See your workflows and recent runs in Automations.</p>
+        <p>View workflow graphs and execution results here. Open the native n8n editor to make changes or run a workflow.</p>
       </div>
     </header>
     {error && <p className="hub-connect-error" role="alert">{error}</p>}
@@ -129,29 +124,18 @@ export default function ConnectN8n({ api, onConnected }) {
             <form className="hub-connect-form" onSubmit={save}>
               <ol>
                 <li>
-                  <h4>Set up n8n and create a key</h4>
+                  <h4>Open the native n8n editor</h4>
                   <p>Finish owner setup if prompted. In the editor, go to <strong>Settings → n8n API</strong> and create a key with the read permissions below.</p>
                   <a className="hub-button" href={editor} target="_blank" rel="noopener noreferrer">Open n8n editor <Icon name="external" /></a>
                 </li>
                 <li>
                   <h4>Paste your read key</h4>
-                  <KeyField name="readKey" label="Read key" required>
-                    Select only <code>workflow:list</code>, <code>workflow:read</code>, <code>execution:list</code> and <code>execution:read</code>.
-                  </KeyField>
-                  <details className="hub-connect-details">
-                    <summary>Optional capabilities</summary>
-                    <KeyField name="publicationKey" label="Publication key">
-                      For approved Studio publication, create a separate key with only <code>workflow:create</code>, <code>workflow:read</code>, <code>workflow:delete</code>, <code>workflow:activate</code>, <code>workflow:deactivate</code>, <code>execution:list</code> and <code>execution:read</code>.
-                    </KeyField>
-                    <KeyField name="mcpToken" label="MCP access token">
-                      To connect native MCP, copy the access token from <strong>Settings → Instance-level MCP → Connect → API key</strong>.
-                    </KeyField>
-                  </details>
+                  <ReadKeyField />
                 </li>
               </ol>
               <footer>
                 <button className="hub-button hub-button-primary" type="submit" disabled={saving}>{saving ? 'Verifying…' : 'Verify and save'}</button>
-                <span>Verified with local n8n and saved on this Mac.</span>
+                <span>Checks read access to workflows and executions before saving.</span>
               </footer>
             </form>
           </> : <div className="hub-connect-note">

@@ -73,14 +73,13 @@ function publicError(error) {
 export function buildRunner({ draft, test }) {
   const contexts = new Map();
   let active = 0;
-  let draining = false;
+  let draining;
   let requested = false;
 
   function kick() {
     requested = true;
     if (draining) return;
-    draining = true;
-    queueMicrotask(async () => {
+    draining = Promise.resolve().then(async () => {
       try {
         do {
           requested = false;
@@ -91,11 +90,16 @@ export function buildRunner({ draft, test }) {
             let job;
             try { job = await claim(); } catch { /* A failed store stays authoritative on reconnect. */ }
             if (!job) { active--; break; }
-            void execute(job).catch(() => {}).finally(() => { active--; kick(); });
+            const running = execute(job).catch(() => {}).finally(() => {
+              job.context.jobs.delete(running);
+              active--;
+              kick();
+            });
+            job.context.jobs.add(running);
           }
         } while (requested && active < maxConcurrent);
       } finally {
-        draining = false;
+        draining = null;
       }
     });
   }
@@ -111,6 +115,7 @@ export function buildRunner({ draft, test }) {
       });
       if (!candidate) continue;
       const job = await context.lock(candidate.id, async () => {
+        if (!context.dispatch) return null;
         const record = await context.store.get(candidate.id);
         const operation = currentOperation(record);
         if (operation.id !== currentOperation(candidate).id || operation.state !== 'queued') return null;
@@ -165,7 +170,7 @@ export function buildRunner({ draft, test }) {
   return {
     async open(key, context, dispatch) {
       if (!contexts.has(key)) {
-        const entry = { ...context, ready: false, dispatch: false };
+        const entry = { ...context, ready: false, dispatch: false, jobs: new Set() };
         // The Hub holds a process-level data directory lease. Queued work has
         // not been dispatched; previously running work must never be replayed
         // automatically, since Codex may have accepted the request.
@@ -191,6 +196,14 @@ export function buildRunner({ draft, test }) {
         entry.dispatch = true;
         kick();
       }
+    },
+    async close(key) {
+      const context = contexts.get(key);
+      if (!context) return;
+      context.dispatch = false;
+      await draining;
+      await Promise.all(context.jobs);
+      contexts.delete(key);
     },
     kick,
     async diagnostic(operation) {

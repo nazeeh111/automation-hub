@@ -7,7 +7,6 @@ import { parseEnv } from 'node:util';
 import { problem } from './engine.mjs';
 
 const limit = 64 * 1024; // Same format and limit as the macOS startup loader.
-const credentialNames = ['HUB_N8N_API_KEY', 'HUB_AUTHOR_N8N_API_KEY', 'HUB_N8N_MCP_TOKEN'];
 const unsafeFile = () => problem(409, 'connect_private_settings', 'The Hub settings file must be private before you can connect. See Advanced setup.');
 export const stale = () => problem(409, 'connect_stale', 'Setup changed while this form was open. Check the connection again before saving.');
 
@@ -35,29 +34,26 @@ export function readSettings(directory) {
 }
 
 export function connectionState({ values }, env, engine) {
-  if (credentialNames.some(name => env[name])) return 'configured';
-  if (credentialNames.some(name => values[name])) return 'restart_required';
+  if (env.HUB_N8N_API_KEY) return 'configured';
+  if (values.HUB_N8N_API_KEY) return 'restart_required';
+  if (!engine) return 'unavailable';
   // A URL-only template can be completed in place on the same target.
   for (const source of [values, env]) {
-    if ([source.HUB_N8N_URL, source.HUB_AUTHOR_N8N_URL].some(url => url && url !== engine?.origin && url !== `${engine?.origin}/`) ||
-        (source.HUB_AUTHOR_N8N_CONTAINER && source.HUB_AUTHOR_N8N_CONTAINER !== engine?.container)) return 'configured';
+    const url = source.HUB_N8N_URL;
+    if (url && url !== engine.origin && url !== `${engine.origin}/`) return 'configured';
   }
-  return engine ? 'ready' : 'unavailable';
+  return 'ready';
 }
 
-export function saveSettings(directory, previous, env, engine, { readKey, publicationKey, mcpToken }) {
+export function saveSettings(directory, previous, env, engine, readKey) {
   const { path, text, values, stamp } = previous;
+  const scheduleSetting = 'HUB_N8N_SCHEDULE_VERSION';
+  const setSchedule = engine.scheduleVersion && !Object.hasOwn(env, scheduleSetting) && !Object.hasOwn(values, scheduleSetting);
   const next = {
     HUB_N8N_URL: engine.origin,
     HUB_N8N_TIMEZONE: engine.timezone,
-    HUB_N8N_CONTROLS: '0',
     HUB_N8N_API_KEY: readKey,
-    ...(publicationKey && {
-      HUB_AUTHOR_N8N_URL: engine.origin,
-      HUB_AUTHOR_N8N_CONTAINER: engine.container,
-      HUB_AUTHOR_N8N_API_KEY: publicationKey,
-    }),
-    ...(mcpToken && { HUB_N8N_MCP_TOKEN: mcpToken }),
+    ...(setSchedule && { [scheduleSetting]: engine.scheduleVersion }),
   };
   const entries = Object.entries(next).filter(([name]) => !env[name] && !values[name]);
   const separator = text && !text.endsWith('\n') ? '\n' : '';

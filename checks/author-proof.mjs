@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { authorRoute } from '../hub/author/service.mjs';
+import { authorRoute, startAuthor } from '../hub/author/service.mjs';
 import { authorConfig, isolatedN8n, localDockerSocket, verifiedImage } from '../hub/author/n8n.mjs';
 import { run, workflowBody } from '../hub/author/support.mjs';
 import { startHub } from '../hub/service.mjs';
@@ -11,6 +11,7 @@ import { guardStudioContainers } from './author-docker.mjs';
 import { installResponsesFixture } from './author-responses.mjs';
 
 const fixtureCodex = process.argv.includes('--fixture-codex');
+const renderBrowser = process.argv.includes('--browser');
 const proofId = randomUUID();
 const proofRoot = resolve('.data/author-fixture');
 await mkdir(proofRoot, { recursive: true, mode: 0o700 });
@@ -27,7 +28,7 @@ const created = (await run('docker', [
   '-e', 'N8N_SECURE_COOKIE=false', '-e', 'N8N_DIAGNOSTICS_ENABLED=false',
   '-e', 'N8N_VERSION_NOTIFICATIONS_ENABLED=false', '-e', 'GENERIC_TIMEZONE=UTC', verifiedImage,
 ])).trim();
-let hub, tokens, config, native, broker, studioContainers;
+let hub, tokens, config, native, broker, studioContainers, browser;
 const evidence = {
   proofId, publicationInstance: created,
   codex: fixtureCodex ? 'actual Codex CLI with local deterministic Responses fixture' : 'live Codex CLI',
@@ -115,6 +116,106 @@ async function verifyTest(tested) {
   return tested;
 }
 
+async function awaitBuild(record) {
+  for (let attempt = 0; attempt < 540; attempt++) {
+    const result = await call('GET', `author/${record.id}`);
+    if (!['queued', 'running', 'canceling'].includes(result.operation.state)) return result;
+    await delay(500);
+  }
+  assert.fail('Timed out waiting for the build receipt.');
+}
+
+async function start() {
+  return startHub({ directory, port: 0, modules: { author: { authorRoute, startAuthor } } });
+}
+
+async function browserPage() {
+  if (!browser) browser = await (await import('playwright')).chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, reducedMotion: 'reduce' });
+  await page.goto(`${hub.origin}/#session=${tokens.ui}`);
+  await page.getByRole('complementary', { name: 'Automation index' }).waitFor();
+  return page;
+}
+
+async function submitInitialBuild() {
+  if (!renderBrowser) {
+    const input = { ...spec, id: randomUUID(), build: { operationId: randomUUID() } };
+    return { input, request: await call('POST', 'author', input) };
+  }
+  const page = await browserPage();
+  await page.getByRole('link', { name: 'Studio', exact: true }).click();
+  await page.getByRole('button', { name: 'New request', exact: true }).click();
+  await page.getByLabel('What should the workflow do?').fill(spec.request);
+  await page.getByLabel('Acceptance criteria').fill(spec.criteria.join('\n'));
+  const response = page.waitForResponse(response =>
+    response.url() === `${hub.origin}/api/author` && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Build and test', exact: true }).click({ timeout: 45_000 });
+  const request = await (await response).json();
+  assert(request.id);
+  await page.getByRole('heading', { name: spec.request, exact: true }).waitFor();
+  await page.getByRole('region', { name: 'Build receipts' }).waitFor();
+  await page.close();
+  return { request, input: { ...spec, id: request.id, build: { operationId: request.operation.id } } };
+}
+
+async function reviewInBrowser(verified) {
+  if (!renderBrowser) return;
+  const page = await browserPage();
+  await page.goto(`${hub.origin}/#automations?view=authoring&request=${verified.id}`);
+  await page.getByText('Review workflow changes', { exact: true }).click();
+  await page.getByText('nodes/Emit heartbeat', { exact: true }).waitFor();
+  await page.getByText('Test evidence', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Publish revision', exact: true }).click({ timeout: 45_000 });
+  await page.getByRole('group', { name: 'publish confirmation' }).waitFor();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'All requests' }).click();
+  await page.getByRole('heading', { name: 'Automation requests' }).waitFor();
+  await page.close();
+  evidence.checks.push({ check: 'production UI creates build, closes, reopens review, and requires explicit publication confirmation' });
+}
+
+async function checkRestartRecovery(verified) {
+  const original = JSON.parse(await readFile(join(directory, 'author', `${verified.id}.json`), 'utf8'));
+  const queueAt = new Date().toISOString();
+  const id = randomUUID();
+  const queuedId = randomUUID();
+  const interruptedId = randomUUID();
+  const receipt = { ...original.operations.at(-1), createdAt: queueAt, executionId: null, finishedAt: null };
+  const record = { ...original, id, status: 'drafted', test: null, publication: null, rollback: null,
+    operations: [{ ...receipt, id: interruptedId, state: 'running' }] };
+  const queued = { ...record, id: randomUUID(),
+    operations: [{ ...receipt, id: queuedId, state: 'queued', startedAt: null }] };
+  await hub.close();
+  hub = null;
+  const path = value => join(directory, 'author', `${value.id}.json`);
+  await Promise.all([record, queued].map(value =>
+    writeFile(path(value), JSON.stringify(value), { mode: 0o600 })));
+  const responsesBefore = broker?.count();
+  hub = await start();
+  // Inspect disk without an author request to prove startup dispatch.
+  let resumed;
+  for (let attempt = 0; attempt < 180; attempt++) {
+    resumed = JSON.parse(await readFile(path(queued), 'utf8'));
+    if (!['queued', 'running'].includes(resumed.operations[0].state)) break;
+    await delay(500);
+  }
+  assert.equal(resumed.operations[0].state, 'succeeded', JSON.stringify(resumed.operations[0]));
+  assert.equal(resumed.test.revision, verified.draft.revision);
+  const interrupted = await call('GET', `author/${id}`);
+  assert.equal(interrupted.operation.id, interruptedId);
+  assert.equal(interrupted.operation.state, 'interrupted');
+  const retry = await action(interrupted, 'build', { operationId: randomUUID(), retryOf: interruptedId });
+  assert.equal(retry.operation.phase, 'test');
+  const completed = await verifyTest(await awaitBuild(retry));
+  assert.equal(completed.operation.state, 'succeeded');
+  assert.equal(completed.test.revision, verified.draft.revision);
+  assert.equal(completed.buildReceipts[0].state, 'interrupted');
+  assert.equal(broker?.count(), responsesBefore, 'Restart and retry reuse the review revision without another model call.');
+  evidence.checks.push({ check: 'restart dispatches saved queued test without a UI; simulated interrupted test needs explicit retry',
+    queuedOperationId: queuedId, interruptedOperationId: interruptedId, retryOperationId: completed.operation.id,
+    testExecutionId: completed.test.executionId });
+}
+
 async function losePublicationReceipts(record, approval) {
   const fetchActual = globalThis.fetch;
   let nativeId, nativeVersion;
@@ -161,6 +262,7 @@ async function losePublicationReceipts(record, approval) {
     assert.equal(next.workflowId, nativeId);
     assert.equal(next.nativeVersionId, nativeVersion);
     const published = await action(record, 'reconcile', retry);
+    assert.deepEqual((await action(record, 'reconcile', retry)).publication, published.publication);
     assert.deepEqual(createKeys, [`${recovery.operationId}:create`, `${recovery.operationId}:create`]);
     assert.deepEqual(publishKeys, [`${recovery.operationId}:publish`]);
     assert.equal(published.publication.operationId, recovery.operationId);
@@ -173,34 +275,54 @@ async function losePublicationReceipts(record, approval) {
   }
 }
 
+async function loseRollbackReceipt(record) {
+  const approval = { revision: record.publication.revision, approved: true };
+  const fetchActual = globalThis.fetch;
+  const url = `${config.origin}/api/v1/workflows/${record.publication.workflowId}/unpublish`;
+  let unpublishRequests = 0;
+  globalThis.fetch = async (target, options) => {
+    const response = await fetchActual(target, options);
+    if (target !== url || options?.method !== 'POST' || !response.ok) return response;
+    unpublishRequests++;
+    throw new Error('Proof discarded the successful native unpublish reply.');
+  };
+  try {
+    await action(record, 'rollback', approval, 503);
+    const { recovery } = await call('GET', `author/${record.id}`);
+    assert.equal(recovery.action, 'rollback');
+    const retry = { ...approval, operationId: recovery.operationId };
+    const rolledBack = await action(record, 'reconcile', retry);
+    assert.equal(unpublishRequests, 1, 'Verified readback reconciles rollback without another write.');
+    assert.deepEqual((await action(record, 'reconcile', retry)).rollback, rolledBack.rollback);
+    return rolledBack;
+  } finally {
+    globalThis.fetch = fetchActual;
+  }
+}
+
 try {
   await bootstrap();
   studioContainers = await guardStudioContainers(directory, proofId, socket);
   if (fixtureCodex) broker = await installResponsesFixture(directory);
-  hub = await startHub({ directory, port: 0, modules: { author: { authorRoute } } });
+   hub = await start();
   tokens = Object.fromEntries(await Promise.all(['ui', 'reporter'].map(async role =>
     [role, (await readFile(join(directory, `${role}.token`), 'utf8')).trim()])));
   await call('GET', 'author', undefined, 403, 'reporter');
   assert((await call('GET', 'author?view=capabilities')).capabilities.configured);
-  const input = { ...spec, id: randomUUID(), build: { operationId: randomUUID() } };
-  const request = await call('POST', 'author', input);
+   const { input, request } = await submitInitialBuild();
   assert.equal(request.operation.state, 'queued');
   const duplicate = await call('POST', 'author', input);
   assert.equal(duplicate.id, request.id);
   assert.equal(duplicate.operation.id, input.build.operationId);
   await call('POST', 'author', { ...input, request: 'Conflicting replay' }, 409);
-  let buildResult;
-  for (let attempt = 0; attempt < 300; attempt++) {
-    buildResult = await call('GET', `author/${request.id}`);
-    if (!['queued', 'running'].includes(buildResult.operation.state)) break;
-    await delay(500);
-  }
+   const buildResult = await awaitBuild(request);
   assert.equal(buildResult.operation.state, 'succeeded', JSON.stringify(buildResult.operation));
   const verified = await verifyTest(buildResult);
   assert(verified.diff.added.some(change => change.path.startsWith('nodes/')));
   assert(verified.draft.untestedCriteria.some(check => check.criterion === 3));
   assert.equal(verified.operation.draftRevision, verified.draft.revision);
-  assert.equal(verified.operation.executionId, verified.test.executionId);
+   assert.equal(verified.operation.executionId, verified.test.executionId);
+   await reviewInBrowser(verified);
   const library = await call('GET', 'author?view=library&limit=1&q=heartbeat');
   assert.equal(library.requests[0].operation.id, input.build.operationId);
   assert(!Object.hasOwn(library.requests[0], 'draft'));
@@ -221,23 +343,30 @@ try {
     cases: verified.test.cases.map(({ name, instanceId, executionId }) => ({ name, instanceId, executionId })),
     assertions: verified.test.checks.map(({ criterion, expected, actual }) => ({ criterion, expected, actual })),
   });
+  await checkRestartRecovery(verified);
 
-  const repair = await action(publication, 'repair', {
-    request: 'Keep the original UTC heartbeat and its status and code. Extend the JSON output with repaired: true.',
-    criteria: ['The emitted output includes repaired as boolean true.'],
-  });
-  assert.equal(repair.parentId, publication.id);
-  assert.equal((await native.get(id)).activeVersionId, published.activeVersionId);
-  const testedRepair = await tested(repair);
-  assert(testedRepair.test.checks.some(check => check.criterion === 4 && check.passed));
-  await action(testedRepair, 'publish', { revision: repair.draft.revision, approved: true }, 400);
-  await action(testedRepair, 'publish', { revision: repair.draft.revision, approved: true, strategy: 'sibling' }, 400);
-  const updated = await action(testedRepair, 'publish', { revision: repair.draft.revision, approved: true, strategy: 'dual-run-sibling' });
+   const repairInput = {
+     id: randomUUID(), build: { operationId: randomUUID() },
+     request: 'Keep the original UTC heartbeat and its status and code. Extend the JSON output with repaired: true.',
+     criteria: ['The emitted output includes repaired as boolean true.'],
+   };
+   const repair = await action(publication, 'repair', repairInput);
+   assert.equal(repair.parentId, publication.id);
+   assert.equal(repair.operation.state, 'queued');
+   assert.equal((await action(publication, 'repair', repairInput)).id, repair.id);
+   await action(publication, 'repair', { ...repairInput, request: 'Conflicting repair' }, 409);
+   assert.equal((await native.get(id)).activeVersionId, published.activeVersionId);
+   const testedRepair = await verifyTest(await awaitBuild(repair));
+   assert(testedRepair.test.checks.some(check => check.criterion === 4 && check.passed));
+   const revision = testedRepair.draft.revision;
+   await action(testedRepair, 'publish', { revision, approved: true }, 400);
+   await action(testedRepair, 'publish', { revision, approved: true, strategy: 'sibling' }, 400);
+   const updated = await action(testedRepair, 'publish', { revision, approved: true, strategy: 'dual-run-sibling' });
   assert.notEqual(updated.publication.workflowId, id);
   assert.equal(updated.publication.previousWorkflowId, id);
   assert.notEqual(updated.publication.nativeVersionId, published.activeVersionId);
   await action(updated, 'rollback', { revision: updated.publication.revision }, 400);
-  const rolledBack = await action(updated, 'rollback', { revision: updated.publication.revision, approved: true });
+   const rolledBack = await loseRollbackReceipt(updated);
   assert.equal(rolledBack.status, 'rolled_back');
   const restored = await native.get(id);
   assert.equal(restored.activeVersionId, published.activeVersionId);
@@ -292,6 +421,7 @@ try {
   await writeFile(join(directory, 'evidence.json'), `${JSON.stringify(evidence, null, 2)}\n`, { mode: 0o600 });
   console.log(`Authoring proof: ${join(directory, 'evidence.json')}`);
 } finally {
+  await browser?.close();
   await hub?.close();
   await broker?.close();
   const [inspection] = JSON.parse(await docker('inspect', created));

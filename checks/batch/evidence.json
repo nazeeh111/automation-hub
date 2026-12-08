@@ -1,15 +1,15 @@
 {
   "proof": "mixed-worker-batch",
-  "recordedAt": "2026-12-08T04:49:13.296Z",
+  "recordedAt": "2026-12-08T05:14:57.522Z",
   "source": {
     "n8n": "native disposable Docker instance, public execution API with native node run data",
     "hub": "real macOS Hub service, scoped worker API and rendered UI in Chromium",
     "dockerToMac": "direct host.docker.internal with runtime Header Auth",
     "image": "docker.n8n.io/n8nio/n8n:2.49.8"
   },
-  "workflowId": "zBmHuxI4BiHJgpgB",
-  "publishedVersionId": "a2d9f1d9-3ee6-4488-9c0c-b8a1c652eda6",
-  "hubRunId": "batch-613f6f80-b1e",
+  "workflowId": "4S2GLKAFXixUzIc7",
+  "publishedVersionId": "dc7fc143-83b5-45ac-bc74-8ae75533ed2f",
+  "hubRunId": "batch-a244fd43-e13",
   "items": 320,
   "initialExecution": {
     "id": "1",
@@ -40,10 +40,19 @@
     "changedRunRejected": true,
     "sameRunReused": true
   },
+  "correlation": {
+    "exactNativeIds": true,
+    "unrelatedScopesEmpty": true,
+    "reportedAndVerifiedLabelsInUi": true,
+    "originAndContinuationDeduplicated": true,
+    "durableAcrossHubRestart": true
+  },
   "handoffs": {
     "browserUi": 1,
     "scriptUi": 1,
     "browserAnswerCompletedHandoffWithoutCallback": true,
+    "operatorPath": "Automation index → Needs you → inline script answer, inline receipt check, exact browser worker item",
+    "desktopRailLeftOfMain": true,
     "wrongItemRejected": true,
     "runtimeInputRejected": true
   },

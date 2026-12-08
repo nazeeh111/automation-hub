@@ -11,18 +11,14 @@
     "build": "vite build",
     "test": "node --test --test-concurrency=2 checks/*.test.mjs",
     "check": "npm test && npm run build",
-    "browser:install": "playwright install chromium"
+    "test:e2e": "npm run build && node checks/first-use.mjs && node --test checks/ui-repro.mjs",
+    "browser:install": "playwright install chromium",
+    "app:build": "bash mac/hub build",
+    "app:install": "bash mac/hub install",
+    "app:open": "bash mac/hub open",
+    "service:stop": "bash mac/hub stop"
   },
   "dependencies": {
-    "@fullcalendar/core": "6.1.22",
-    "@fullcalendar/daygrid": "6.1.22",
-    "@fullcalendar/interaction": "6.1.22",
-    "@fullcalendar/list": "6.1.22",
-    "@fullcalendar/luxon3": "6.1.22",
-    "@fullcalendar/react": "6.1.22",
-    "@fullcalendar/timegrid": "6.1.22",
-    "ical.js": "2.2.1",
-    "luxon": "3.7.2",
     "playwright": "1.65.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"

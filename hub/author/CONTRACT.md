@@ -21,9 +21,11 @@ the Hub returns that status and `{ error: message, code }` over HTTP.
 | `POST /api/author/:id/rollback` | `{ revision, approved: true }` | Request detail with rollback evidence |
 | `POST /api/author/:id/reconcile` | `{ operationId, revision, approved: true }` | Rechecks native state and, if still authorized, resumes the same recorded operation |
 | `POST /api/author/:id/monitor` | — | Request detail with a fresh published-workflow inspection |
-| `POST /api/author/:id/repair` | `{ request?, criteria?: string[] }` | **New** request with a proposed draft linked to its parent and any additional criteria appended |
+| `POST /api/author/:id/repair` | `{ id, build: { operationId }, request?, criteria?: string[] }` | **New** request with its build queued, linked to its parent and any additional criteria appended |
 
-`capabilities` is `{ configured, isolated: true, nodeTypes, publicationTarget, reason }`.
+`capabilities` is `{ configured, publicationReady, isolated: true, engineVersion?, publicationTarget, reason? }`.
+`configured` means both publication and Studio are ready. The Hub can manage
+an existing publication when `publicationReady` is true even if Studio is unavailable.
 `isolated` describes Studio tests. `publicationTarget` is `"production"`,
 `"fixture"`, or `null`. Requests may still be recorded before publication is
 configured.
@@ -50,6 +52,7 @@ Request detail:
   rollback: null || { revision, workflowId, rolledBackAt, operationId },
   monitor: null || { checkedAt, health, drifted, executions },
   operation: null || { id, retryOf, state, phase, draftRevision, executionId, createdAt, startedAt, finishedAt, error },
+  buildReceipts: [/* all build operations */],
   recovery?, // { action, operationId, workflowId, workflowName, nativeVersionId, revision, strategy, retryUntil, message }
 }
 ```
@@ -78,8 +81,8 @@ explicit dual-run confirmation explaining that both workflows will be active.
 Submit `dual-run-sibling` only when the operator selects that intent.
 Rollback unpublishes the publication created by Hub. A `409` means the submitted revision, request state, or n8n version
 changed; refresh the request and review the current state. Draft, test, publish,
-rollback, and repair requests wait for the operation result. Disable repeated
-actions while a request is pending.
+rollback, and reconcile requests wait for the operation result. Disable repeated
+actions while a request is pending. Repair queues its own build.
 
 ### Build and test
 
@@ -89,7 +92,7 @@ with different request text, criteria, or target returns `409`; reusing a
 build ID returns its existing receipt rather than launching another build.
 Build and test never publishes or approves a workflow.
 
-Both queue entry points return as soon as the operation is persisted. Poll
+Queue entry points return as soon as the operation is persisted. Poll
 `GET /api/author/:id` while `operation.state` is `queued`, `running`, or
 `canceling`. The operation belongs to the Hub process, so closing a window or
 losing a connection does not cancel it. `operation.phase` is `draft` or `test`;
@@ -101,7 +104,7 @@ configured Codex login has capacity again. Capacity failures return `429`.
 
 Cancel uses the existing operation ID and is safe to resend. An in-flight
 Studio subprocess may finish its current step; a canceled step's result is
-not committed. After a Hub restart, queued work can start on reconnect; a
+not committed. After a Hub restart, queued work resumes from its saved phase; a
 previously running operation becomes `interrupted` and is not replayed.
 To retry a failed, canceled, or interrupted operation, send a **new**
 `operationId` and its original ID in `retryOf`. A retry can reuse the exact
@@ -127,7 +130,7 @@ Monitor loads recent executions of the published workflow on demand.
   the label `com.automation-hub.author.isolated=true`.
 - `HUB_AUTHOR_N8N_API_KEY`: a key separate from the observation or MCP key,
   sourced from the dedicated production engine for production. Scopes:
-  `workflow:create`, `workflow:read`, `workflow:delete`,
+  `workflow:create`, `workflow:read`,
   `workflow:activate`, `workflow:deactivate`, `execution:list`, `execution:read`.
 - `codex` and `docker` must be available on the Hub host. The Codex CLI uses the
   host's local ChatGPT login. `HUB_AUTHOR_CODEX_BIN` can select a specific
@@ -164,5 +167,7 @@ must be available to Docker.
 `node checks/author-proof.mjs --fixture-codex` uses a deterministic model
 response from a private loopback fixture through the real Codex CLI, then
 runs the same Studio and n8n lifecycle; it does not verify model quality.
+Add `--browser` after building the production interface to exercise the Studio
+route and confirmed publication UI.
 The proof writes local evidence under `.data/author-fixture/`
 and removes the disposable publication container.

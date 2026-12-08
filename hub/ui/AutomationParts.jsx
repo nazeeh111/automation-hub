@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const shortDateFormatter = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const states = {
   active: 'good', online: 'good', healthy: 'good', success: 'good', succeeded: 'good',
   completed: 'good', tested: 'good', passed: 'good', published: 'good',
@@ -18,9 +19,9 @@ export function label(value) {
   return text[0].toUpperCase() + text.slice(1);
 }
 
-export function Timestamp({ value, fallback = '—' }) {
+export function Timestamp({ value, fallback = '—', compact = false }) {
   if (!value || Number.isNaN(new Date(value).getTime())) return fallback;
-  return <time dateTime={value}>{dateFormatter.format(new Date(value))}</time>;
+  return <time dateTime={value}>{(compact ? shortDateFormatter : dateFormatter).format(new Date(value))}</time>;
 }
 
 export function Status({ value, children }) {
@@ -55,14 +56,15 @@ export function safeLink(value) {
   }
 }
 
-export function useResource(api, path) {
+export function useResource(api, path, pollMs = 0) {
   const [state, setState] = useState({ data: null, error: '', loading: true });
   const request = useRef(null);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async ({ quiet = false } = {}) => {
+    if (quiet && request.current) return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setState(previous => ({ ...previous, error: '', loading: true }));
+    if (!quiet) setState(previous => ({ ...previous, error: '', loading: true }));
     try {
       const data = await api(path, { signal: controller.signal });
       if (!controller.signal.aborted) setState({ data, error: '', loading: false });
@@ -70,15 +72,21 @@ export function useResource(api, path) {
       if (!controller.signal.aborted) {
         setState(previous => ({ ...previous, error: error.message, loading: false }));
       }
+    } finally {
+      if (request.current === controller) request.current = null;
     }
   }, [api, path]);
   useEffect(() => {
     refresh();
     window.addEventListener('online', refresh);
+    const poll = pollMs ? window.setInterval(() => {
+      if (!document.hidden) refresh({ quiet: true });
+    }, pollMs) : null;
     return () => {
       request.current?.abort();
+      if (poll !== null) window.clearInterval(poll);
       window.removeEventListener('online', refresh);
     };
-  }, [refresh]);
+  }, [refresh, pollMs]);
   return { ...state, refresh };
 }

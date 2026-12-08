@@ -40,14 +40,15 @@ test('reporter replays two deduplicated records across service restart, without 
   assert.doesNotMatch(JSON.stringify(replay),/private|payload|secret/);
   assert.equal((await events('/api/summary')).through,next.nextCursor);
   assert.equal((await f.request('reporter','/api/events?after=-1')).status,400);
+  assert.equal((await f.request('reporter',`/api/events?after=${page.nextCursor}&feed=${page.feed}&anchor=${page.nextAnchor}`)).status,200);
+  assert.equal((await f.request('reporter',`/api/events?after=${page.nextCursor}&feed=${page.feed}&anchor=other-origin`)).status,409);
 });
 
 test('local service authenticates each role, rejects a second owner and proves endpoint possession',async t=>{
   const f=await fixture(t);
   await assert.rejects(startHub({directory:f.directory,modules:f.modules,port:0}),/lock/i);
   assert.equal((await f.request(null,'/api/events')).status,401);
-  for (const role of ['reporter','runtime'])
-    assert.equal((await f.request(role,'/api/passwords')).status,403);
+  assert.equal((await f.request('reporter','/api/n8n')).status,403);
   assert.equal((await f.request('reporter','/api/events',{method:'POST'})).status,403);
   assert.equal((await f.request('ui','/api/health',{headers:{Origin:'https://elsewhere.invalid'}})).status,403);
   const challenge = randomBytes(32).toString('hex');
@@ -55,22 +56,6 @@ test('local service authenticates each role, rejects a second owner and proves e
   const expected = createHmac('sha256',await readFile(tokenPath)).update(`hub-v1:${f.origin()}:${challenge}`).digest('hex');
   assert.equal((await (await f.request(null,`/api/identity?challenge=${challenge}`)).json()).proof,expected);
   assert.equal((await stat(tokenPath)).mode & 0o777,0o600);
-});
-
-test('vault links persist; duplicate, Send, foreign and credential-bearing URLs are rejected',async t=>{
-  const f=await fixture(t);
-  const url='https://vault.bitwarden.eu/#/vault?itemId=44fb4564-15cc-4dd3-bfff-a748c747d63d';
-  const save=url=>f.request('ui','/api/passwords',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({label:'Test item',url})});
-  const first=await save(url);assert.equal(first.status,200);
-  const item=await first.json();
-  assert.equal((await save(url)).status,409);
-  for(const other of [url.replace('vault.bitwarden.eu','elsewhere.invalid'),url.replace('#/vault','#/send'),url.replace('https://','https://user:password@')])
-    assert.equal((await save(other)).status,400);
-  await f.restart();
-  assert.deepEqual((await (await f.request('ui','/api/passwords')).json()).shortcuts,[item]);
-  assert.equal((await f.request('ui',`/api/passwords/${item.id}`,{method:'DELETE'})).status,200);
-  assert.deepEqual((await (await f.request('ui','/api/passwords')).json()).shortcuts,[]);
 });
 
 test('misconfigured token files fail closed before binding the listener',async t=>{
@@ -85,4 +70,21 @@ test('misconfigured token files fail closed before binding the listener',async t
   await chmod(ui,0o600);
   await copyFile(ui,join(directory,'reporter.token'));
   await assert.rejects(startHub(args),/distinct/);
+});
+
+test('workspace appearance and independent favorites survive restart and stale-window edits',async t=>{
+  const f=await fixture(t);
+  const put=body=>f.request('ui','/api/preferences',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const favorite={kind:'workflow',instanceId:'local-engine',id:'wf123',enabled:true};
+  const other={...favorite,instanceId:'secondary-engine'};
+  await Promise.all([put({favorite}),put({favorite:other}),put({theme:'dark',sidebarCollapsed:true,group:{name:'Reporting',collapsed:true}})]);
+  await put({favorite});
+  await f.restart();
+  const saved=await (await f.request('ui','/api/preferences')).json();
+  assert.equal(saved.theme,'dark');assert.equal(saved.sidebarCollapsed,true);
+  assert.deepEqual(saved.collapsedGroups,['Reporting']);assert.equal(saved.favorites.length,2);
+  assert.equal((await put({favorite:{...favorite,enabled:false},theme:'invalid'})).status,400);
+  const next=await (await put({favorite:{...favorite,enabled:false}})).json();
+  assert.equal(next.favorites.length,1);assert.equal(next.favorites[0].instanceId,'secondary-engine');
+  assert.equal((await f.request('reporter','/api/preferences')).status,403);
 });

@@ -64,8 +64,10 @@ export function buildWorkflow({ hubOrigin, credentialId }) {
   add('Receive batch', 'webhook', 1, [0, 0],
     { path: triggerPath, httpMethod: 'POST', authentication: 'none', responseMode: 'onReceived', options: {} },
     { webhookId: randomUUID() });
-  http('Register exact run', [240, 0], 'POST', JSON.stringify(base),
-    expr(`JSON.stringify({ runId: ${request}.runId, items: ${request}.items })`));
+  const origin = `${request}.phase === 'begin'`;
+  const provider = '{ workflowId: String($workflow.id), executionId: String($execution.id) }';
+  http('Register exact run', [240, 0], 'POST', `${origin} ? ${JSON.stringify(base)} : ${run} + '/resume'`,
+    expr(`JSON.stringify(${origin} ? { runId: ${request}.runId, items: ${request}.items, provider: ${provider} } : { provider: ${provider} })`));
   set('Project item identities', [480, 0], `{ itemId: ${request}.items.map(item => item.id) }`);
   split('Split item identities', [720, 0]);
   add('Loop over batches', 'splitInBatches', 3, [960, 0], { batchSize, options: {} });
@@ -85,7 +87,6 @@ export function buildWorkflow({ hubOrigin, credentialId }) {
   http('Resume exact answered item', [3360, 180], 'POST', `${item('$json.item.id')} + '/step'`, revision);
   add('One receipt check branch', 'limit', 1, [3600, 180], { maxItems: 1 });
   http('Observe recorded receipt item', [3840, 180], 'GET', item("'api-recorded'"));
-  http('Reconcile recorded receipt', [4080, 180], 'POST', `${item('$json.item.id')} + '/reconcile'`, revision);
   http('Observe absent receipt item', [4320, 180], 'GET', item("'api-absent'"));
   http('Reconcile absent receipt', [4560, 180], 'POST', `${item('$json.item.id')} + '/reconcile'`, revision);
   http('Queue only proven absent receipt', [4800, 180], 'POST', `${item('$json.item.id')} + '/retry'`, revision);
@@ -106,7 +107,7 @@ export function buildWorkflow({ hubOrigin, credentialId }) {
   link('Both exact answers queued', 'Resume exact answered item', 'One poll checkpoint');
   link('One poll checkpoint', 'Wait for operator answers');
   chain('Resume exact answered item', 'One receipt check branch',
-    'Observe recorded receipt item', 'Reconcile recorded receipt', 'Observe absent receipt item',
+    'Observe recorded receipt item', 'Observe absent receipt item',
     'Reconcile absent receipt', 'Queue only proven absent receipt', 'Repeat only proven absent write',
     'Capture cancellation resume URL', 'Wait for cancellation action', 'Observe canceled run');
 

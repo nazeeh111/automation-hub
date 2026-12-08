@@ -31,15 +31,10 @@ runtime/
 checks/.n8n-backup-proof-*/
 checks/.hub-backup-proof-*/
 checks/calendar-state-*/
-checks/review-ui/*.png
+checks/review-ui/
+checks/calendar-design-fixture-*/
 mac/.build/
 endpoint.json
 *.raw
 
-# Local synthetic review captures produced by UI checks
-docs/experience-pass-2026-11-16/
-
-docs/competitive-pass-2026-11-16/
-docs/ai-automation-pass-2026-11-16/
-docs/design-revision-2026-11-16/
-docs/product-depth-2026-11-16/
+checks/calendar-ui-*/

@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { readScopes } from '../hub/connect/scopes.mjs';
+import { createConnectRoute } from '../hub/connect/service.mjs';
+
+const project = 'automation-hub-connect-unit-check';
+const readKey = 'test-only-read-key';
+const routes = fileURLToPath(new URL('./', import.meta.url));
+
+async function scratch(t) {
+  const directory = await mkdtemp(join(routes, '.connect-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+async function listener(t, handler) {
+  const server = createServer(handler);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  return server.address().port;
+}
+
+function fakeDocker(port) {
+  const origin = `http://127.0.0.1:${port}`;
+  const socket = 'unix:///private/fixture/docker.sock';
+  const volumeName = `${project}_data`;
+  const mountpoint = `/fixture/${volumeName}`;
+  const config = {
+    container: {
+      Id: 'disposable-1', Name: `/${project}-n8n-1`, State: { Running: true, Health: { Status: 'healthy' } },
+      HostConfig: { NetworkMode: `${project}_default` },
+      NetworkSettings: { Ports: { '5678/tcp': [{ HostIp: '127.0.0.1', HostPort: String(port) }] } },
+      Config: {
+        Image: `docker.n8n.io/n8nio/n8n:2.49.8@sha256:${'0'.repeat(64)}`,
+        Env: [`N8N_EDITOR_BASE_URL=${origin}`, 'GENERIC_TIMEZONE=Etc/UTC'],
+        Labels: { 'com.docker.compose.project': project, 'com.docker.compose.service': 'n8n' },
+      },
+      Mounts: [{ Type: 'volume', Name: volumeName, Source: mountpoint, Destination: '/home/node/.n8n', RW: true }],
+    },
+    volume: {
+      Name: volumeName, Driver: 'local', Scope: 'local', CreatedAt: 'fixture-date', Mountpoint: mountpoint,
+      Labels: { 'com.docker.compose.project': project, 'com.docker.compose.volume': 'data' },
+    },
+  };
+  return { config, origin, socket, docker(args, env) {
+    assert.ok(!Object.hasOwn(env, 'HUB_N8N_API_KEY'), 'Docker subprocess does not inherit Hub keys');
+    if (args[0] === 'context') return socket;
+    assert.deepEqual(args.slice(0, 3), ['--host', socket, 'inspect']);
+    return JSON.stringify([config[args[3].split('=')[1]]]);
+  } };
+}
+
+function client(route, directory, role = 'ui') {
+  return (which, body) => route({
+    path: `/api/connect/${which}`, method: body ? 'POST' : 'GET', body, directory, role,
+  });
+}
+
+test('rejects unverified targets before any network request or role credential', async t => {
+  let hits = 0;
+  const port = await listener(t, (_request, response) => { hits += 1; response.end(); });
+  const directory = await scratch(t);
+  for (const breakBinding of [
+    ({ container }) => { container.Config.Labels['com.docker.compose.project'] = 'another-project'; },
+    ({ container }) => { container.Config.Labels['com.docker.compose.service'] = 'other-service'; },
+    ({ container }) => { container.Mounts[0].Name = 'foreign_data'; },
+    ({ container }) => { container.NetworkSettings.Ports['5678/tcp'][0].HostIp = '0.0.0.0'; },
+    ({ container }) => { container.Config.Env[0] = 'N8N_EDITOR_BASE_URL=http://localhost:5678'; },
+    ({ volume }) => { volume.Labels['com.docker.compose.volume'] = 'foreign'; },
+    ({ volume }) => { volume.Options = { device: '/foreign' }; },
+  ]) {
+    const fixture = fakeDocker(port);
+    const connect = client(createConnectRoute({ project, env: {}, docker: fixture.docker }), directory);
+    const { revision, editorUrl } = await connect('status');
+    assert.equal(editorUrl, fixture.origin);
+    breakBinding(fixture.config);
+    await assert.rejects(connect('save', { revision, readKey }), { code: 'connect_stale' });
+    const unavailable = await connect('status');
+    assert.equal(unavailable.state, 'unavailable');
+    assert.equal(unavailable.editorUrl, undefined);
+    await assert.rejects(connect('save', { revision: unavailable.revision, readKey }), { code: 'connect_engine_unavailable' });
+  }
+  let inspectedRemote = false;
+  const remote = createConnectRoute({ project, env: { DOCKER_HOST: 'tcp://remote.invalid:2375' },
+    docker: () => { inspectedRemote = true; } });
+  assert.equal((await client(remote, directory)('status')).state, 'unavailable');
+  for (const role of [null, 'reporter']) {
+    await assert.rejects(client(remote, directory, role)('status'), { code: 'connect_user_only' });
+  }
+  assert.equal(inspectedRemote, false);
+  assert.equal(hits, 0);
+});
+
+test('does not follow a credential-bearing Public API redirect', async t => {
+  let forwarded = false;
+  const redirectPort = await listener(t, (_request, response) => { forwarded = true; response.end(); });
+  const port = await listener(t, (_request, response) => {
+    response.writeHead(307, { Location: `http://127.0.0.1:${redirectPort}/api/v1/discover` }).end();
+  });
+  const fixture = fakeDocker(port);
+  const directory = await scratch(t);
+  const connect = client(createConnectRoute({ project, env: {}, docker: fixture.docker }), directory);
+  const { revision } = await connect('status');
+  await assert.rejects(connect('save', { revision, readKey }), { code: 'connect_api_unavailable' });
+  assert.equal(forwarded, false);
+  await assert.rejects(readFile(join(directory, 'service.env')), { code: 'ENOENT' });
+});
+
+test('preserves operator engines and rejects an unsafe settings path', async t => {
+  const directory = await scratch(t);
+  const path = join(directory, 'service.env');
+  const operator = 'HUB_N8N_URL=https://operator.invalid\n';
+  await writeFile(path, operator, { mode: 0o600 });
+  const fixture = fakeDocker(5678);
+  const connect = client(createConnectRoute({ project, env: {}, docker: fixture.docker }), directory);
+  const { state, revision } = await connect('status');
+  assert.equal(state, 'configured');
+  await assert.rejects(connect('save', { revision, readKey }), { code: 'connect_configured' });
+  assert.equal(await readFile(path, 'utf8'), operator);
+  const other = await scratch(t);
+  await symlink(path, join(other, 'service.env'));
+  await assert.rejects(client(createConnectRoute({ project, env: {}, docker: fixture.docker }), other)('status'),
+    { code: 'connect_private_settings' });
+});
+
+test('saves a first read-only connection without mutating the active process settings', async t => {
+  const port = await listener(t, (request, response) => {
+    const data = request.url === '/api/v1/discover' ? { scopes: readScopes } : [];
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
+  });
+  const fixture = fakeDocker(port);
+  const directory = await scratch(t);
+  const env = {};
+  const connect = client(createConnectRoute({ project, env, docker: fixture.docker }), directory);
+  const { revision } = await connect('status');
+  assert.deepEqual(await connect('save', { revision, readKey }), { state: 'restart_required', restartRequired: true });
+  const path = join(directory, 'service.env');
+  assert.equal((await stat(path)).mode & 0o7777, 0o600);
+  const text = await readFile(path, 'utf8');
+  assert.match(text, /HUB_N8N_API_KEY=/);
+  assert.doesNotMatch(text, /HUB_AUTHOR_N8N|HUB_N8N_MCP|HUB_N8N_CONTROLS|HUB_N8N_SCHEDULE_VERSION/);
+  assert.deepEqual(env, {});
+  assert.equal((await connect('status')).state, 'restart_required');
+});
+
+test('attests the exact schedule digest and preserves operator schedule settings', async t => {
+  const port = await listener(t, (request, response) => {
+    const data = request.url === '/api/v1/discover' ? { scopes: readScopes } : [];
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
+  });
+  const fixture = fakeDocker(port);
+  const digest = 'sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
+  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.49.8@${digest}`;
+  fixture.config.container.Image = 'disposable-image-id';
+  fixture.config.image = { Id: 'disposable-image-id', RepoDigests: [`docker.n8n.io/n8nio/n8n@${digest}`] };
+  const schedule = 'HUB_N8N_SCHEDULE_VERSION';
+  for (const [settings, env, expected] of [
+    ['', {}, `${schedule}=2.49.8\n`],
+    [`${schedule}=operator-set\n`, {}, `${schedule}=operator-set\n`],
+    [`${schedule}=\n`, {}, `${schedule}=\n`],
+    ['', { [schedule]: 'operator-env' }, undefined],
+  ]) {
+    const directory = await scratch(t);
+    const path = join(directory, 'service.env');
+    await writeFile(path, settings, { mode: 0o600 });
+    const connect = client(createConnectRoute({ project, env, docker: fixture.docker }), directory);
+    const { revision } = await connect('status');
+    await connect('save', { revision, readKey });
+    const actual = (await readFile(path, 'utf8')).match(/^HUB_N8N_SCHEDULE_VERSION=.*\n/m)?.[0];
+    assert.equal(actual, expected);
+  }
+  fixture.config.image.RepoDigests = [];
+  const directory = await scratch(t);
+  const connect = client(createConnectRoute({ project, env: {}, docker: fixture.docker }), directory);
+  const { revision } = await connect('status');
+  await connect('save', { revision, readKey });
+  assert.doesNotMatch(await readFile(join(directory, 'service.env'), 'utf8'), /HUB_N8N_SCHEDULE_VERSION/);
+});

@@ -99,10 +99,11 @@ function json(text) {
   try { return JSON.parse(text); } catch { throw fault('N8N_RESPONSE', 'n8n returned invalid JSON.'); }
 }
 
-export async function api(config, path, { method, body } = {}) {
+export async function api(config, path, { method, body, idempotencyKey } = {}) {
   if (!config.apiKey) throw fault('N8N_API_KEY', 'Configure an n8n Public API key.');
   const { data } = await request(config, `/api/v1${path}`, {
-    method, body, headers: { Accept: 'application/json', 'X-N8N-API-KEY': config.apiKey },
+    method, body, headers: { Accept: 'application/json', 'X-N8N-API-KEY': config.apiKey,
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
   });
   return json(data);
 }

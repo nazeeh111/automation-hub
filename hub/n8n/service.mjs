@@ -1,13 +1,17 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { api, configuration, fault, installedAPI, mcpTool, mcpTools, withMCP } from './client.mjs';
+import { openObservationCache } from './cache.mjs';
 import { CommandBook, commandIntent } from './commands.mjs';
-import { execution, graph, id, redact, result, schedules, version, workflow } from './projection.mjs';
+import { activeRunStatuses, execution, executionGraph, graph, id, redact, result, schedules, version, workflow } from './projection.mjs';
 import { upcoming } from './schedule.mjs';
 
 const POLL_MS = 15_000;
+const MAX_BACKOFF_MS = 120_000;
+const RATE_LIMIT_BACKOFF_MS = 60_000;
 const MCP_CHECK_MS = 60_000;
 const LIMIT = 100;
+const RUN_METADATA_LIMIT = 4;
 const services = new Map();
 const observed = () => new Date().toISOString();
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -16,6 +20,10 @@ const runPath = executionId => `/executions/${executionId}`;
 const queryPath = (path, query) => `${path}?${new URLSearchParams(query)}`;
 const manualTrigger = 'n8n-nodes-base.manualTrigger';
 const scheduleTrigger = 'n8n-nodes-base.scheduleTrigger';
+const runSources = [...activeRunStatuses, 'recent'];
+const runCacheKey = 'run-observations:v1';
+const runKey = run => `${run.workflowId}:${run.id}`;
+const terminalRunStatuses = new Set(['success', 'error', 'crashed', 'canceled']);
 
 async function pages(config, path, query, maxPages) {
   const data = [];
@@ -23,7 +31,8 @@ async function pages(config, path, query, maxPages) {
   let cursor;
   for (let page = 0; page < maxPages; page++) {
     const response = await api(config, queryPath(path, { ...query, limit: String(LIMIT), ...(cursor ? { cursor } : {}) }));
-    if (!Array.isArray(response?.data) || (response.nextCursor != null && (typeof response.nextCursor !== 'string' || response.nextCursor.length > 8192))) {
+    if (!Array.isArray(response?.data) || response.data.length > LIMIT ||
+        (response.nextCursor != null && (typeof response.nextCursor !== 'string' || response.nextCursor.length > 8192))) {
       throw fault('N8N_RESPONSE', 'n8n did not return a valid paginated collection.');
     }
     data.push(...response.data);
@@ -43,29 +52,86 @@ const cap = (state, list, source = null) => ({ state, [list]: [], source });
 const unavailable = list => cap('unavailable', list);
 const canRetry = status => ['error', 'crashed', 'canceled'].includes(status);
 const canStop = status => ['running', 'waiting', 'new', 'queued'].includes(status);
+const noControls = record => record ? { ...record, controls: [] } : record;
+const cachedReadErrors = new Set(['N8N_API_KEY', 'N8N_UNAVAILABLE', 'N8N_AUTH', 'N8N_LIMIT', 'N8N_RATE_LIMIT', 'N8N_REDIRECT', 'N8N_REMOTE', 'N8N_RESPONSE']);
+
+function detailObservation(saved, key, observedAt = null) {
+  if (observedAt) return { observationState: 'observed', observedAt };
+  const previous = saved?.observations?.[key];
+  const retainedAt = previous ? previous.observedAt
+    : saved && (key === 'graph' ? saved.graph : saved.coverage?.[key] === 'complete' || saved.coverage?.[key] === 'partial')
+      ? saved.observedAt : null;
+  return { observationState: retainedAt ? 'offline' : 'unavailable', observedAt: retainedAt };
+}
+
+function mergeDetailCollection(saved, key, sample, idField) {
+  const observation = detailObservation(saved, key, sample?.observedAt);
+  const data = (sample?.data ?? []).map(row => ({ ...row, ...observation }));
+  if (sample?.coverage !== 'complete') {
+    const seen = new Set(data.map(row => row[idField]));
+    const retained = detailObservation(saved, key);
+    for (const row of saved?.[key] ?? []) {
+      if (data.length >= LIMIT * 4) break;
+      if (!seen.has(row[idField])) {
+        data.push({ ...(key === 'executions' ? noControls(row) : row), observationState: 'offline',
+          observedAt: row.observedAt ?? retained.observedAt });
+      }
+    }
+  }
+  return { data, observation, coverage: sample?.coverage ?? 'unavailable' };
+}
+
+async function detailCollection(read, project) {
+  try {
+    const sample = await read;
+    return sample && { ...sample, data: sample.data.map(project), observedAt: observed() };
+  } catch {
+    return null;
+  }
+}
 
 class Provider {
   constructor(config, configurationError, directory) {
     this.config = config;
     this.directory = directory;
+    this.cache = openObservationCache(directory, config);
+    const saved = this.cache?.get('inventory');
     this.connection = { state: configurationError ? 'unavailable' : config?.apiKey ? 'connecting' : 'unconfigured',
       baseUrl: config?.baseUrl ?? null, instanceId: config?.instanceId ?? null,
       reason: configurationError ?? (config && !config.apiKey ? 'N8N_API_KEY' : null) };
     this.capabilities = { api: cap(config?.apiKey ? 'unverified' : 'unconfigured', 'operations'),
       mcp: cap(config?.mcpToken ? 'unverified' : 'unconfigured', 'tools') };
-    this.workflows = new Map();
-    this.runs = new Map();
+    this.workflows = new Map(saved?.workflows.map(workflow => [workflow.id,
+      { ...workflow, url: `${config.baseUrl}/workflow/${workflow.id}` }]));
+    this.runs = new Map(saved?.workflows.filter(row => row.latestExecution).map(row => [row.latestExecution.id, row.latestExecution]));
+    const savedRuns = this.cache?.get(runCacheKey);
+    this.runSources = new Map(runSources.map(name => [name, {
+      ...(savedRuns?.[name] ?? { runs: [], observedAt: null, coverage: 'unavailable' }),
+      reason: this.connection.reason,
+      observationState: savedRuns?.[name] ? 'offline' : 'unavailable',
+    }]));
+    this.terminalObservations = new Map();
+    if (this.supersedeActiveRuns(this.runSources.get('recent'))) this.persistRunObservations();
+    this.runMetadata = new Map();
+    for (const { runs } of this.runSources.values()) {
+      for (const run of runs) {
+        if (run.createdAt || run.versionId) this.rememberRunMetadata(run);
+      }
+    }
+    this.sourceRetries = new Map();
+    this.workflowReads = new Map();
     this.scheduleIds = [];
     this.actions = new Set();
-    this.coverage = { workflows: 'unavailable', executions: 'unavailable' };
-    this.observedAt = null;
+    this.coverage = saved?.coverage ?? { workflows: 'unavailable', executions: 'unavailable' };
+    this.observedAt = saved?.observedAt ?? null;
   }
 
   snapshot() {
     const workflows = [...this.workflows.values()].map(item => this.connection.state === 'ready'
-      ? item : { ...item, controls: [], latestExecutionState: 'unavailable' });
+      ? item : { ...noControls(item), latestExecution: noControls(item.latestExecution), latestExecutionState: 'unavailable' });
     return { connection: this.connection, capabilities: this.capabilities, workflows,
-      coverage: this.coverage, observedAt: this.observedAt };
+      coverage: this.coverage, observedAt: this.observedAt,
+      observationState: this.connection.state === 'ready' ? 'observed' : this.observedAt ? 'offline' : 'unavailable' };
   }
 
   async mcpCapabilities() {
@@ -128,7 +194,7 @@ class Provider {
   checkedRun(raw, workflowId, executionId) {
     const value = execution(raw);
     if (value.id !== executionId || value.workflowId !== workflowId) {
-      throw fault('N8N_NOT_FOUND', 'The execution does not belong to this n8n workflow.', 404);
+      throw fault('N8N_IDENTITY', 'The execution does not belong to this n8n workflow.', 404);
     }
     return this.withRunControls(value);
   }
@@ -146,16 +212,196 @@ class Provider {
     return this.refreshing;
   }
 
-  async readSnapshot() {
-    const checks = Promise.all([
-      installedAPI(this.config).catch(() => unavailable('operations')),
-      this.mcpCapabilities(),
-      pages(this.config, '/executions', { includeData: 'false' }, 5).catch(() => null),
-      pages(this.config, '/workflows', { excludePinnedData: 'true' }, 20),
-    ]);
+  retryAfter(source, error) {
+    const previous = this.sourceRetries.get(source);
+    const rateLimited = error.code === 'N8N_RATE_LIMIT';
+    const minimum = rateLimited ? RATE_LIMIT_BACKOFF_MS : POLL_MS;
+    const delay = Math.min(Math.max((previous?.delay ?? 0) * 2, minimum), MAX_BACKOFF_MS);
+    const until = Date.now() + delay;
+    this.sourceRetries.set(source, { delay, until });
+    if (rateLimited) this.rateLimitedUntil = Math.max(this.rateLimitedUntil ?? 0, until);
+  }
+
+  canPoll(source) {
+    return Date.now() >= Math.max(this.rateLimitedUntil ?? 0, this.sourceRetries.get(source)?.until ?? 0);
+  }
+
+  async pollRunSource(name) {
+    if (!this.canPoll(name)) {
+      if (this.rateLimitedUntil > Date.now() && this.runSources.get(name).observationState === 'observed') {
+        this.retainRunSource(name, 'N8N_RATE_LIMIT');
+      }
+      return null;
+    }
     try {
-      const [installed, mcp, executions, list] = await checks;
-      if (this.closed) return this.snapshot();
+      const recent = name === 'recent';
+      const collection = await pages(this.config, '/executions',
+        { includeData: 'false', ...(!recent && { status: name }) }, recent ? 5 : 2);
+      const matches = recent ? collection.data : collection.data.filter(row =>
+        row?.status === name || (name === 'new' && row?.status === 'queued'));
+      const mismatched = matches.length !== collection.data.length;
+      const runs = matches.map(execution);
+      this.sourceRetries.delete(name);
+      return { runs, observationState: 'observed', observedAt: observed(),
+        coverage: mismatched ? 'partial' : collection.coverage, reason: mismatched ? 'N8N_STATUS_FILTER' : null };
+    } catch (error) {
+      this.retryAfter(name, error);
+      this.retainRunSource(name, error.code ?? 'N8N_UNAVAILABLE');
+      return null;
+    }
+  }
+
+  retainRunSource(name, reason) {
+    const previous = this.runSources.get(name);
+    this.runSources.set(name, { ...previous, observationState: previous.observedAt ? 'offline' : 'unavailable', reason });
+  }
+
+  rememberRunMetadata(run, retryAt = 0) {
+    const key = runKey(run);
+    const previous = this.runMetadata.get(key);
+    this.runMetadata.delete(key);
+    this.runMetadata.set(key, { createdAt: run.createdAt ?? previous?.createdAt ?? null,
+      versionId: run.versionId ?? previous?.versionId ?? null, status: run.status, retryAt });
+    while (this.runMetadata.size > 2000) this.runMetadata.delete(this.runMetadata.keys().next().value);
+  }
+
+  async readRunMetadata(samples) {
+    if (!this.canPoll('runMetadata')) return;
+    const candidates = new Map();
+    const now = Date.now();
+    for (const group of [samples.slice(0, -1), samples.slice(-1)]) {
+      let added = 0;
+      for (const run of group.flatMap(sample => sample?.runs ?? [])) {
+        const key = runKey(run);
+        const metadata = this.runMetadata.get(key);
+        if (candidates.has(key) || ((run.createdAt || metadata?.createdAt) && (run.versionId || metadata?.versionId)) ||
+            (metadata?.status === run.status && metadata.retryAt > now)) continue;
+        candidates.set(key, run);
+        if (++added === RUN_METADATA_LIMIT) break;
+      }
+    }
+    const errors = await Promise.all([...candidates.values()].map(async run => {
+      try {
+        const raw = await api(this.config, `${runPath(run.id)}?includeData=false`);
+        const detail = this.checkedRun(raw, run.workflowId, run.id);
+        this.rememberRunMetadata({ ...detail, status: run.status }, now + MAX_BACKOFF_MS);
+        return null;
+      } catch (error) {
+        this.rememberRunMetadata(run, now + MAX_BACKOFF_MS);
+        return error;
+      }
+    }));
+    const retry = errors.find(error => error?.code === 'N8N_RATE_LIMIT') ??
+      errors.find(error => error && error.status !== 404);
+    if (retry) this.retryAfter('runMetadata', retry);
+    else if (candidates.size) this.sourceRetries.delete('runMetadata');
+  }
+
+  saveRunObservations(samples) {
+    if (!samples.some(Boolean)) return;
+    for (const [index, sample] of samples.entries()) {
+      if (!sample) continue;
+      const runs = sample.runs.map(run => {
+        const metadata = this.runMetadata.get(runKey(run));
+        return { ...this.withRunControls(run), workflowName: this.workflows.get(run.workflowId)?.name ?? null,
+          createdAt: run.createdAt ?? metadata?.createdAt ?? null, versionId: run.versionId ?? metadata?.versionId ?? null };
+      });
+      this.runSources.set(runSources[index], { ...sample, runs });
+    }
+    this.supersedeActiveRuns(samples.at(-1) ? this.runSources.get('recent') : null);
+    this.persistRunObservations();
+  }
+
+  supersedeActiveRuns(observation) {
+    if (observation?.observedAt) {
+      for (const run of observation.runs) {
+        if (!terminalRunStatuses.has(run.status)) continue;
+        const key = runKey(run);
+        if ((this.terminalObservations.get(key) ?? '') >= observation.observedAt) continue;
+        this.terminalObservations.delete(key);
+        this.terminalObservations.set(key, observation.observedAt);
+      }
+      while (this.terminalObservations.size > 2000) this.terminalObservations.delete(this.terminalObservations.keys().next().value);
+    }
+    if (!this.terminalObservations.size) return false;
+    let changed = false;
+    for (const name of activeRunStatuses) {
+      const sample = this.runSources.get(name);
+      if (!sample.observedAt) continue;
+      const runs = sample.runs.filter(run => (this.terminalObservations.get(runKey(run)) ?? '') < sample.observedAt);
+      if (runs.length !== sample.runs.length) {
+        this.runSources.set(name, { ...sample, runs });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  persistRunObservations() {
+    const retained = [...this.runSources].filter(([, sample]) => sample.observedAt);
+    this.cache?.set(runCacheKey, Object.fromEntries(retained));
+  }
+
+  async runList(query = new URLSearchParams()) {
+    const state = query.get('state') ?? 'active';
+    const limitValue = query.get('limit') ?? '50';
+    const limit = Number(limitValue);
+    if (!['active', 'recent'].includes(state) || !/^[1-9]\d{0,2}$/.test(limitValue) || limit > 200) {
+      throw fault('N8N_RUN_QUERY', 'Choose active or recent runs and a limit from 1 to 200.', 400);
+    }
+    const names = state === 'active' ? activeRunStatuses : ['recent'];
+    if (this.refreshing && !names.some(name => this.runSources.get(name).observedAt)) await this.refreshing;
+    const sources = Object.fromEntries(names.map(name => {
+      const { runs, ...source } = this.runSources.get(name);
+      return [name, source];
+    }));
+    const observations = Object.values(sources);
+    const fresh = observations.some(source => source.observationState === 'observed');
+    const observedAt = observations.map(source => source.observedAt).filter(Boolean).sort().at(-1) ?? null;
+    const order = (a, b) => Number(b.observationState === 'observed') - Number(a.observationState === 'observed') ||
+      b.observedAt.localeCompare(a.observedAt);
+    const unique = new Map();
+    for (const name of names) {
+      const sample = this.runSources.get(name);
+      for (const run of sample.runs) {
+        const row = { ...(sample.observationState === 'observed' && this.connection.state === 'ready' ? run : noControls(run)),
+          observationState: sample.observationState, observedAt: sample.observedAt };
+        if (!unique.has(run.id) || order(row, unique.get(run.id)) < 0) unique.set(run.id, row);
+      }
+    }
+    const runs = [...unique.values()].sort((a, b) => {
+      // Within a freshness class, prefer native creation/start times and then IDs.
+      const aTime = a.createdAt ?? a.startedAt ?? '';
+      const bTime = b.createdAt ?? b.startedAt ?? '';
+      return Number(b.observationState === 'observed') - Number(a.observationState === 'observed') ||
+        bTime.localeCompare(aTime) || b.id.localeCompare(a.id, 'en', { numeric: true });
+    });
+    const truncated = runs.length > limit;
+    const complete = !truncated && observations.every(source => source.observationState === 'observed' && source.coverage === 'complete');
+    return { state, runs: runs.slice(0, limit), observationState: fresh ? 'observed' : observedAt ? 'offline' : 'unavailable',
+      observedAt, coverage: complete ? 'complete' : fresh ? 'partial' : 'unavailable', truncated, sources,
+      instanceId: this.config?.instanceId ?? null };
+  }
+
+  async readSnapshot() {
+    const readInventory = this.canPoll('inventory');
+    const samplesPromise = Promise.all(runSources.map(name => this.pollRunSource(name)));
+    const [installed, mcp, samples, list] = await Promise.all([
+      readInventory ? installedAPI(this.config).catch(() => unavailable('operations')) : this.capabilities.api,
+      readInventory ? this.mcpCapabilities() : null,
+      samplesPromise,
+      readInventory ? pages(this.config, '/workflows', { excludePinnedData: 'true' }, 20).catch(error => ({ error })) : null,
+    ]);
+    if (this.closed) return this.snapshot();
+    await this.readRunMetadata(samples);
+    if (this.closed) return this.snapshot();
+    try {
+      if (!list) return this.snapshot();
+      if (list.error) {
+        this.retryAfter('inventory', list.error);
+        throw list.error;
+      }
+      this.sourceRetries.delete('inventory');
       this.capabilities = { api: installed, mcp: mcp.capabilities };
       this.mcpRunnable = mcp.runnable;
       this.mcpEligible = mcp.eligible;
@@ -163,7 +409,8 @@ class Provider {
       this.connection = { ...this.connection, state: 'ready', reason: null };
       const oldWorkflows = this.workflows;
       const oldRuns = this.runs;
-      const runs = executions?.data.map(raw => this.withRunControls(execution(raw))) ?? [];
+      const executions = samples.at(-1);
+      const runs = executions?.runs.map(run => this.withRunControls(run)) ?? [];
       const latestByWorkflow = new Map();
       for (const run of runs) if (!latestByWorkflow.has(run.workflowId)) latestByWorkflow.set(run.workflowId, run);
       const workflows = new Map(list.data.map(raw => {
@@ -187,6 +434,7 @@ class Provider {
         .map(raw => raw.id);
       this.coverage = { workflows: list.coverage, executions: executions?.coverage ?? 'unavailable' };
       this.observedAt = observed();
+      this.cache?.set('inventory', { workflows: [...workflows.values()], coverage: this.coverage, observedAt: this.observedAt });
       if (previousConnection !== 'ready') this.emit({ key: `connection:ready:${this.observedAt}`, type: 'connection', status: 'available' });
       for (const [workflowId, value] of workflows) {
         const before = oldWorkflows.get(workflowId);
@@ -200,7 +448,8 @@ class Provider {
           if (!workflows.has(workflowId)) this.emit({ key: `workflow:${workflowId}:missing:${this.observedAt}`, type: 'workflow', status: 'offline', workflowId });
         }
       }
-      for (const run of runs) {
+      const currentRuns = new Map(samples.flatMap(sample => sample?.runs ?? []).map(run => [run.id, run]));
+      for (const run of currentRuns.values()) {
         if (!workflows.has(run.workflowId)) continue;
         const before = oldRuns.get(run.id);
         if (!before || runFingerprint(before) !== runFingerprint(run)) {
@@ -215,8 +464,12 @@ class Provider {
       if (!this.closed) {
         const firstFailure = this.connection.state !== 'unavailable';
         this.connection = { ...this.connection, state: 'unavailable', reason: error.code ?? 'N8N_UNAVAILABLE' };
+        this.capabilities = { api: unavailable('operations'),
+          mcp: this.config.mcpToken ? unavailable('tools') : cap('unconfigured', 'tools') };
         if (firstFailure) this.emit({ key: `connection:unavailable:${observed()}`, type: 'connection', status: 'offline' });
       }
+    } finally {
+      this.saveRunObservations(samples);
     }
     return this.snapshot();
   }
@@ -225,13 +478,52 @@ class Provider {
     if (!this.config?.apiKey) throw fault('N8N_API_KEY', 'Configure an n8n Public API key.');
   }
 
+  async projectRecord(key, read, workflowId) {
+    try {
+      if (this.rateLimitedUntil > Date.now()) throw fault('N8N_RATE_LIMIT', 'n8n observation is temporarily rate limited.', 429);
+      const value = await read(key.startsWith('workflow:') ? this.cache?.get(key) : null);
+      this.sourceRetries.delete('detail');
+      const fresh = { ...value, observedAt: value.observedAt ?? observed(), observationState: 'observed' };
+      this.cache?.set(key, fresh);
+      return fresh;
+    } catch (error) {
+      if (error.code === 'N8N_RATE_LIMIT' && this.canPoll('detail')) this.retryAfter('detail', error);
+      if (error.code === 'N8N_NOT_FOUND') this.cache?.remove(key);
+      const saved = cachedReadErrors.has(error.code) && this.cache?.get(key);
+      if (!saved) throw error;
+      const stale = { ...saved, observationState: 'offline' };
+      if (stale.workflow) {
+        stale.workflow = { ...noControls(stale.workflow), url: `${this.config.baseUrl}/workflow/${workflowId}`,
+          latestExecution: noControls(stale.workflow.latestExecution), latestExecutionState: 'unavailable' };
+        const executions = mergeDetailCollection(saved, 'executions', null, 'id');
+        const versions = mergeDetailCollection(saved, 'versions', null, 'versionId');
+        stale.executions = executions.data;
+        stale.versions = versions.data;
+        stale.coverage = { executions: executions.coverage, versions: versions.coverage };
+        stale.observations = { graph: detailObservation(saved, 'graph'), executions: executions.observation, versions: versions.observation };
+      }
+      if (stale.execution) {
+        stale.execution = noControls(stale.execution);
+        stale.url = `${this.config.baseUrl}/workflow/${workflowId}/executions/${stale.execution.id}`;
+        stale.graphSource ??= stale.graph ? 'execution' : 'unavailable';
+        if (stale.result && !stale.result.evidenceState) {
+          stale.result = { ...stale.result, evidenceState: 'unavailable', evidenceReason: 'not_saved', edges: [],
+            nodes: stale.result.nodes.map(node => ({ ...node, nodeId: null, startTime: null, executionTime: null, attempts: [] })) };
+        }
+      }
+      if (stale.schedules) stale.schedules = { ...stale.schedules,
+        upcoming: { state: 'unavailable', reason: 'offline', entries: [] } };
+      return stale;
+    }
+  }
+
   rawWorkflow(workflowId) {
     return api(this.config, `${workflowPath(workflowId)}?excludePinnedData=true`).then(raw => this.checkedWorkflow(raw, workflowId));
   }
 
   async versions(workflowId) {
     if (!this.apiOperation('getWorkflowHistory') && this.capabilities.api.state === 'ready') return null;
-    return pages(this.config, `${workflowPath(workflowId)}/history`, {}, 2).catch(() => null);
+    return pages(this.config, `${workflowPath(workflowId)}/history`, {}, 2);
   }
 
   async rawVersion(workflowId, versionId) {
@@ -260,22 +552,45 @@ class Provider {
     return schedules(definition, { active, versionId, timezoneFallback: definition === raw ? this.config.timezone : null });
   }
 
-  async detail(workflowId) {
+  workflowDetail(workflowId) {
+    if (!this.workflowReads.has(workflowId)) {
+      this.workflowReads.set(workflowId, this.projectRecord(`workflow:${workflowId}`, saved => this.detail(workflowId, saved), workflowId)
+        .finally(() => this.workflowReads.delete(workflowId)));
+    }
+    return this.workflowReads.get(workflowId);
+  }
+
+  async detail(workflowId, saved) {
     this.requireAPI();
-    const [raw, executions, versions] = await Promise.all([
-      this.rawWorkflow(workflowId),
-      pages(this.config, '/executions', { workflowId, includeData: 'false' }, 2).catch(() => null),
-      this.versions(workflowId),
+    const [definition, executionSample, versionSample] = await Promise.all([
+      this.rawWorkflow(workflowId).then(raw => ({ raw, observedAt: observed() }), error => ({ error })),
+      detailCollection(pages(this.config, '/executions', { workflowId, includeData: 'false' }, 2),
+        raw => this.checkedRun(raw, workflowId, execution(raw).id)),
+      detailCollection(this.versions(workflowId), row => version(row, workflowId)),
     ]);
-    const value = this.withWorkflowControls(workflow(raw, this.config), raw, inputless(raw).length > 0);
-    const runs = (executions?.data ?? []).map(rawRun => this.checkedRun(rawRun, workflowId, execution(rawRun).id));
-    value.latestExecution = runs[0] ?? null;
-    value.latestExecutionState = runs.length ? 'observed' : executions?.coverage === 'complete' ? 'absent' : executions?.coverage ?? 'unavailable';
-    const projected = await this.n8nSchedules(raw, value);
-    projected.upcoming = this.projectSchedule(projected, value);
-    return { workflow: value, graph: graph(raw), schedules: projected, executions: runs,
-      versions: (versions?.data ?? []).map(row => version(row, workflowId)), observedAt: observed(),
-      coverage: { executions: executions?.coverage ?? 'unavailable', versions: versions?.coverage ?? 'unavailable' } };
+    if (definition.error && (!saved?.workflow || !cachedReadErrors.has(definition.error.code) || (!executionSample && !versionSample))) {
+      throw definition.error;
+    }
+    if (executionSample && this.supersedeActiveRuns({ runs: executionSample.data, observedAt: executionSample.observedAt })) {
+      this.persistRunObservations();
+    }
+    const { raw } = definition;
+    const value = raw ? this.withWorkflowControls(workflow(raw, this.config), raw, inputless(raw).length > 0)
+      : { ...noControls(saved.workflow), url: `${this.config.baseUrl}/workflow/${workflowId}` };
+    const executions = mergeDetailCollection(saved, 'executions', executionSample, 'id');
+    const versions = mergeDetailCollection(saved, 'versions', versionSample, 'versionId');
+    value.latestExecution = executions.data[0] ?? null;
+    value.latestExecutionState = value.latestExecution?.observationState === 'observed' ? 'observed'
+      : executions.coverage === 'complete' ? 'absent' : executions.coverage;
+    const snapshot = graph(raw);
+    const projected = raw ? await this.n8nSchedules(raw, value) : { ...saved.schedules };
+    projected.upcoming = raw ? this.projectSchedule(projected, value) : { state: 'unavailable', reason: 'offline', entries: [] };
+    return { workflow: value, graph: snapshot ?? saved?.graph ?? null, schedules: projected,
+      executions: executions.data, versions: versions.data,
+      observedAt: [definition.observedAt, executionSample?.observedAt, versionSample?.observedAt].filter(Boolean).sort().at(-1),
+      observations: { graph: detailObservation(saved, 'graph', snapshot ? definition.observedAt : null),
+        executions: executions.observation, versions: versions.observation },
+      coverage: { executions: executions.coverage, versions: versions.coverage } };
   }
 
   async versionDetail(workflowId, versionId) {
@@ -288,11 +603,20 @@ class Provider {
   async runDetail(workflowId, executionId) {
     this.requireAPI();
     const path = runPath(executionId);
+    let evidenceReason;
     const raw = await api(this.config, `${path}?includeData=true`).catch(error => {
-      if (['N8N_LIMIT', 'N8N_AUTH', 'N8N_RESPONSE'].includes(error.code)) return api(this.config, `${path}?includeData=false`);
-      throw error;
+      evidenceReason = { N8N_LIMIT: 'size_limit', N8N_AUTH: 'access_denied', N8N_RESPONSE: 'invalid_data' }[error.code];
+      if (!evidenceReason) throw error;
+      return api(this.config, `${path}?includeData=false`);
     });
-    return { execution: this.checkedRun(raw, workflowId, executionId), result: result(raw), graph: graph(raw.workflowData),
+    const run = this.checkedRun(raw, workflowId, executionId);
+    const observedAt = observed();
+    if (this.supersedeActiveRuns({ runs: [run], observedAt })) this.persistRunObservations();
+    this.rememberRunMetadata(run);
+    const snapshot = executionGraph(raw);
+    const evidence = result(raw);
+    if (evidenceReason && evidence.evidenceState === 'unavailable') evidence.evidenceReason = evidenceReason;
+    return { execution: run, result: evidence, graph: snapshot, graphSource: snapshot ? 'execution' : 'unavailable', observedAt,
       url: `${this.config.baseUrl}/workflow/${workflowId}/executions/${executionId}` };
   }
 
@@ -360,7 +684,9 @@ class Provider {
         if (action === 'retry') {
           this.checkRevision(command, current.revision);
           return await this.dispatch(command, async () => {
-            const retry = execution(await api(this.config, `${runPath(executionId)}/retry`, { method: 'POST', body: { loadWorkflow: false } }));
+            const retry = execution(await api(this.config, `${runPath(executionId)}/retry`, {
+              method: 'POST', body: { loadWorkflow: false }, idempotencyKey: command.commandId,
+            }));
             if (retry.workflowId !== workflowId || retry.id === executionId) throw fault('N8N_IDENTITY', 'n8n did not return a matching retry execution.');
             return retry.id;
           });
@@ -451,7 +777,7 @@ function inputless(row) {
     typeof node.name === 'string' && node.name.length <= 250) : [];
 }
 
-const workflowFingerprint = row => hash([row.name, row.state, row.versionId, row.activeVersionId, row.updatedAt]);
+const workflowFingerprint = row => hash([row.name, row.tags, row.state, row.versionId, row.activeVersionId, row.updatedAt]);
 const runFingerprint = row => hash([row.status, row.startedAt, row.stoppedAt, row.waitTill, row.retrySuccessId]);
 
 function service(directory) {
@@ -473,10 +799,12 @@ export function startObserver({ directory, emit }) {
   timer?.unref();
   tick();
   return async () => {
+    if (provider.closed) return;
     clearInterval(timer);
     provider.closed = true;
     await provider.refreshing;
     provider.commandBook?.close();
+    provider.cache?.close();
     if (services.get(resolve(directory)) === provider) services.delete(resolve(directory));
   };
 }
@@ -490,13 +818,16 @@ export async function n8nRoute({ method, path, body, directory, query, emit, rol
   const parts = path.split('/').slice(3);
   const [section, workflowId, child, childId, executionActions, executionAction] = parts;
   if (method === 'GET' && !parts.length) value = provider.snapshot();
+  else if (method === 'GET' && parts.length === 1 && section === 'runs') value = await provider.runList(query);
   else if (method === 'GET' && parts.length === 1 && section === 'upcoming') value = await provider.upcoming(query);
   else if (method === 'POST' && parts.length === 1 && section === 'refresh') value = await provider.refresh();
   else if (section === 'workflows' && id(workflowId)) {
-    if (method === 'GET' && parts.length === 2) value = await provider.detail(workflowId);
+    if (method === 'GET' && parts.length === 2) {
+      value = await provider.workflowDetail(workflowId);
+    }
     if (method === 'GET' && parts.length === 4 && id(childId)) {
-      if (child === 'versions') value = await provider.versionDetail(workflowId, childId);
-      if (child === 'executions') value = await provider.runDetail(workflowId, childId);
+      if (child === 'versions') value = await provider.projectRecord(`version:${workflowId}:${childId}`, () => provider.versionDetail(workflowId, childId), workflowId);
+      if (child === 'executions') value = await provider.projectRecord(`execution:${workflowId}:${childId}`, () => provider.runDetail(workflowId, childId), workflowId);
     }
     if (method === 'POST' && parts.length === 4 && child === 'actions' && ['publish', 'unpublish', 'run'].includes(childId)) {
       value = await provider.action(workflowId, null, childId, body);

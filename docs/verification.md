@@ -1,26 +1,34 @@
-# Verification
+# Verify the visualizer
 
-These checks use disposable workspaces and synthetic inputs. The Docker checks create independently named n8n instances; they do not require a production API key. Start Docker Desktop, install Node 24.14+, run `npm ci`, install Chromium with `npm run browser:install`, and make the pinned n8n image in [the engine guide](../engine/README.md) available locally.
+Run with Node 24.14+ from this repository. The browser checks use the production build and fresh local state. Docker checks create their own disposable n8n instances and synthetic credentials; do not configure them with a personal workspace.
 
-| Check | Reproduce | Evidence it checks |
-| --- | --- | --- |
-| Service, calendar, workers, backup and reporting | `HUB_STUDIO_PROOF=1 HUB_WORKER_CODEX_EXECUTABLE="$(command -v codex)" npm test` | Scoped roles, persistence, DST/series exceptions, replay, selective retry, isolation, and restored n8n credentials that can actually be decrypted. A missing optional executable is identified by the test runner. |
-| Production UI and vault handoff | `npm run build && node checks/first-use.mjs --bitwarden` | Exactly three destinations; saved shortcut and region survive reload; user-confirmed removal; a separate browser page loads the official Bitwarden vault. Omit `--bitwarden` for an offline run. |
-| Local native engine and MCP | `node checks/engine-live.mjs --opencode --worker` | Native capability discovery, operator-selected project configuration, versioned publication/readback, worker authorization and n8n volume persistence after container replacement. |
-| External changes and controls | `node checks/n8n-live.mjs` | A disposable n8n server changes independently of the UI. Compare actual workflow and execution versions, native Run/Retry/Stop controls, artifacts, errors and projected dates with the installed scheduler. |
-| Authoring and rollback | `node checks/author-proof.mjs --fixture-codex` | A deterministic model answer goes through the normal draft, diff, native test, authorization, monitor and rollback paths. The disposable n8n scheduler produces a real execution. A changed external revision blocks the stale operation. |
-| Worker handoff | `node checks/workers-n8n.mjs` | n8n runs a worker workflow with native waits and batches. The Hub records the exact answer and receipt, leaving n8n responsible for the next step. |
-| Mixed batch across restart | [`node checks/batch/run.mjs`](../checks/batch/README.md) | An actual n8n workflow, isolated browser and restarted Hub; included, failed and retained items are checked individually. |
-| Calendar in the browser | `node checks/calendar-browser.mjs` | Production FullCalendar views, search, creation, recurrence, import/export, overlays and keyboard interaction. Build first. |
-| Google sync | `node --test checks/google.test.mjs checks/calendar.test.mjs` | Controlled HTTP fixtures for PKCE, token scope, pagination, stale/missing sync tokens, ETags, offline edits, checkpoint-before-write and ambiguous remote outcomes. |
-| macOS lifetime | [Native setup and tests](../mac/README.md) | The service and the native window have independent lifetimes. Native checks require a graphical login session. |
+```sh
+npm ci
+npm run browser:install
+npm run build
+npm run test:e2e
+```
 
-### What requires an account
+For service, discovery and restore verification, start Docker Desktop and install the pinned image described in the [engine guide](../engine/README.md):
 
-- Live Codex generation uses the signed-in operator's CLI. The account used during development reported a usage limit. The deterministic model response and the offline CLI transport checks do **not** establish that a live model generated the tested draft.
-- A production n8n owner must grant the Hub and the selected MCP client access. The disposable engine proofs create their own temporary owner.
-- Google fixtures cannot establish consent for a person's private calendar. Real OAuth requires their desktop client configuration and browser approval. Bitwarden tests establish the official web handoff; only the person who unlocks the vault can verify a private item's contents and autofill.
+```sh
+npm test
+node checks/n8n-live.mjs --screenshots
+```
 
-### Screens
+| Evidence | What distinguishes a pass |
+| --- | --- |
+| External discovery | Create and edit a workflow, assign a native tag and start a run outside the Hub. The observer and built UI pick up the matching IDs without a manual refresh. |
+| Version and node evidence | Compare canvas nodes, edges, executed ID/version, result fields and CSV metadata against the same disposable n8n execution. No credentials or raw provider payloads may appear in screenshots. |
+| Offline recovery | Restart with n8n offline. Previously inspected evidence retains its timestamp and graph; the UI must not offer stale native control actions. |
+| Replay and roles | A reporter replays deduplicated events after restart; cursor and feed identity checks reject invalid checkpoints. Reporter credentials cannot read workflow data or change favorites. |
+| Verified restore | Restore to a fresh private directory or volume, then read back authenticated Hub state and verify native workflow data and credential decryption in an isolated n8n instance. |
+| macOS lifecycle | The native window opens the authenticated canvas. Close and reopen it; the observer must still have the same PID. [Native verification](../mac/README.md). |
+| Studio authoring | `node checks/author-proof.mjs --fixture-codex` drives a local model-response fixture through draft, diff, native tests, approval, publication, schedule execution, conflict detection and rollback on a disposable n8n instance. |
+| Mixed batch | [`node checks/batch/run.mjs`](../checks/batch/README.md) runs 320 synthetic inputs on Docker n8n with a Hub restart, human answers in Chromium, partial failure, selective retry and cancellation. Compare n8n's execution status with [the item receipt](../checks/batch/evidence.json). |
 
-[Passwords: empty local workspace](screenshots/passwords.png). Capture from the built application with `HUB_SCREENSHOT_DIR=docs/screenshots node checks/first-use.mjs`. No real account, vault item, calendar event or API key is shown.
+Native screenshots and graph captures use a synthetic workflow or an explicitly labeled recording. Connecting a user's live instance requires their n8n owner setup and authorization.
+
+The [sample capture and provenance](../hub/sample/README.md) include four actual n8n executions, two versions of the dispatch workflow, a held outcome and a failed ledger audit. [Light](screenshots/dispatch-light.png) · [Dark](screenshots/dispatch-dark.png). Regenerate these screenshots with `HUB_UI_SCREENSHOTS=docs/screenshots node --test checks/ui-repro.mjs` after building.
+
+Live Codex generation was not verified: the signed-in account reported a usage limit. A real CLI with a deterministic Responses fixture verifies transport and isolation; native n8n executes the test graph. This does not certify a live model answer or any production external effect.

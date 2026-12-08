@@ -4,8 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { localDockerSocket, verifiedImage } from '../author/n8n.mjs';
 
-const image = 'docker.n8n.io/n8nio/n8n:2.49.8@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
 const source = await readFile(new URL('./runtime.cjs', import.meta.url), 'utf8');
 const base = 'n8n-nodes-base.';
 const triggers = ['manualTrigger', 'scheduleTrigger', 'webhook', 'formTrigger'].map(name => base + name);
@@ -38,8 +38,12 @@ async function engine(operation, fields = {}) {
   const name = `automation-hub-studio-${randomUUID()}`;
   let response;
   let instanceId;
+  let docker;
   try {
-    const created = await run('docker', [
+    const socket = await localDockerSocket();
+    const { DOCKER_CONTEXT, DOCKER_HOST, ...env } = process.env;
+    docker = (args, options, input) => run('docker', ['--host', socket, ...args], { ...options, env }, input);
+    const created = await docker([
       'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none',
       '--read-only', '--tmpfs', '/tmp:rw,size=256m,mode=1777', '--user', '1000:1000',
       '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '160',
@@ -52,11 +56,11 @@ async function engine(operation, fields = {}) {
       '--env', 'N8N_TEMPLATES_ENABLED=false', '--env', 'N8N_BLOCK_ENV_ACCESS_IN_NODE=true',
       '--env', 'N8N_RUNNERS_ENABLED=true', '--env', 'N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=true',
       '--env', 'TZ=UTC', '--env', 'GENERIC_TIMEZONE=UTC',
-      '--entrypoint', 'node', image, '-e', source,
+      '--entrypoint', 'node', verifiedImage, '-e', source,
     ], { timeout: 15_000 });
     instanceId = created.trim();
     if (!/^[a-f0-9]{64}$/.test(instanceId)) throw new Error('Unexpected Docker container identity.');
-    const stdout = await run('docker', ['start', '--attach', '--interactive', instanceId],
+    const stdout = await docker(['start', '--attach', '--interactive', instanceId],
       { timeout: operation === 'run' ? 110_000 : 30_000 }, JSON.stringify({ operation, ...fields }));
     response = JSON.parse(stdout);
   } catch (error) {
@@ -64,7 +68,7 @@ async function engine(operation, fields = {}) {
     fail(503, 'studio_unavailable', 'Studio needs the pinned local n8n image and a working Docker engine.');
   } finally {
     // Killing the Docker client does not guarantee the container stopped.
-    await run('docker', ['rm', '-f', instanceId ?? name], { timeout: 8000 }).catch(() => {});
+    await docker?.(['rm', '-f', instanceId ?? name], { timeout: 8000 }).catch(() => {});
   }
   if (response.error) fail(422, 'native_validation_failed', response.error);
   return { ...response.result, instanceId };

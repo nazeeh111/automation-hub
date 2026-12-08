@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import ConnectN8n from '../connect/ConnectN8n.jsx';
 import Icon from './Icon.jsx';
 import WorkflowGraph from './WorkflowGraph.jsx';
+import RecordingCover from './RecordingCover.jsx';
+import BatchProgress from './BatchProgress.jsx';
 import { Empty, Failure, label, Loading, safeLink, Status, Timestamp, useResource } from './AutomationParts.jsx';
 import { automationLink } from './routes.mjs';
 
@@ -43,6 +46,14 @@ function Schedules({ schedules }) {
 function Coverage({ scope, value }) {
   if (!value || value === 'complete') return null;
   return <p className="hub-muted">{scope} coverage: {label(value)}.</p>;
+}
+
+function LastKnown({ data, error, refresh }) {
+  if (error || data?.sample || data?.observationState !== 'offline') return null;
+  return <div className="hub-auto-error" role="alert">
+    <p>n8n is unavailable. Showing the last successful observation from <Timestamp value={data.observedAt} fallback="an earlier read" />.</p>
+    <button className="hub-button" onClick={refresh}>Retry</button>
+  </div>;
 }
 
 function ActionButtons({ controls, actions, select, disabled }) {
@@ -186,31 +197,55 @@ function commandNotice(result) {
   return `Accepted by n8n${result.executionId ? ` · Execution ${result.executionId}` : ''}. Refresh to check the outcome.`;
 }
 
-function Snapshot({ api, id, item, type, close, onChanged }) {
+function SnapshotSelector({workflowId,history,value}) {
+  if(!history) return null;
+  const runs=history.executions ?? [], versions=history.versions ?? [];
+  const known=value==='current' || runs.some(run=>value===`run:${run.id}`) || versions.some(v=>value===`version:${v.versionId}`);
+  return <label className="viz-snapshot-select">Snapshot <select value={value} onChange={event=>{
+    const [type,id]=event.target.value.split(':');
+    window.location.hash=automationLink(null,{workflow:workflowId,execution:type==='run'?id:null,version:type==='version'?id:null});
+  }}>
+    <option value="current">Current workflow</option>
+    {!known && <option value={value}>{value}</option>}
+    {runs.length>0 && <optgroup label="Executions">{runs.map(run=><option key={run.id} value={`run:${run.id}`}>Run {run.id} · {label(run.status)}</option>)}</optgroup>}
+    {versions.length>0 && <optgroup label="Workflow versions">{versions.map(v=><option key={v.versionId} value={`version:${v.versionId}`}>
+      {v.versionId===history.workflow.activeVersionId?'Published':v.versionId===history.workflow.versionId?'Current draft':'Version'} · {v.versionId.slice(0,12)}</option>)}</optgroup>}
+  </select></label>;
+}
+
+function Snapshot({ api, id, item, type, close, onChanged, workflowName,history,instanceId,sample }) {
   const route = type === 'execution' ? executionRoute(id, item.id)
     : `${workflowRoute(id)}/versions/${encodeURIComponent(item.versionId)}`;
-  const { data, error, loading, refresh } = useResource(api, route);
+  const { data, error, loading, refresh } = useResource(api, route, type === 'execution' ? 5_000 : 0);
   const [operation, setOperation] = useState('');
+  const [actionItem, setActionItem] = useState(null);
   const [accepted, setAccepted] = useState('');
   const heading = useRef(null);
   const external = safeLink(data?.url);
   useEffect(() => { heading.current?.focus(); }, []);
   return <div className="hub-detail-stack">
-    <div className="hub-section-heading"><div><button className="hub-button hub-button-plain" onClick={close} disabled={Boolean(operation)}><Icon name="back" /> Back to workflow</button>
-      <h2 className="hub-detail-title" ref={heading} tabIndex={-1}>
-        {type === 'execution' ? `Execution ${item.id}` : `Version ${item.versionId}`}
-      </h2></div>
+    <div className="hub-section-heading hub-desk-heading"><div>
+      <button className="hub-button hub-button-plain" onClick={close} disabled={Boolean(operation)}><Icon name="back" /> Workflow overview</button>
+      <h1 className="hub-detail-title" ref={heading} tabIndex={-1}>{workflowName || 'Workflow snapshot'}</h1>
+      <div className="hub-evidence-meta"><span>{type === 'execution' ? `Execution ${item.id}` : `Version ${item.versionId}`}</span>
+        {data?.execution && <><Status value={data.execution.status}/><Timestamp value={data.execution.startedAt}/></>}</div></div>
       <div className="hub-actions">
-        <button className="hub-button" disabled={loading || Boolean(operation)} onClick={refresh}><Icon name="refresh" /> Refresh snapshot</button>
+        <button className="hub-button" aria-label="Refresh snapshot" disabled={loading || Boolean(operation)} onClick={refresh}><Icon name="refresh" /> Refresh</button>
         {external && <a href={external} target="_blank" rel="noreferrer" className="hub-button"><Icon name="external" /> Open in n8n</a>}
       </div>
     </div>
     {loading && !data && <Loading>Loading {type} snapshot…</Loading>}
     {error && <Failure error={error} retry={refresh} />}
+    <LastKnown data={data} error={error} refresh={refresh} />
     {accepted && <p className="hub-notice" role="status">{accepted}</p>}
     {data && <>
+      <section className="hub-evidence hub-graph-section"><div className="viz-snapshot-bar"><h2>{label(type)} graph</h2>
+        <SnapshotSelector history={history} workflowId={id} value={type==='execution'?`run:${item.id}`:`version:${item.versionId}`}/></div>
+        <WorkflowGraph graph={data.graph} results={data.result?.nodes} result={data.result} execution={data.execution}
+          versionId={type==='execution'?data.execution?.versionId:item.versionId} snapshotLabel={type==='execution'?'Execution':'Version'} />
+      </section>
+      {!sample && <BatchProgress api={api} instanceId={instanceId} workflowId={id} executionId={data.execution?.id}/>}
       {data.result && <ExecutionResult result={data.result} execution={data.execution} />}
-      <section className="hub-evidence"><h3>{label(type)} graph</h3><WorkflowGraph graph={data.graph} results={data.result?.nodes} /></section>
       {data.execution && <section className="hub-evidence">
         <h3>Execution metadata</h3>
         <div className="hub-evidence-meta"><Status value={data.execution.status} /><span>{label(data.execution.mode)} mode</span></div>
@@ -221,10 +256,13 @@ function Snapshot({ api, id, item, type, close, onChanged }) {
           {data.execution.retryOf && <div><dt>Retry of</dt><dd>{data.execution.retryOf}</dd></div>}
           {data.execution.versionId && <div><dt>Version</dt><dd><code>{data.execution.versionId}</code></dd></div>}
         </dl>
-        <ActionButtons controls={data.execution.controls} actions={['retry', 'stop']} select={setOperation}
-          disabled={Boolean(operation || error || loading)} />
+        <ActionButtons controls={data.execution.controls} actions={['retry', 'stop']} select={action => {
+          setActionItem(data.execution);
+          setOperation(action);
+        }}
+          disabled={Boolean(operation || error || loading || data.observationState === 'offline')} />
       </section>}
-      {operation && <WorkflowAction key={operation} api={api} route={route} item={data.execution} operation={operation}
+      {operation && <WorkflowAction key={operation} api={api} route={route} item={actionItem} operation={operation}
         onConflict={message => { setOperation(''); setAccepted(message); refresh(); }}
         close={() => setOperation('')} onAccepted={result => {
           setOperation('');
@@ -237,18 +275,19 @@ function Snapshot({ api, id, item, type, close, onChanged }) {
   </div>;
 }
 
-function WorkflowDetail({ api, id, executionId, close, onChanged }) {
+function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChanged, instanceId,sample }) {
   const route = workflowRoute(id);
-  const { data, loading, error, refresh } = useResource(api, route);
-  const [version, setVersion] = useState(null);
-  const snapshot = executionId ? { type: 'execution', item: { id: executionId } } : version;
+  const { data, loading, error, refresh } = useResource(api, route, executionId ? 0 : 5_000);
+  const snapshot = executionId ? { type: 'execution', item: { id: executionId } } :
+    versionId ? {type:'version',item:{versionId}} : null;
   const [operation, setOperation] = useState('');
+  const [actionItem, setActionItem] = useState(null);
   const [accepted, setAccepted] = useState('');
   const heading = useRef(null);
-  useEffect(() => { heading.current?.focus(); }, [snapshot]);
-  if (snapshot) return <Snapshot key={executionId ?? version.item.versionId} api={api} id={id} {...snapshot} close={() => {
-    if (executionId) window.location.hash = automationLink(null, { workflow: id });
-    else setVersion(null);
+  useEffect(() => { heading.current?.focus(); }, [executionId,versionId]);
+  if (snapshot) return <Snapshot key={`${snapshot.type}:${executionId ?? versionId}`} api={api} id={id} {...snapshot} history={data}
+    workflowName={workflowName} instanceId={instanceId} sample={sample} close={() => {
+    window.location.hash = automationLink(null, { workflow: id });
   }} onChanged={() => {
     refresh(); onChanged();
   }} />;
@@ -256,9 +295,10 @@ function WorkflowDetail({ api, id, executionId, close, onChanged }) {
   const external = safeLink(workflow?.url);
   const hasDraft = workflow?.activeVersionId && workflow.versionId && workflow.activeVersionId !== workflow.versionId;
   return <div className="hub-detail-stack">
-    <div className="hub-section-heading">
-      <div><button className="hub-button hub-button-plain" onClick={close} disabled={Boolean(operation)}><Icon name="back" /> Back to workflows</button>
-        <h2 className="hub-detail-title" ref={heading} tabIndex={-1}>{workflow?.name ?? 'Workflow details'}</h2>
+    <div className="hub-section-heading hub-desk-heading">
+      <div>
+        <p className="hub-record-kind"><Icon name="workflow" /> n8n workflow</p>
+        <h1 className="hub-detail-title" ref={heading} tabIndex={-1}>{workflow?.name ?? workflowName ?? 'Workflow details'}</h1>
         {workflow && <div className="hub-evidence-meta">
           <Status value={workflow.state} />
           <span>Observed <Timestamp value={data.observedAt} /></span>
@@ -266,17 +306,25 @@ function WorkflowDetail({ api, id, executionId, close, onChanged }) {
         </div>}
       </div>
       <div className="hub-actions">
-        <button className="hub-button" onClick={refresh} disabled={loading || Boolean(operation)}><Icon name="refresh" /> Refresh details</button>
-        {external && <a href={external} target="_blank" rel="noreferrer" className="hub-button"><Icon name="external" /> Open in n8n</a>}
+        {!sample && data?.observationState==='observed' && <a href={automationLink('authoring',{new:'1',workflow:id})} className="hub-button">Propose revision</a>}
+        <button className="hub-button hub-icon-button" aria-label="Refresh details" title="Refresh details"
+          onClick={refresh} disabled={loading || Boolean(operation)}><Icon name="refresh" /></button>
+        {external && <a href={external} target="_blank" rel="noreferrer" className="hub-button"><Icon name="external" /> Edit in n8n</a>}
       </div>
     </div>
     {loading && !data && <Loading>Loading workflow details…</Loading>}
     {error && <Failure error={error} retry={refresh} />}
+    <LastKnown data={data} error={error} refresh={refresh} />
     {accepted && <p className="hub-notice" role="status">{accepted}</p>}
     {workflow && <>
-      <ActionButtons controls={workflow.controls} actions={['run', 'publish', 'unpublish']} select={setOperation}
-        disabled={Boolean(operation || error || loading)} />
-      {operation && <WorkflowAction key={operation} api={api} route={route} item={workflow} operation={operation}
+      <div className="hub-workflow-actions">
+        <ActionButtons controls={workflow.controls} actions={['run', 'publish', 'unpublish']} select={action => {
+          setActionItem(workflow);
+          setOperation(action);
+        }}
+          disabled={Boolean(operation || error || loading || data.observationState === 'offline')} />
+      </div>
+      {operation && <WorkflowAction key={operation} api={api} route={route} item={actionItem} operation={operation}
         onConflict={message => { setOperation(''); setAccepted(message); refresh(); onChanged(); }}
         close={() => setOperation('')} onAccepted={result => {
           setOperation('');
@@ -284,10 +332,13 @@ function WorkflowDetail({ api, id, executionId, close, onChanged }) {
           refresh();
           onChanged();
         }} />}
-      <section className="hub-evidence"><h3>Current graph</h3><WorkflowGraph graph={data.graph} /></section>
-      <section className="hub-evidence"><h3>Schedule</h3><Schedules schedules={data.schedules} /></section>
+      <LatestExecution workflow={workflow} stale={data.observationState === 'offline'} />
+      <section className="hub-evidence hub-graph-section"><div className="viz-snapshot-bar"><h2>Current graph</h2>
+        <SnapshotSelector workflowId={id} history={data} value="current"/></div><WorkflowGraph graph={data.graph} schedules={data.schedules}/></section>
+      {!sample && <BatchProgress api={api} instanceId={instanceId} workflowId={id}/>}
+      <details className="viz-disclosure"><summary>Triggers &amp; schedule</summary><Schedules schedules={data.schedules} /></details>
       <section className="hub-evidence">
-        <h3>Execution history</h3>
+        <h2>Execution history</h2>
         <Coverage scope="Execution" value={data.coverage?.executions} />
         {data.executions.length > 0 ? <ul className="hub-object-list">
           {data.executions.map(item => <li key={item.id}>
@@ -301,12 +352,15 @@ function WorkflowDetail({ api, id, executionId, close, onChanged }) {
         </ul> : <p className="hub-muted">No executions were returned.</p>}
       </section>
       <section className="hub-evidence">
-        <h3>Version history</h3>
+        <h2>Version history</h2>
         <Coverage scope="Version history" value={data.coverage?.versions} />
         {data.versions.length > 0 ? <ul className="hub-object-list">
           {data.versions.map(item => <li key={item.versionId}>
-            <button className="hub-object-button" onClick={() => setVersion({ type: 'version', item })} disabled={Boolean(operation)}>
-              <span className="hub-object-name">{item.name || <code>{item.versionId}</code>}</span>
+            <button className="hub-object-button" onClick={() => {window.location.hash=automationLink(null,{workflow:id,version:item.versionId});}} disabled={Boolean(operation)}>
+              <span className="hub-object-name">
+                {item.name && <strong>{item.name}</strong>}
+                <code>{item.versionId}</code>
+              </span>
               <Timestamp value={item.createdAt} />
               <span>{item.versionId === workflow.activeVersionId ? 'Published' : item.versionId === workflow.versionId ? 'Current' : 'Earlier'}</span>
               <Icon name="arrow" />
@@ -318,56 +372,50 @@ function WorkflowDetail({ api, id, executionId, close, onChanged }) {
   </div>;
 }
 
-function WorkflowList({ workflows, observedAt, isCurrent }) {
-  return <div className="hub-workflow-table">
-    <div className="hub-workflow-header" aria-hidden="true"><span>Workflow</span><span>Publication</span><span>Latest execution</span></div>
-    <ul className="hub-object-list">
-      {workflows.map(workflow => <li key={workflow.id}>
-        <div className="hub-workflow-row">
-          <a className="hub-object-name" href={automationLink(null, { workflow: workflow.id })}>
-            <strong>{workflow.name}</strong>
-            {workflow.tags?.length > 0 && <small>{workflow.tags.join(' · ')}</small>}
-          </a>
-          <Status value={workflow.state} />
-          <span className="hub-workflow-execution">
-            {workflow.latestExecution ? <>
-              <a className="hub-latest-link" href={automationLink(null, { workflow: workflow.id, execution: workflow.latestExecution.id })}
-                aria-label={`Latest execution ${workflow.latestExecution.id}: ${label(workflow.latestExecution.status)}`}>
-                <Status value={workflow.latestExecution.status} /><Icon name="arrow" />
-              </a>
-              <small><Timestamp value={workflow.latestExecution.stoppedAt || workflow.latestExecution.startedAt} /></small>
-              {(!isCurrent || workflow.latestExecutionState === 'partial') && <small>Last known</small>}
-            </> : <small>{workflow.latestExecutionState === 'absent' ? 'No execution observed' : 'Execution status unavailable'}</small>}
-          </span>
-        </div>
-      </li>)}
-    </ul>
-    {observedAt && <p className="hub-snapshot-stamp">{isCurrent ? 'Observed' : 'Last successful observation'} <Timestamp value={observedAt} /></p>}
+function LatestExecution({ workflow, stale }) {
+  const execution = workflow.latestExecution;
+  return <section className="hub-run-strip" aria-label="Latest execution">
+    <div><span className="hub-record-kind"><Icon name="clock" /> {stale ? 'Last known execution' : 'Latest execution'}</span>
+      {execution ? <p><Status value={execution.status}>{execution.status === 'success' ? 'Succeeded in n8n' : label(execution.status)}</Status></p>
+        : <p>{workflow.latestExecutionState === 'absent' ? 'No execution observed' : 'Execution status unavailable'}</p>}
+    </div>
+    {execution && <div className="hub-run-strip-date">
+      <Timestamp value={execution.stoppedAt || execution.startedAt} />
+      <a href={automationLink(null, { workflow: workflow.id, execution: execution.id })}
+        aria-label={`Latest execution ${execution.id}: ${label(execution.status)}`}>
+        View run <Icon name="arrow" />
+      </a>
+    </div>}
+  </section>;
+}
+
+function ConnectWorkspace({ api, onConnected }) {
+  const [opened, setOpened] = useState(false);
+  return <div className="hub-auto-empty hub-connect-entry">
+    <h3>Connect your n8n workspace</h3>
+    <p>Set up the local editor and add a read key to see your workflows and runs here.</p>
+    <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+      <summary className="hub-button">Set up connection</summary>
+      {opened && <ConnectN8n api={api} onConnected={onConnected} />}
+    </details>
+    <p className="hub-setup-hint">Using another engine? See the private setup instructions in <code>engine/README.md</code>.</p>
   </div>;
 }
 
-export default function Workflows({ api, resource, workflowId, executionId }) {
+export default function Workflows({ api, resource, workflowId, workflowName, executionId,versionId, setupOnly,sample }) {
   const { data, loading, error, refresh } = resource;
-  const [query, setQuery] = useState('');
-  const [purpose, setPurpose] = useState('');
-  const [snapshot, setSnapshot] = useState(null);
   const [polling, setPolling] = useState(false);
   const [pollError, setPollError] = useState('');
-  const current = snapshot ?? data;
+  const current = data;
   const connection = current?.connection;
-  const workflows = current?.workflows ?? [];
-  const tags = [...new Set(workflows.flatMap(workflow => workflow.tags ?? []))].sort((left, right) => left.localeCompare(right));
-  const currentPurpose = tags.includes(purpose) ? purpose : '';
-  const term = query.trim().toLowerCase();
-  const filtered = workflows.filter(workflow => workflow.name.toLowerCase().includes(term) &&
-    (!currentPurpose || workflow.tags?.includes(currentPurpose)));
   const ready = connection?.state === 'ready';
 
   async function observe() {
     setPollError('');
     setPolling(true);
     try {
-      setSnapshot(await api('/api/n8n/refresh', { method: 'POST' }));
+      await api('/api/n8n/refresh', { method: 'POST' });
+      await refresh();
     } catch (error) {
       setPollError(error.message);
     } finally {
@@ -377,19 +425,21 @@ export default function Workflows({ api, resource, workflowId, executionId }) {
 
   return <section className="hub-auto-section" aria-label="n8n workflows">
     {workflowId ? <WorkflowDetail key={`${connection?.instanceId ?? ''}:${workflowId}`} id={workflowId} executionId={executionId} api={api}
-      close={() => { window.location.hash = automationLink(); }} onChanged={() => {
-      setSnapshot(null);
-      refresh();
-    }} /> : <>
-      <div className="hub-section-heading">
-        <div><h2>Workflow inventory</h2>
-          <p>Publication and execution are reported separately</p></div>
-        {connection?.state !== 'unconfigured' && <button className="hub-button" disabled={loading || polling} onClick={observe}>
+      workflowName={workflowName} onChanged={refresh} versionId={versionId} instanceId={connection?.instanceId} sample={sample}/> : <>
+      <header className="hub-desk-heading hub-start-heading">
+        <div>
+          <h1>{setupOnly ? 'Connection settings' : 'Workflow canvas'}</h1>
+          <p>{setupOnly ? 'Connect the local n8n engine or refresh its last observation.'
+            : 'Connect n8n to see your workflows, executions and node results here.'}</p>
+        </div>
+        {!setupOnly && <a className="hub-button hub-button-primary" href={automationLink(null,{source:'sample'})}>Explore sample run <Icon name="arrow" /></a>}
+        {setupOnly && connection?.state !== 'unconfigured' && <button className="hub-button" disabled={loading || polling} onClick={observe}>
           <Icon name="refresh" /> {polling ? 'Refreshing n8n…' : 'Refresh n8n'}
         </button>}
-      </div>
+      </header>
+      {!setupOnly && <RecordingCover api={api}/>}
       {pollError && <Failure error={pollError} retry={observe} />}
-      {error && !snapshot && <Failure error={error} retry={refresh} />}
+      {error && <Failure error={error} retry={refresh} />}
       {loading && !current && <Loading>Reading workflow inventory…</Loading>}
       {connection && <div className="hub-connection-line">
         <span className="hub-connection-name">n8n connection</span>
@@ -399,31 +449,9 @@ export default function Workflows({ api, resource, workflowId, executionId }) {
         {!ready && current.observedAt && <span>Showing the last successful observation</span>}
         {connection.reason && !ready && <span>{label(connection.reason)}</span>}
       </div>}
-      {workflows.length > 0 && <>
-        <div className="hub-list-tools">
-          <label className="hub-search"><Icon name="search" />
-            <input type="search" aria-label="Search workflows" placeholder="Search workflows" value={query} onChange={event => setQuery(event.target.value)} />
-          </label>
-          {tags.length > 0 && <label className="hub-purpose">Purpose
-            <select value={currentPurpose} onChange={event => setPurpose(event.target.value)}>
-              <option value="">All purposes</option>
-              {tags.map(tag => <option value={tag} key={tag}>{tag}</option>)}
-            </select>
-          </label>}
-          <span role="status">{filtered.length} {filtered.length === 1 ? 'workflow' : 'workflows'}{(term || currentPurpose) && ` of ${workflows.length}`}</span>
-        </div>
-        {filtered.length > 0 ? (
-          <WorkflowList workflows={filtered} observedAt={current.observedAt} isCurrent={ready} />
-        ) : <Empty title="No matching workflows" action={<button className="hub-button" onClick={() => { setQuery(''); setPurpose(''); }}>Clear filters</button>}>
-          Try a different workflow name or purpose.
-        </Empty>}
-      </>}
-      {current && workflows.length === 0 && (connection.state === 'unconfigured'
-        ? <Empty title="Connect your n8n workspace"
-          action={<a className="hub-button" href={automationLink('authoring')}>Open requests <Icon name="arrow" /></a>}>
-          Set <code>HUB_N8N_URL</code> and <code>HUB_N8N_API_KEY</code> in the Hub’s launch environment, then reopen the Hub.
-        </Empty>
-        : ready ? <Empty title="No workflows visible"
+      {current && (connection.state === 'unconfigured'
+        ? <ConnectWorkspace api={api} onConnected={receipt => { if (!receipt.restartRequired) refresh(); }} />
+        : ready ? <Empty title={current.workflows.length ? 'n8n is ready' : 'No workflows visible'}
           action={safeLink(connection.baseUrl) && <a href={safeLink(connection.baseUrl)} target="_blank" rel="noreferrer" className="hub-button"><Icon name="external" /> Open n8n</a>}>
           Create a workflow in n8n or check that the connected API key can read your workflows.
         </Empty> : <Empty title="Workflow inventory unavailable">Check the n8n connection, then refresh the inventory.</Empty>)}

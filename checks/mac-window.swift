@@ -17,16 +17,21 @@ case "test-terminate":
 case "gone":
     guard app == nil else { exit(1) }
 case "visible":
-    guard let pid = app?.processIdentifier,
-          let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-            as? [[String: Any]],
-          windows.contains(where: {
-              guard ($0[kCGWindowOwnerPID as String] as? pid_t) == pid,
-                    ($0[kCGWindowLayer as String] as? Int) == 0,
-                    let bounds = $0[kCGWindowBounds as String] as? [String: CGFloat],
-                    let width = bounds["Width"], let height = bounds["Height"] else { return false }
-              return width >= 620 && height >= 460
-          }) else { exit(1) }
+    guard let pid = app?.processIdentifier else {
+        fputs("Application is not registered with NSWorkspace.\n", stderr)
+        exit(1)
+    }
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        as? [[String: Any]] ?? []
+    let bounds = windows.compactMap { window -> [String: CGFloat]? in
+        guard (window[kCGWindowOwnerPID as String] as? pid_t) == pid,
+              (window[kCGWindowLayer as String] as? Int) == 0 else { return nil }
+        return window[kCGWindowBounds as String] as? [String: CGFloat]
+    }
+    guard bounds.contains(where: { ($0["Width"] ?? 0) >= 620 && ($0["Height"] ?? 0) >= 460 }) else {
+        fputs("Application \(pid) has no on-screen window of at least 620×460; bounds: \(bounds).\n", stderr)
+        exit(1)
+    }
 default:
     exit(2)
 }

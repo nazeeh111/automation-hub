@@ -86,6 +86,9 @@ export async function startInstance() {
       HUB_WORKER_FIXTURES: '1',
       HUB_DATA_DIR: directory,
       HUB_PORT: hubOrigin ? new URL(hubOrigin).port : '0',
+      HUB_N8N_URL: n8nOrigin,
+      HUB_N8N_API_KEY: apiKey,
+      HUB_N8N_INSTANCE_ID: name,
     });
     // The restart deliberately makes one still-queued CLI item fail closed.
     // The first CLI item already reached the real local Responses fixture.
@@ -139,11 +142,6 @@ export async function startInstance() {
     }
   }
   try {
-    const initialPid = await startHub();
-    const catalog = await worker('/catalog', { role: 'runtime' });
-    assert.equal(catalog.mode, 'fixture');
-    assert.equal(catalog.workers.find(item => item.id === 'browser.review')?.setup, 'ready',
-      'Install the repository Chromium with npm run browser:install');
     const context = await docker('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}');
     assert.ok(context.startsWith('unix://') && (!process.env.DOCKER_HOST || process.env.DOCKER_HOST.startsWith('unix://')),
       'Use a local Docker Desktop Unix socket for the macOS path proof');
@@ -164,13 +162,21 @@ export async function startInstance() {
       password: `A1!${randomBytes(24).toString('hex')}`,
     } });
     assert.ok(editorCookie, 'A disposable n8n session was issued');
-    const scopes = ['workflow:create', 'workflow:activate', 'execution:list', 'execution:read', 'credential:create'];
+    const scopes = [
+      'workflow:create', 'workflow:activate', 'workflow:list', 'workflow:read',
+      'execution:list', 'execution:read', 'credential:create',
+    ];
     const available = (await n8n('/rest/api-keys/scopes')).data.map(scope => typeof scope === 'string' ? scope : scope.name);
     assert.ok(scopes.every(scope => available.includes(scope)), 'The disposable instance exposes the required API scopes');
     apiKey = (await n8n('/rest/api-keys', { method: 'POST', body: {
       label: 'Disposable batch proof', scopes, expiresAt: Math.floor(Date.now() / 1000) + 3600,
     } })).data.rawApiKey;
     assert.ok(apiKey, 'n8n minted a disposable scoped key');
+    const initialPid = await startHub();
+    const catalog = await worker('/catalog', { role: 'runtime' });
+    assert.equal(catalog.mode, 'fixture');
+    assert.equal(catalog.workers.find(item => item.id === 'browser.review')?.setup, 'ready',
+      'Install the repository Chromium with npm run browser:install');
     return {
       hubOrigin, worker, n8n, stop, codex: Boolean(codex),
       dockerHubOrigin: `http://host.docker.internal:${new URL(hubOrigin).port}`,

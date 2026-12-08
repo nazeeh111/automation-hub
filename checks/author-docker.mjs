@@ -18,6 +18,11 @@ const label = 'com.automation-hub.author.proof-run';
 const proofId = ${JSON.stringify(proofId)};
 const { DOCKER_CONTEXT, DOCKER_HOST, ...pinnedEnv } = process.env;
 const call = (args, stdio) => spawnSync(docker, args, { stdio, env: pinnedEnv, encoding: 'utf8' });
+const command = [...args];
+if (args[0] === '--host') {
+  assert.equal(args[1], socket, 'Proof may only use the selected local socket.');
+  args.splice(0, 2);
+}
 if (args[0] === 'create') {
   const name = args[args.indexOf('--name') + 1];
   assert(/^automation-hub-studio-[a-f0-9-]+$/.test(name), 'Proof only allows new Studio test containers.');
@@ -50,7 +55,7 @@ if (args[0] === 'create') {
   const result = call(['--host', socket, ...args], 'inherit');
   process.exitCode = result.status ?? 1;
 } else {
-  const result = spawnSync(docker, args, { stdio: 'inherit' });
+  const result = spawnSync(docker, command, { stdio: 'inherit' });
   process.exitCode = result.status ?? 1;
 }
 `, { mode: 0o700 });
