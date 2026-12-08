@@ -29,6 +29,9 @@ async function readStore(file) {
   try {
     const store = JSON.parse(await readFile(file, 'utf8'));
     if (store.version !== 1) throw new Error('Unsupported calendar storage version.');
+    for (const event of store.events) {
+      event.revision ??= createHash('sha256').update(JSON.stringify(event)).digest('hex');
+    }
     return store;
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;

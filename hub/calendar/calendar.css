@@ -91,7 +91,7 @@
   border: 1px solid var(--calendar-line);
   border-radius: 8px;
   background: var(--calendar-paper);
-  box-shadow: 0 5px 16px #17232620;
+  box-shadow: 0 5px 16px #17232620; /* taste-skill-ignore: a disclosure overlays the calendar */
 }
 .hub-calendar-tool-content form { display: grid; gap: 8px; }
 .hub-calendar-tool-content li button { text-align: left; width: 100%; }
@@ -135,7 +135,7 @@
   align-items: start;
 }
 .hub-calendar-side { grid-area: side; display: grid; gap: 10px; min-width: 0; }
-.hub-calendar-views { grid-area: views; min-width: 0; }
+.hub-calendar-views { grid-area: views; min-width: 0; container-type: inline-size; }
 .hub-calendar-panel {
   min-width: 0;
   padding: 16px;
@@ -170,7 +170,8 @@
 .hub-calendar-views .fc .fc-daygrid-day.hub-calendar-selected-day,
 .hub-calendar-views .fc .fc-col-header-cell.hub-calendar-selected-day {
   background: var(--hub-accent-pale, #e5f2f4);
-  box-shadow: inset 0 0 0 2px var(--calendar-accent);
+  outline: 2px solid var(--calendar-accent);
+  outline-offset: -2px;
 }
 .hub-calendar-personal { --calendar-event-line: #1b6c80; --calendar-event-fill: #e5f2f4; --calendar-event-ink: #144f60; }
 .hub-calendar-imported { --calendar-event-line: #89591f; --calendar-event-fill: #f9f0e3; --calendar-event-ink: #6b4315; }
@@ -191,6 +192,17 @@
   background: var(--calendar-event-fill);
   font-size: .81rem;
 }
+.hub-calendar-event-summary { display: flex; align-items: baseline; gap: 4px; min-width: 0; width: 100%; }
+.hub-calendar-event-summary > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-weight: 570;
+}
+.hub-calendar-event-summary small { margin-inline-start: auto; color: inherit; font-size: 11px; }
 .hub-calendar-views .fc .fc-daygrid-event-dot { display: none; }
 .hub-calendar-views .fc .fc-daygrid-dot-event .fc-event-time { margin-inline-end: 4px; }
 .hub-calendar-views .fc .fc-event-title { font-weight: 570; }
@@ -234,7 +246,7 @@
   border-radius: 0;
   background: transparent;
   padding: 8px 12px 8px 10px;
-  box-shadow: inset 3px 0 var(--calendar-event-line);
+  border-inline-start: 3px solid var(--calendar-event-line);
   overflow-wrap: anywhere;
 }
 .hub-calendar-detail, .hub-calendar-editor { display: grid; gap: 8px; overflow-wrap: anywhere; }
@@ -261,6 +273,7 @@
 .hub-calendar textarea { resize: vertical; min-height: 64px; }
 .hub-calendar-check { display: inline-flex; align-items: center; gap: 4px; }
 .hub-calendar-overlays { gap: 10px 16px; }
+.hub-calendar-zone-caption { margin-inline-start: auto; }
 .hub-calendar-sources summary { cursor: pointer; font-weight: 600; }
 .hub-calendar-sources summary span { color: var(--secondary, #5d5f60); }
 .hub-calendar-sources form, .hub-calendar-sources h3, .hub-calendar-sources p { margin-top: 8px; }
@@ -279,6 +292,9 @@
 .hub-calendar input[aria-invalid="true"] { border-color: var(--hub-bad, #a12d3f); }
 .hub-calendar-status { color: var(--positive-copy, #246345); }
 
+@container (max-width: 850px) {
+  .hub-calendar-event-summary small { display: none; }
+}
 @media (max-width: 640px) {
   .hub-calendar-layout { grid-template-areas: "side" "views"; grid-template-columns: minmax(0, 1fr); }
   .hub-calendar-side { gap: 12px; }
@@ -293,7 +309,22 @@
   .hub-calendar .hub-calendar-segments button { padding-inline: 9px; min-height: 34px; }
   .hub-calendar-views .fc { font-size: .83rem; }
   .hub-calendar-views .fc .fc-daygrid-day-frame { min-height: 48px; }
-  .hub-calendar-views .fc .fc-daygrid-event { padding-inline: 2px; font-size: .77rem; }
+  .hub-calendar-views .fc .fc-daygrid-event { min-height: 18px; padding-inline: 4px; border-inline-start: 0; }
+  .hub-calendar-event-summary { align-items: center; min-height: 18px; }
+  .hub-calendar-event-summary::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--calendar-event-line);
+  }
+  .hub-calendar-event-summary > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  .hub-calendar-event-summary small { display: none; }
   .hub-calendar-views .fc .fc-daygrid-dot-event .fc-event-time { display: none; }
   .hub-calendar-tools { position: relative; }
   .hub-calendar-tools .hub-calendar-tool { position: static; }

@@ -23,7 +23,9 @@ try {
   const executable = join(directory, 'calendar-probe');
   await run('xcrun', ['swiftc', 'checks/calendar-native.swift', 'mac/Endpoint.swift', '-o', executable]);
   hub = await startHub({
-    directory, port: 0, modules: { calendar, n8n: { n8nRoute: () => ({ entries: [] }) } },
+    directory, port: 0, modules: { calendar, n8n: {
+      n8nRoute: ({ path }) => path === '/api/n8n/upcoming' ? { entries: [] } : undefined,
+    } },
   });
   const token = await readFile(join(directory, 'ui.token'), 'utf8');
   const day = DateTime.now().toISODate();

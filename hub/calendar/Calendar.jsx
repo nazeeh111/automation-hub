@@ -25,6 +25,13 @@ function Chevron({ direction }) {
   </svg>;
 }
 
+function closeToolOnEscape(event) {
+  if (event.key !== 'Escape' || !event.currentTarget.open) return;
+  event.preventDefault();
+  event.currentTarget.open = false;
+  event.currentTarget.querySelector('summary').focus();
+}
+
 function dayRange(day, zone) {
   const start = dateOf(day, zone);
   const end = start.plus({ days: 1 });
@@ -216,7 +223,8 @@ function EventEditor({ event, draft, day, zone, allowGoogle, busy, submitError, 
       <RepeatFields recurrence={event?.recurrence} exceptions={event?.exceptions} busy={busy} onRestore={onRestore} />}
     {submitError && <p className="hub-calendar-error" role="alert">{submitError}</p>}
     <footer>
-      <button className="hub-calendar-primary" disabled={busy}>{event?.seriesId ? 'Save occurrence' : event?.recurrence ? 'Save series' : 'Save event'}</button>
+      <button className="hub-calendar-primary" disabled={busy}>{event?.sourceId === 'google' || target === 'google'
+        ? 'Queue Google change' : event?.seriesId ? 'Save occurrence' : event?.recurrence ? 'Save series' : 'Save event'}</button>
       {event?.seriesId && <button type="button" disabled={busy} onClick={onEditSeries}>Edit entire series</button>}
       {event && <button type="button" disabled={busy} onClick={() => confirmDelete ? onDelete() : setConfirmDelete(true)}>
         {confirmDelete ? 'Confirm deletion' : event.seriesId ? 'Skip occurrence' : event.recurrence ? 'Delete series' : 'Delete event'}
@@ -375,7 +383,7 @@ function SearchEvents({ api, zone, schedules, onChoose }) {
       setSearching(false);
     }
   }
-  return <details className="hub-calendar-tool hub-calendar-search" ref={disclosure}>
+  return <details className="hub-calendar-tool hub-calendar-search" ref={disclosure} onKeyDown={closeToolOnEscape}>
     <summary>Search</summary>
     <div className="hub-calendar-tool-content">
       <form onSubmit={submit} role="search" aria-label="Search calendar events">
@@ -405,10 +413,10 @@ function SearchEvents({ api, zone, schedules, onChoose }) {
 
 export default function Calendar({ api, schedules = [] }) {
   const calendar = useRef(null);
+  const calendarSurface = useRef(null);
   const exports = useRef(new Set());
   const editorOpener = useRef(null);
   const newEventButton = useRef(null);
-  const dateTools = useRef(null);
   const [zone, setZone] = useState(deviceZone);
   const [selected, setSelected] = useState(() => todayIn(deviceZone));
   const [period, setPeriod] = useState({ title: '', view: 'dayGridMonth' });
@@ -436,6 +444,23 @@ export default function Calendar({ api, schedules = [] }) {
       urls.clear();
     };
   }, []);
+
+  useEffect(() => {
+    let width;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width === width) return;
+      width = entry.contentRect.width;
+      calendar.current?.getApi().updateSize();
+    });
+    observer.observe(calendarSurface.current);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!period.view.startsWith('timeGrid')) return;
+    const frame = requestAnimationFrame(() => calendar.current?.getApi().scrollToTime('08:00:00'));
+    return () => cancelAnimationFrame(frame);
+  }, [period.view]);
 
   useEffect(() => {
     if (!query) return;
@@ -626,7 +651,8 @@ export default function Calendar({ api, schedules = [] }) {
   }, [data, query, overlay, schedules]);
   const calendarEvents = useMemo(() => events.map(event => ({
     id: event.id, title: event.title, start: event.start, allDay: event.allDay,
-    end: event.start === event.end ? undefined : event.end,
+    // A point event must not pick up a default duration that spills onto another day.
+    end: !event.allDay && event.start === event.end ? new Date(Date.parse(event.start) + 1).toISOString() : event.end,
     className: `hub-calendar-${eventKind(event)}`,
     editable: !busy && !pendingMove && !event.readOnly,
     extendedProps: { entry: event },
@@ -668,7 +694,7 @@ export default function Calendar({ api, schedules = [] }) {
             chooseDay(day, true);
             openEvent(event, opener);
           }} />
-          <details className="hub-calendar-tool" ref={dateTools}>
+          <details className="hub-calendar-tool" onKeyDown={closeToolOnEscape}>
             <summary>Date &amp; time zone</summary>
             <div className="hub-calendar-tool-content">
               <label>Display time zone<select value={zone} onChange={e => {
@@ -748,7 +774,7 @@ export default function Calendar({ api, schedules = [] }) {
           <small>{detail.schedule ? 'Hub schedule' : 'Synced event'} · Read only</small>
         </section>}
       </div>
-      <section className="hub-calendar-views" aria-label="Calendar views">
+      <section ref={calendarSurface} className="hub-calendar-views" aria-label="Calendar views">
         {pendingMove && <section className="hub-calendar-move" aria-label="Review Google calendar change">
           <p><strong>{pendingMove.before.title}</strong> will move to {dayOf(pendingMove.timing.start.slice(0, 10), zone)} · {rangeLabel(pendingMove.timing, zone)}.</p>
           <div className="hub-calendar-actions">
@@ -773,11 +799,21 @@ export default function Calendar({ api, schedules = [] }) {
           selectMinDistance={5}
           select={selectSlot}
           scrollTime="08:00:00"
+          defaultTimedEventDuration="00:20:00"
+          slotEventOverlap={false}
           eventResizableFromStart
           eventDrop={reschedule}
           eventResize={reschedule}
           eventInteractive
           eventClick={({ event, el }) => openEvent(event.extendedProps.entry, el)}
+          eventDidMount={({ event, el, timeText }) => {
+            el.title = timeText ? `${event.title} · ${timeText}` : event.title;
+            const keyboardTarget = el.matches('a[tabindex]') ? el : el.querySelector('a[tabindex]');
+            if (keyboardTarget) keyboardTarget.setAttribute('role', 'button');
+          }}
+          eventContent={({ event, timeText, view }) => view.type === 'dayGridMonth' ? <span className="hub-calendar-event-summary">
+            <span>{event.title}</span>{timeText && <small>{timeText}</small>}
+          </span> : true}
           dayCellClassNames={dateClass}
           dayHeaderClassNames={dateClass}
           events={calendarEvents}
@@ -792,6 +828,7 @@ export default function Calendar({ api, schedules = [] }) {
             setOverlay({ ...overlay, schedules: e.target.checked });
             if (!e.target.checked && detail?.schedule) setDetail(null);
           }} /> Hub schedules</label>
+          <small className="hub-calendar-zone-caption">{zone.replaceAll('_', ' ')}</small>
         </footer>
       </section>
     </div>

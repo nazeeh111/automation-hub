@@ -22,7 +22,7 @@ final class CalendarProbe: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownl
         view.navigationDelegate = self
     }
 
-    func `await`(_ condition: @MainActor () async throws -> Bool, label: String) async throws {
+    func waitFor(_ condition: @MainActor () async throws -> Bool, label: String) async throws {
         for _ in 0..<100 {
             if let failure { throw ProbeError.failed(failure) }
             if try await condition() { return }
@@ -37,11 +37,11 @@ final class CalendarProbe: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownl
 
     func run() async throws {
         view.load(URLRequest(url: endpoint.workspace))
-        try await self.await({
+        try await waitFor({
             try await self.js("!!document.querySelector('a[href=\"#calendar\"]')")
         }, label: "the Calendar navigation item")
         _ = try await js("document.querySelector('a[href=\"#calendar\"]').click(); true")
-        try await self.await({
+        try await waitFor({
             try await self.js("!!document.querySelector('.fc-dayGridMonth-view')")
         }, label: "the native month view")
         _ = try await js("""
@@ -49,16 +49,16 @@ final class CalendarProbe: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownl
             document.querySelector('input[name=file]').click();
             true
             """)
-        try await self.await({ self.picked }, label: "the WebKit import delegate")
-        try await self.await({
+        try await waitFor({ self.picked }, label: "the WebKit import delegate")
+        try await waitFor({
             try await self.js("document.querySelector('input[name=file]').files.length === 1")
         }, label: "the fixture file")
         _ = try await js("document.querySelector('.hub-calendar-sources form button').click(); true")
-        try await self.await({
+        try await waitFor({
             try await self.js("document.querySelector('.fc').textContent.includes('Native imported appointment')")
         }, label: "the imported event in FullCalendar")
         _ = try await js("document.querySelector('.hub-calendar-heading button').click(); true")
-        try await self.await({ self.downloaded }, label: "the WebKit ICS export")
+        try await waitFor({ self.downloaded }, label: "the WebKit ICS export")
         let contents = try String(contentsOf: directory.appendingPathComponent("native-export.ics"), encoding: .utf8)
         guard contents.contains("SUMMARY:Native private appointment"), contents.hasPrefix("BEGIN:VCALENDAR") else {
             throw ProbeError.failed("The ICS download did not contain the local appointment.")
