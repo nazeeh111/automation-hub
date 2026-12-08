@@ -152,6 +152,17 @@ function safeOutput(data) {
   return Object.keys(output).length ? output : null;
 }
 
+function reportRows(rows) {
+  if (!Array.isArray(rows)) rows = [rows];
+  return rows.slice(0, 3).flatMap(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return [];
+    const fields = Object.entries(row).filter(([key, value]) =>
+      (resultNumberFields.test(key) && Number.isFinite(value)) ||
+      (key === 'status' && ['completed','pending','failed','blocked','healthy','needs_attention','no_data'].includes(value)));
+    return fields.length ? [Object.fromEntries(fields.slice(0, 8))] : [];
+  });
+}
+
 function artifact(value, nodeName, mimeType) {
   const name = typeof value?.fileName === 'string' && /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,80}$/.test(value.fileName)
     ? plainText(value.fileName) : null;
@@ -160,7 +171,16 @@ function artifact(value, nodeName, mimeType) {
   const extension = typeof value?.fileExtension === 'string' && /^[A-Za-z0-9]{1,12}$/.test(value.fileExtension)
     ? value.fileExtension.toLowerCase() : null;
   if (!mimeType && !size && !name && !extension) return null;
-  return { nodeName, name, mimeType, size, extension };
+  const metadata = { nodeName, name, mimeType, size, extension };
+  // Project only small inline JSON reports. Never resolve a filesystem or object-store reference.
+  if (process.env.HUB_N8N_ARTIFACT_PREVIEWS === '1' && mimeType === 'application/json' &&
+      typeof value.data === 'string' && value.data.length <= 16_384 && /^[a-zA-Z0-9+/]+={0,2}$/.test(value.data)) {
+    try {
+      const rows = reportRows(JSON.parse(Buffer.from(value.data, 'base64').toString('utf8')));
+      if (rows.length) metadata.preview = rows;
+    } catch { /* Unrecognized contents retain metadata only. */ }
+  }
+  return metadata;
 }
 
 function errorDetails(error, redacted, fallbackNode) {
@@ -291,7 +311,10 @@ export function safeCachedExecution(key, record, { legacy = false } = {}) {
     previewNames.add(node.name);
     return { ...node, preview: (node.preview ?? []).map(safeOutput).filter(Boolean) };
   });
-  const artifacts = (evidence.artifacts ?? []).filter(item => previewNames.has(item.nodeName));
+  const artifacts = (evidence.artifacts ?? []).filter(item => previewNames.has(item.nodeName)).map(({preview, ...item}) => {
+    const rows = process.env.HUB_N8N_ARTIFACT_PREVIEWS === '1' && item.mimeType === 'application/json' ? reportRows(preview) : [];
+    return rows.length ? {...item, preview:rows} : item;
+  });
   const provenance = graphNodes.size > 0;
   return { ...record, result: { ...evidence, nodes, artifacts, edges: provenance ? evidence.edges ?? [] : [],
     ...(!provenance && evidence.evidenceState && nodes.length && { evidenceState: 'partial', evidenceReason: 'unbound_snapshot' }) } };

@@ -8,7 +8,7 @@ import test from 'node:test';
 import { api, configuration } from '../hub/n8n/client.mjs';
 import { openObservationCache } from '../hub/n8n/cache.mjs';
 import { CommandBook, commandIntent } from '../hub/n8n/commands.mjs';
-import { result, schedules } from '../hub/n8n/projection.mjs';
+import { result, safeCachedExecution, schedules } from '../hub/n8n/projection.mjs';
 import { cronFields, occurrences, upcoming } from '../hub/n8n/schedule.mjs';
 import { n8nRoute, startObserver } from '../hub/n8n/service.mjs';
 
@@ -85,6 +85,29 @@ test('result projection retains permitted values and artifact details while filt
   assert.equal(redacted.nodes[1].outputItemCount, null);
   assert.deepEqual(redacted.nodes[1].preview, []);
   assert.deepEqual(redacted.artifacts, []);
+});
+
+test('turning off report previews removes their rows from cached execution reads', t => {
+  const before = process.env.HUB_N8N_ARTIFACT_PREVIEWS;
+  t.after(() => {
+    if (before === undefined) delete process.env.HUB_N8N_ARTIFACT_PREVIEWS;
+    else process.env.HUB_N8N_ARTIFACT_PREVIEWS = before;
+  });
+  const record = {
+    execution: {workflowId:'fixture', id:'1'}, graphSource:'execution',
+    graph:{ nodes:[{id:'report', name:'Report', type:'n8n-nodes-base.set'}] },
+    result:{ state:'available', nodes:[{nodeId:'report', name:'Report'}], artifacts:[{
+      name:'totals.json', nodeName:'Report', mimeType:'application/json', preview:[{count:2, note:'private field'}],
+    }] },
+  };
+  const read = () => safeCachedExecution('execution:fixture:1', record).result.artifacts;
+  process.env.HUB_N8N_ARTIFACT_PREVIEWS = '1';
+  assert.deepEqual(read()[0].preview, [{count:2}]);
+  delete process.env.HUB_N8N_ARTIFACT_PREVIEWS;
+  assert.equal(read()[0].preview, undefined);
+  process.env.HUB_N8N_ARTIFACT_PREVIEWS = '1';
+  record.result.state = 'redacted';
+  assert.deepEqual(read(), []);
 });
 
 test('transport never follows an authenticated server redirect', async () => {

@@ -89,7 +89,7 @@ function proposal(repair) {
   const extra = repair ? ', repaired: true' : '';
   const sdkCode = `import { workflow, trigger, node, expr } from '@n8n/workflow-sdk';
 const start = trigger({ type: 'n8n-nodes-base.scheduleTrigger', version: 1.3, config: {
-  name: 'Run each minute', parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 1 }] } },
+  name: 'Run every five seconds', parameters: { rule: { interval: [{ field: 'seconds', secondsInterval: 5 }] } },
 } });
 const heartbeat = node({ type: 'n8n-nodes-base.set', version: 3.5, config: {
   name: 'Emit heartbeat', parameters: {

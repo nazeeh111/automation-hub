@@ -1,13 +1,15 @@
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { configuredEndpoint, keys, modelKey, validText } from './policy.mjs';
+import { fitsCodexInput } from './codex-budget.mjs';
+import { configuredEndpoint, digest, keys, modelKey, validText } from './policy.mjs';
 import { scopedResponse, workerFailure } from './network.mjs';
 import { runSandboxedScript } from './sandbox.mjs';
+import { browserSessionStep } from './browser-session/worker.mjs';
 
 const script = fileURLToPath(new URL('./normalize.mjs', import.meta.url));
 const text = validText;
@@ -34,6 +36,19 @@ export const fixtureWorkers = Object.freeze({
   'codex.fixture': {
     kind: 'codex',
     description: 'Run isolated Codex exec through a deterministic local Responses fixture.',
+    valid: input => keys(input, ['text']) && text(input.text),
+  },
+  'browser.application': {
+    kind: 'browser',
+    placement: 'local-only',
+    description: 'Review and explicitly approve a synthetic application before submitting it to the isolated test site.',
+    valid: input => keys(input, ['text', 'fault']) && text(input.text) && !input.text.includes('\0')
+      && (input.fault === undefined || input.fault === 'after-write'),
+  },
+  'script.document': {
+    kind: 'script',
+    placement: 'local-only',
+    description: 'Prepare a synthetic document, retain the exact draft for approval, and return the approved text with its digest.',
     valid: input => keys(input, ['text']) && text(input.text),
   },
 });
@@ -142,7 +157,7 @@ export async function browserInstalled() {
   }
 }
 
-async function browserPage({ signal, directory }, inspect) {
+async function browserPage({ signal, directory }, inspect, allowed) {
   let browser;
   const stop = () => { void browser?.close().catch(() => {}); };
   signal.addEventListener('abort', stop, { once: true });
@@ -157,9 +172,13 @@ async function browserPage({ signal, directory }, inspect) {
     });
     signal.throwIfAborted();
     const context = await browser.newContext({
-      serviceWorkers: 'block', offline: true, javaScriptEnabled: false,
+      serviceWorkers: 'block', offline: !allowed, javaScriptEnabled: false,
     });
-    await context.route('**/*', route => route.abort());
+    await context.route('**/*', route => {
+      const request = route.request();
+      return allowed && request.isNavigationRequest() && allowed.get(request.method()) === request.url()
+        ? route.continue() : route.abort();
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(2_000);
     return await inspect(page);
@@ -186,6 +205,100 @@ async function browserReview(item, context) {
       },
     };
   });
+}
+
+const applicationTitle = 'Application to Automation Hub test site';
+const applicationApproval = 'SUBMIT TO TEST SITE';
+const documentApproval = 'APPROVE DOCUMENT';
+const applicationBodyLimit = 8192;
+
+async function application(item, context) {
+  const approved = item.answer === applicationApproval && !!item.effectKey;
+  const statement = approved ? item.checkpoint.screen.text : item.input.text.replace(/\r\n?/g, '\n');
+  // Only this browser step knows the one-time route. There are no redirects, assets, or scripts.
+  const path = `/application/${randomUUID()}`;
+  let submitted = false;
+  return loopback(async (request, response) => {
+    if (request.url !== path) return response.writeHead(404).end();
+    const html = body => response.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    }).end(body);
+    if (request.method === 'GET') {
+      return html(`<h1>${applicationTitle}</h1><div id="statement">${escapeHTML(statement)}</div>
+        <form method="post" action="${path}">
+          <input type="hidden" name="statement" value="${escapeHTML(JSON.stringify(statement))}">
+          <button type="submit">Submit application</button>
+        </form>`);
+    }
+    if (request.method !== 'POST' || !approved) return response.writeHead(405).end();
+    if (request.headers['content-type'] !== 'application/x-www-form-urlencoded') {
+      return response.writeHead(415).end();
+    }
+    let body = '';
+    for await (const chunk of request) {
+      body += chunk.toString('utf8');
+      if (body.length > applicationBodyLimit) return response.writeHead(413).end();
+    }
+    const fields = new URLSearchParams(body);
+    if (fields.size !== 1 || fields.get('statement') !== JSON.stringify(statement)) {
+      return response.writeHead(400).end();
+    }
+    if (submitted) return response.writeHead(409).end();
+    const receipt = context.commitReceipt({
+      receiptId: randomUUID(),
+      operationId: item.operationId,
+      destination: applicationTitle,
+      submittedText: JSON.parse(fields.get('statement')),
+    });
+    submitted = true;
+    if (item.input.fault === 'after-write') return response.destroy();
+    return html(`<h1>Application received</h1><div id="receipt">${escapeHTML(JSON.stringify(receipt))}</div>`);
+  }, origin => {
+    const url = origin + path;
+    const allowed = new Map([['GET', url]]);
+    if (approved) allowed.set('POST', url);
+    return browserPage(context, async page => {
+      await page.goto(url, { timeout: 2_000 });
+      if (!approved) {
+        return { question: {
+          kind: 'browser',
+          prompt: `To submit this exact application only to the isolated test site, type ${applicationApproval}.`,
+          expectedAnswer: applicationApproval,
+          authorizeEffect: true,
+          screen: { title: await page.locator('h1').textContent(), text: await page.locator('#statement').textContent() },
+        } };
+      }
+      await page.getByRole('button', { name: 'Submit application', exact: true }).click();
+      return { result: JSON.parse(await page.locator('#receipt').textContent()) };
+    }, allowed);
+  });
+}
+
+async function normalizeFixture(value, context) {
+  const output = await subprocess(process.execPath, [script], {
+    cwd: context.directory,
+    env: {},
+    input: JSON.stringify({ text: value }),
+    signal: context.signal,
+    code: 'SCRIPT_FAILED',
+  });
+  return JSON.parse(output);
+}
+
+async function document(item, context) {
+  const title = 'Synthetic intake summary';
+  if (item.answer === null) {
+    const { normalized } = await normalizeFixture(item.input.text, context);
+    return { question: {
+      kind: 'input',
+      prompt: `Review this document and type ${documentApproval} to finalize this exact draft.`,
+      expectedAnswer: documentApproval,
+      screen: { title, text: `${title}\n\n${normalized}\n` },
+    } };
+  }
+  const content = item.checkpoint.screen.text;
+  return { result: { filename: 'intake-summary.txt', mediaType: 'text/plain', content, sha256: digest(content) } };
 }
 
 async function codexExec({ executable, instruction, resolveAnswer }, item, { signal, directory }) {
@@ -278,17 +391,12 @@ async function executeFixture(item, context) {
       if (item.input.review && item.answer === null) {
         return { question: { kind: 'input', prompt: 'Enter replacement text to normalize.' } };
       }
-      const output = await subprocess(process.execPath, [script], {
-        cwd: context.directory,
-        env: {},
-        input: JSON.stringify({ text: item.answer ?? item.input.text }),
-        signal: context.signal,
-        code: 'SCRIPT_FAILED',
-      });
-      return { result: JSON.parse(output) };
+      return { result: await normalizeFixture(item.answer ?? item.input.text, context) };
     }
     case 'api.receipt': return apiReceipt(item, context);
     case 'browser.review': return browserReview(item, context);
+    case 'browser.application': return application(item, context);
+    case 'script.document': return document(item, context);
     case 'codex.fixture': {
       const executable = process.env.HUB_WORKER_CODEX_EXECUTABLE;
       if (!executable || !isAbsolute(executable)) {
@@ -308,6 +416,8 @@ export async function executeStep(item, context, worker) {
   if (!worker.options) return executeFixture(item, context);
   const { options } = worker;
   switch (worker.kind) {
+    case 'browser-session':
+      return browserSessionStep(item, context, options);
     case 'script':
       return runSandboxedScript(options, item, context, subprocess);
     case 'api': {
@@ -342,16 +452,28 @@ export async function executeStep(item, context, worker) {
       const result = await codexExec({
         ...options,
         async resolveAnswer() {
+          if (!fitsCodexInput(options.instruction, item.input.text)) {
+            throw workerFailure('CODEX_INPUT_LIMIT', 'The instruction and input exceed the live model byte limit.');
+          }
+          const key = modelKey(options.keyFile);
+          context.authorizeModel();
           const response = await scopedResponse(endpoint, {
             signal: context.signal,
             types: ['application/json'],
-            headers: { 'content-type': 'application/json', authorization: `Bearer ${modelKey(options.keyFile)}` },
+            headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
             body: JSON.stringify({
               model: options.model, instructions: options.instruction, input: item.input.text,
-              max_output_tokens: options.maxOutputTokens, store: false, tools: [],
+              max_output_tokens: options.maxOutputTokens, service_tier: 'default',
+              truncation: 'disabled', store: false, tools: [],
             }),
           });
           const parsed = JSON.parse(response);
+          const { input_tokens: inputTokens, output_tokens: outputTokens } = parsed.usage ?? {};
+          if (parsed.model !== options.model || parsed.service_tier !== 'default'
+              || !Number.isSafeInteger(inputTokens) || inputTokens < 0 || inputTokens > options.budget.inputTokens
+              || !Number.isSafeInteger(outputTokens) || outputTokens < 0 || outputTokens > options.maxOutputTokens) {
+            throw workerFailure('CODEX_MODEL_USAGE', 'The provider did not confirm the approved model, tier, and token bounds.');
+          }
           const value = (parsed.output ?? []).filter(entry => entry.type === 'message' && entry.role === 'assistant')
             .flatMap(entry => entry.content.filter(content => content.type === 'output_text'))
             .map(content => content.text).join('\n');

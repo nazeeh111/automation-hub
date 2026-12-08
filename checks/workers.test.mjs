@@ -53,7 +53,7 @@ test('scoped roles validate routes and inputs before any worker executes', async
   await assert.rejects(send('GET', '/runs', undefined, 'operator'), { status: 403 });
   await assert.rejects(send('GET', '/runs/a/unknown'), { status: 404 });
   const { workers } = await send('GET', '');
-  assert.deepEqual(workers.map(worker => worker.kind), ['script', 'api', 'browser', 'codex']);
+  assert.deepEqual(workers.map(worker => worker.kind), ['script', 'api', 'browser', 'codex', 'browser', 'script']);
   const items = [inputItem('a', 'script.normalize', { text: 'hello', review: true })];
   await assert.rejects(send('POST', '/runs', { runId: 'roles', items }, 'ui'), { status: 403 });
   await assert.rejects(create('roles', [inputItem('a', 'script.normalize', {
@@ -265,6 +265,104 @@ test('HTTP reply loss reconciles before selective retry and preserves exactly on
   assert.deepEqual(await get('receipts', 'recorded'), recorded);
 });
 
+test('the isolated application approval authorizes only the retained form on its exact item', async t => {
+  const { directory, create, send, step, get } = await workspace(t);
+  const text = 'Synthetic candidate <note>\nNo real employer';
+  const worker = 'browser.application';
+  const run = 'application';
+  const app = suffix(run, 'a');
+  const doc = suffix(run, 'b');
+  await assert.rejects(create('wrong-target', [inputItem('a', worker, {
+    text, url: 'https://employer.example.invalid/',
+  })]), { status: 400 });
+  await create(run, [
+    inputItem('a', worker, { text, fault: 'after-write' }),
+    inputItem('b', 'script.document', { text }),
+    inputItem('c', worker, { text }),
+  ]);
+  assert.equal((await get(run, 'a')).attempt, 0);
+  const { item: appPreview } = await step(run, 'a');
+  assert.equal(appPreview.status, 'waiting_input', JSON.stringify(appPreview.error));
+  assert.equal(appPreview.request.screen, undefined);
+  assert.equal(appPreview.result, null);
+  assert.deepEqual((await step(run, 'a', appPreview.revision)).item, appPreview);
+  const { item: docPreview } = await step(run, 'b');
+  const handoff = await send('GET', `${app}/handoff`, undefined, 'ui');
+  assert.deepEqual(handoff.request.screen, { title: 'Application to Automation Hub test site', text });
+  assert.equal(handoff.request.expectedAnswer, undefined);
+  assert.equal(handoff.request.authorizeEffect, undefined);
+  await startWorkers({ directory });
+  assert.deepEqual(await send('GET', `${app}/handoff`, undefined, 'ui'), handoff);
+  const confirmation = { revision: handoff.revision, requestId: handoff.request.id, answer: 'SUBMIT TO TEST SITE' };
+  await assert.rejects(send('POST', `${doc}/input`, confirmation, 'ui'), { status: 409 });
+  await assert.rejects(send('POST', `${app}/input`, confirmation), { status: 403 });
+  await assert.rejects(send('POST', `${app}/input`, { ...confirmation, answer: 'approve' }, 'ui'), { status: 400 });
+  await assert.rejects(send('POST', `${app}/input`, { ...confirmation, revision: 0 }, 'ui'), { status: 409 });
+  assert.deepEqual(await get(run, 'a'), appPreview);
+  assert.deepEqual(await get(run, 'b'), docPreview);
+  const { item: queued } = await send('POST', `${app}/input`, confirmation, 'ui');
+  assert.equal(queued.status, 'queued');
+  assert.equal(queued.attempt, 1);
+  assert.equal(queued.result, null);
+  assert.deepEqual((await step(run, 'a', appPreview.revision)).item, queued);
+  assert.deepEqual(await send('POST', `${app}/input`, confirmation, 'ui'), { item: queued });
+  const deliveries = await Promise.all([step(run, 'a', queued.revision), step(run, 'a', queued.revision)]);
+  assert.ok(deliveries.some(({ item }) => item.status === 'needs_reconciliation'));
+  assert.ok(deliveries.every(({ item }) => item.attempt === 2));
+  const pending = await get(run, 'a');
+  await assert.rejects(send('POST', `${app}/retry`, { revision: pending.revision }), { status: 409 });
+  await startWorkers({ directory });
+  assert.deepEqual(await get(run, 'a'), pending);
+  const { item: completed } = await send('POST', `${app}/reconcile`, { revision: pending.revision });
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.attempt, 2);
+  assert.match(completed.result.receiptId, /^[a-f0-9-]{36}$/);
+  assert.deepEqual(completed.result, {
+    receiptId: completed.result.receiptId,
+    operationId: 'application/a', destination: 'Application to Automation Hub test site', submittedText: text,
+  });
+  assert.deepEqual((await step(run, 'a', queued.revision)).item, completed);
+
+  const docInput = { revision: docPreview.revision, requestId: docPreview.request.id, answer: 'APPROVE DOCUMENT' };
+  const { request: draft } = await send('GET', `${doc}/handoff`, undefined, 'ui');
+  const { item: accepted } = await send('POST', `${doc}/input`, docInput, 'ui');
+  const { item: finalized } = await step(run, 'b', accepted.revision);
+  assert.equal(finalized.status, 'completed');
+  assert.deepEqual(finalized.result, {
+    filename: 'intake-summary.txt', mediaType: 'text/plain', content: draft.screen.text,
+    sha256: 'a172f9cb7c2fe5e746f46a78471afa60f5c6806f009f279658e6eb1ac5731097',
+  });
+
+  const third = suffix(run, 'c');
+  const { item: other } = await step(run, 'c');
+  await send('POST', `/runs/${run}/cancel`, { revision: 0 }, 'ui');
+  await send('POST', `/runs/${run}/restart`, { revision: 1 }, 'ui');
+  const { item: reopened } = await step(run, 'c', (await get(run, 'c')).revision);
+  assert.notEqual(reopened.request.id, other.request.id);
+  await assert.rejects(send('POST', `${third}/input`, {
+    ...confirmation, revision: reopened.revision, requestId: other.request.id,
+  }, 'ui'), { status: 409 });
+  const { item: approved } = await send('POST', `${third}/input`, {
+    ...confirmation, revision: reopened.revision, requestId: reopened.request.id,
+  }, 'ui');
+  const { item: submitted } = await step(run, 'c', approved.revision);
+  assert.equal(submitted.status, 'completed', JSON.stringify(submitted.error));
+  assert.equal(submitted.result.operationId, 'application/c');
+  assert.notEqual(submitted.result.receiptId, completed.result.receiptId);
+});
+
+test('an interrupted application preview cannot become an uncertain write before approval', async t => {
+  const { directory, create, get, send } = await workspace(t);
+  await create('preview', [inputItem('a', 'browser.application', { text: 'Synthetic preview' })]);
+  await assertInterruptedStep(directory, 'preview', 'a');
+  const reopened = await get('preview', 'a');
+  assert.equal(reopened.status, 'retryable');
+  assert.equal(reopened.result, null);
+  await assert.rejects(send('POST', `${suffix('preview', 'a')}/reconcile`, {
+    revision: reopened.revision,
+  }), { status: 409 });
+});
+
 test('abrupt process death recovers a durable write claim before the next n8n step', async t => {
   const { directory, create, get, send, step } = await workspace(t);
   await create('restart', [inputItem('write', 'api.receipt', { text: 'after restart' })]);
@@ -358,8 +456,14 @@ test('normal mode requires private installed policy and fences changed scripts a
     { id: 'sample.json', kind: 'api', description: 'Read approved JSON', url: 'https://example.com/feed.json' },
     { id: 'sample.page', kind: 'browser', description: 'Read approved HTML', url: 'https://example.com/review' },
     { id: 'sample.model', kind: 'codex', description: 'Opt-in model', instruction: 'Return plain text',
-      model: 'gpt-4.1-mini', maxOutputTokens: 100 },
-  ], codex: { executable: codexTrap, keyFile: join(directory, 'model-key'), dailyCalls: 1 } };
+      model: 'gpt-5.4-mini-2026-03-17', maxOutputTokens: 100 },
+  ], codex: { executable: codexTrap, keyFile: join(directory, 'model-key'), dailyCalls: 10,
+    perItemMicroUsd: 410000, dailyMicroUsd: 410000,
+    pricing: { 'gpt-5.4-mini-2026-03-17': {
+      inputMicroUsdPerMillion: 1000000, outputMicroUsdPerMillion: 6000000,
+      validThroughUtc: new Date(Date.now() + 86_400_000).toISOString().slice(0, 10),
+    } },
+  } };
   await install({ ...policy, hosts: [] });
   assert.equal((await send('GET', '/catalog')).setup, 'invalid_policy');
   await install(policy);
@@ -367,6 +471,7 @@ test('normal mode requires private installed policy and fences changed scripts a
   assert.deepEqual(catalog.workers.map(worker => worker.id),
     ['local.upper', 'sample.json', 'sample.page', 'sample.model']);
   await assert.rejects(create('production', [inputItem('fake', 'api.receipt', { text: 'bad' })]), { status: 400 });
+  await assert.rejects(create('production', [inputItem('fake', 'browser.application', { text: 'bad' })]), { status: 400 });
   await assert.rejects(create('production', [inputItem('api', 'sample.json', { url: 'https://example.com/other' })]), { status: 400 });
   await create('production', [
     inputItem('script', 'local.upper', { text: 'owner program' }),

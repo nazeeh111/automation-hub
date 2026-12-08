@@ -7,6 +7,7 @@ import {Failure,Loading,Status,Timestamp,useResource} from './AutomationParts.js
 import Icon from './Icon.jsx';
 import {automationLink} from './routes.mjs';
 import NeedsYou from './NeedsYou.jsx';
+import ConnectionSettings from '../connect/ConnectionSettings.jsx';
 import {applyTheme} from './preferences.mjs';
 import './automations.css';
 
@@ -60,6 +61,7 @@ export default function Automations({api,route}) {
   const chosen=route.get('workflow') || inventory.data?.defaultWorkflowId || workflows[0]?.id;
   const workflow=workflows.find(row=>row.id===chosen);
   const wrongInstance=route.has('instance') && inventory.data && inventory.data.connection.instanceId!==route.get('instance');
+  const awaitingInstance=route.has('instance') && !inventory.data;
   const view=route.get('view');
   const selectedExecution=route.get('execution') || (sample && !route.has('workflow') && !view ? inventory.data?.defaultExecutionId : null);
   const explicit=view!=='library' && Boolean(route.get('workflow') || view || sample);
@@ -88,7 +90,8 @@ export default function Automations({api,route}) {
   return <div className="hub-book" data-mobile-pane={explicit?'detail':'index'} data-index-collapsed={pref.sidebarCollapsed}>
     <a className="hub-skip" href="#hub-main" onClick={e=>{e.preventDefault();main.current?.focus();}}>Skip to canvas</a>
     <AutomationIndex workflows={workflows} inventory={inventory} current={!view?chosen:null} sample={sample}
-      preferences={visiblePref} change={change} liveRuns={active.data?.runs?.filter(run=>run.observationState==='observed')} view={view} attentionCount={attention.data?.items.length}/>
+      preferences={visiblePref} change={change} liveRuns={active.data?.runs?.filter(run=>run.observationState==='observed')} view={view}
+      attentionCount={attention.data?.nextCursor ? `${attention.data.items.length}+` : attention.data?.items.length}/>
     <main ref={main} className="hub-sheet" id="hub-main" tabIndex="-1">
       <header className="hub-desk-top">
         <a className="hub-desk-back" href={sample?'#automations?source=sample&view=library':automationLink()}><Icon name="back"/> Workflows</a>
@@ -100,14 +103,17 @@ export default function Automations({api,route}) {
         </div>
       </header>
       <div className="hub-content">{error && <Failure error={error}/>}
-        {wrongInstance?<section className="hub-desk-heading"><h1>Different n8n connection</h1>
+        {awaitingInstance ? (inventory.error ? <Failure error={inventory.error} retry={inventory.refresh}/> :
+          <Loading>Checking the linked n8n connection…</Loading>) :
+          wrongInstance?<section className="hub-desk-heading"><h1>Different n8n connection</h1>
           <p>This link belongs to another instance. <a href={automationLink()}>Open the current library</a></p></section>:
           !sample && view==='authoring'?<Studio api={api} route={route}/>:
           !sample && view==='workers'?<Workers api={api} runId={route.get('run')} itemId={route.get('item')}/>:
           !sample && view==='attention'?<NeedsYou api={api}/>:
+          !sample && view==='setup'?<ConnectionSettings api={api} resource={inventory}/>:
           view==='runs'?<RunMonitor api={scopedApi} sample={sample}/>:
-          <Workflows key={`${sample}:${chosen}:${view}`} api={scopedApi} resource={inventory} workflowId={view==='setup'?null:chosen} executionId={selectedExecution} versionId={route.get('version')}
-            workflowName={workflow?.name} setupOnly={view==='setup'} sample={sample}/>}
+           <Workflows key={`${sample}:${chosen}:${view}`} api={scopedApi} resource={inventory} workflowId={chosen} executionId={selectedExecution} versionId={route.get('version')}
+             workflowName={workflow?.name} sample={sample}/>}
       </div>
     </main>
   </div>;

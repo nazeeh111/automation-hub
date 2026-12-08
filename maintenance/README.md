@@ -4,7 +4,7 @@ Use `maintenance/backup.mjs` from the local rebuild worktree with Node 24.14 or 
 
 ## Automation Hub Next
 
-Backups are opt-in. Close the Hub cleanly and avoid starting other consumers during the operation:
+Backups are opt-in. Quit the native window, run `bash mac/hub stop` to unload its LaunchAgent, and keep other clients closed during capture. Closing the window alone leaves the service running. Use the existing `HUB_DATA_DIR` if the installation was configured with a custom state directory:
 
 ```sh
 ROOT="$HOME/Library/Application Support/Automation Hub Next Backups"
@@ -39,7 +39,7 @@ docker image load -i "$ROOT/n8n-image.tar"
 
 The restore creates new local volumes for every persistent mount, including former bind mounts. If `.n8n` was in the writable layer, it stays in the new isolated container layer. It runs SQLite checking and n8n CLI exports in a `--network=none` helper with no published ports and no n8n server. Credential decryption is checked in a private tmpfs, cleared on stop; output reports only counts and the generated recovery container/volume names. The returned container is stopped and has an inert entrypoint. Never use it to run a live schedule. The private source remains unchanged.
 
-For operational recovery, first verify the restored data in isolation and compare deployment configuration against the owner’s saved Compose/launch definition. View the mapping from recovered volume names to their container directories:
+For operational recovery or upgrade, first verify the restored data on the captured image in isolation and compare deployment configuration against the owner’s saved Compose/launch definition. View the mapping from recovered volume names to their container directories:
 
 ```sh
 docker inspect --format '{{range .Mounts}}{{println .Name .Destination}}{{end}}' "$RECOVERY_CONTAINER"
@@ -59,3 +59,7 @@ docker cp -a "$RECOVERY_CONTAINER:/home/node/.n8n/." - |
 Attach only the fresh recovered volumes to an isolated copy of the deployment definition, preserving the original targets and key settings. For a former bind mount that requires host-side access, separately recover to a fresh private host path and verify permissions. Reconnect external services and enable triggers only after the owner has reconciled pending executions and explicitly accepts cutover. The backup does not preserve the Compose definition, container entrypoint, publish rules, networks, or ephemeral tmpfs data. PostgreSQL, queue workers, object storage, external secret managers, file-as-bind mounts, custom drivers, nested mounts, state elsewhere in the writable layer, and nonstandard SQLite paths require their own recovery plans. This verification was exercised against the locally installed n8n 2.49.8 image.
 
 Test the backup paths with `node --test checks/backup-hub.test.mjs checks/backup-n8n.test.mjs`. The Docker tests require n8n 2.49.8 locally and use only disposable sources, volumes, and keys.
+
+With both n8n 2.49.7 and 2.49.8 cached locally, run `HUB_CHECK_N8N_UPGRADE=1 node --test checks/backup-n8n.test.mjs` to rehearse that specific patch upgrade. The check first verifies the exact-image restore, then boots 2.49.8 against its copied volumes with networking disabled and no published port. It checks server readiness, workflow data, decrypted credential bytes, and both mounted directories. Finally it restores the original snapshot again to fresh volumes on 2.49.7. Keep the original snapshot available; rollback should never start the old image against volumes an upgraded image has opened.
+
+See the [disposable verification receipts](evidence.md) for the tested images and results.

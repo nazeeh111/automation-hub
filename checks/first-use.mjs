@@ -25,7 +25,8 @@ try {
   await rail.getByRole('link',{name:/New automation|Add automation/i}).click();
   await page.locator('textarea[name=request]').fill(name);
   await page.locator('textarea[name=criteria]').fill('Count the queued receipts and include the total in the report.');
-  await page.getByRole('button',{name:/Record request|Save request|Create request/i}).click();
+   await page.getByRole('button',{name:/Record request|Save request|Create request/i}).click();
+   await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).has('request'));
   await page.getByRole('main').getByText(name,{exact:true}).first().waitFor();
   await page.reload();
   await page.getByRole('main').getByText(name,{exact:true}).first().waitFor();

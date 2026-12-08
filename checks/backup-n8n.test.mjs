@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { appendFile, lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -23,6 +23,8 @@ async function backupDuringContainerRemoval(root, source, snapshot) {
   assert.equal(realDocker.status, 0);
   await writeFile(join(root, 'docker'), `#!/bin/sh
 if [ "$1 $2 $3" = "container inspect $BACKUP_TEST_PEER" ]; then
+  # The backup only needs the unrelated peer's mounts, not its environment.
+  if [ "$4" != "--format" ] || [ "$5" != "{{json .Mounts}}" ]; then exit 1; fi
   if [ "$BACKUP_TEST_MODE" = "keep" ]; then exit 1; fi
   "$BACKUP_TEST_DOCKER" rm -f "$BACKUP_TEST_PEER" >/dev/null || exit 1
 fi
@@ -78,37 +80,42 @@ const check = `
       read("/named-files/marker.txt")===marker && read("/bind-files/marker.txt")===marker ? 0 : 1);'
 `;
 
+async function seedSource(root, marker, containers, volumes, { mountedHome, sourceImage = image }) {
+  const bind = join(root, 'bind');
+  await mkdir(bind, { mode: 0o755 });
+  await writeFile(join(bind, 'marker.txt'), marker, { mode: 0o644 });
+  const env = join(root, 'fixture.env');
+  await writeFile(env, [
+    `FIXTURE_MARKER=${marker}`, ...(mountedHome ? [`N8N_ENCRYPTION_KEY=${randomBytes(32).toString('hex')}`] : []),
+    'N8N_DIAGNOSTICS_ENABLED=false', 'N8N_VERSION_NOTIFICATIONS_ENABLED=false', 'N8N_TEMPLATES_ENABLED=false',
+  ].join('\n'), { mode: 0o600 });
+  const mounts = [];
+  for (const path of mountedHome ? ['/named-files', folder] : ['/named-files']) {
+    const volume = docker('volume', 'create');
+    volumes.push(volume);
+    const mount = `type=volume,source=${volume},target=${path},volume-nocopy`;
+    docker('run', '--rm', ...isolated, '--user=0', '--entrypoint=/bin/sh', '--mount', mount,
+      sourceImage, '-ec', `chown 1000:1000 ${path}; chmod 0700 ${path}`);
+    mounts.push('--mount', mount);
+  }
+  mounts.push('--mount', `type=bind,source=${bind},target=/bind-files,readonly`);
+  const source = docker('create', ...isolated, ...mounts, '--name', `hub-backup-test-${randomUUID()}`,
+    '--tmpfs', '/fixture-tmp:rw,nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000',
+    '--env-file', env, '--entrypoint=/bin/sh', sourceImage, '-ec', seed);
+  containers.push(source);
+  docker('start', '-a', source);
+  return source;
+}
+
 for (const mountedHome of [false, true]) {
   test(`offline n8n restore verifies workflow, decrypted credential and mounted bytes (home ${mountedHome ? 'volume' : 'layer'})`, async () => {
     const root = await mkdtemp(fileURLToPath(new URL('./.n8n-backup-proof-', import.meta.url)));
-    const bind = join(root, 'bind');
     const snapshot = join(root, 'snapshot');
     const marker = randomBytes(32).toString('hex');
     const containers = [];
     const volumes = [];
     try {
-      await mkdir(bind, { mode: 0o755 });
-      await writeFile(join(bind, 'marker.txt'), marker, { mode: 0o644 });
-      const env = join(root, 'fixture.env');
-      await writeFile(env, [
-        `FIXTURE_MARKER=${marker}`, ...(mountedHome ? [`N8N_ENCRYPTION_KEY=${randomBytes(32).toString('hex')}`] : []),
-        'N8N_DIAGNOSTICS_ENABLED=false', 'N8N_VERSION_NOTIFICATIONS_ENABLED=false',
-      ].join('\n'), { mode: 0o600 });
-      const mounts = [];
-      for (const path of mountedHome ? ['/named-files', folder] : ['/named-files']) {
-        const volume = docker('volume', 'create');
-        volumes.push(volume);
-        const mount = `type=volume,source=${volume},target=${path},volume-nocopy`;
-        docker('run', '--rm', ...isolated, '--user=0', '--entrypoint=/bin/sh', '--mount', mount,
-          image, '-ec', `chown 1000:1000 ${path}; chmod 0700 ${path}`);
-        mounts.push('--mount', mount);
-      }
-      mounts.push('--mount', `type=bind,source=${bind},target=/bind-files,readonly`);
-      const source = docker('create', ...isolated, ...mounts, '--name', `hub-backup-test-${randomUUID()}`,
-        '--tmpfs', '/fixture-tmp:rw,nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000',
-        '--env-file', env, '--entrypoint=/bin/sh', image, '-ec', seed);
-      containers.push(source);
-      docker('start', '-a', source);
+      const source = await seedSource(root, marker, containers, volumes, { mountedHome });
       if (mountedHome) {
         docker('update', '--restart=unless-stopped', source);
         const writer = docker('run', '-d', ...isolated, '--entrypoint=/bin/sh', '--mount',
@@ -135,6 +142,14 @@ for (const mountedHome of [false, true]) {
       docker('start', restored.name);
       docker('exec', restored.name, '/bin/sh', '-ec', check);
       assert.equal(docker('inspect', '--format', '{{.State.Status}}', source), 'exited');
+      if (mountedHome) {
+        const manifestPath = join(snapshot, 'manifest.json');
+        const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+        manifest.env = manifest.env.map(entry => entry.startsWith('N8N_ENCRYPTION_KEY=')
+          ? `N8N_ENCRYPTION_KEY=${randomBytes(32).toString('hex')}` : entry);
+        await writeFile(manifestPath, JSON.stringify(manifest));
+        await assert.rejects(restoreN8n(snapshot), /Docker exec failed/u);
+      }
       await appendFile(join(snapshot, 'archives', 'mount-0.tar'), 'tampered');
       await assert.rejects(restoreN8n(snapshot), /File verification failed/u);
     } finally {
@@ -164,3 +179,66 @@ test('a newly initialized n8n instance can restore with zero workflows and crede
     await rm(root, { recursive: true, force: true });
   }
 });
+
+if (process.env.HUB_CHECK_N8N_UPGRADE === '1') {
+  test('an exact 2.49.7 restore can boot and decrypt on 2.49.8 in isolation', async () => {
+    const previous = 'docker.n8n.io/n8nio/n8n:2.49.7';
+    const root = await mkdtemp(fileURLToPath(new URL('./.n8n-upgrade-proof-', import.meta.url)));
+    const marker = randomBytes(32).toString('hex');
+    const containers = [];
+    const volumes = [];
+    try {
+      const source = await seedSource(root, marker, containers, volumes, { mountedHome: true, sourceImage: previous });
+      const snapshot = join(root, 'snapshot');
+      await backupN8n(source, snapshot);
+      const restored = await restoreN8n(snapshot);
+      containers.push(restored.name);
+      volumes.push(...restored.volumes);
+      assert.equal(restored.workflows, 1);
+      assert.equal(restored.credentials, 1);
+      assert.equal(restored.volumes.length, 3);
+      assert.equal(docker('inspect', '--format', '{{.Image}}', restored.name),
+        docker('image', 'inspect', '--format', '{{.Id}}', previous));
+      const manifest = JSON.parse(await readFile(join(snapshot, 'manifest.json'), 'utf8'));
+      const env = join(root, 'candidate.env');
+      // The new image supplies its own runtime defaults; carry only the
+      // fixture's deployment settings and marker from the recovered manifest.
+      const preserved = manifest.env.filter(entry => /^(N8N_ENCRYPTION_KEY|FIXTURE_MARKER|N8N_DIAGNOSTICS_ENABLED|N8N_VERSION_NOTIFICATIONS_ENABLED|N8N_TEMPLATES_ENABLED)=/u.test(entry));
+      await writeFile(env, `${preserved.join('\n')}\n`, { mode: 0o600 });
+      const candidate = docker('create', ...isolated, '--name', `hub-upgrade-target-${randomUUID()}`,
+        '--env-file', env, '--volumes-from', restored.name,
+        '--tmpfs', '/hub-backup-proof:rw,nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000',
+        image);
+      containers.push(candidate);
+      assert.equal(docker('inspect', '--format', '{{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}}', candidate),
+        'none 0');
+      docker('start', candidate);
+      const readiness = `
+        for attempt in $(seq 1 30); do
+          if node -e 'fetch("http://127.0.0.1:5678/healthz/readiness").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))'; then
+            exit 0
+          fi
+          sleep 1
+        done
+        exit 1
+      `;
+      docker('exec', candidate, '/bin/sh', '-ec', readiness);
+      assert.equal(docker('exec', candidate, 'n8n', '--version'), '2.49.8');
+      docker('exec', candidate, '/bin/sh', '-ec', check);
+      docker('stop', candidate);
+      assert.equal(docker('inspect', '--format', '{{.State.Status}}', source), 'exited');
+
+      // Recovery after a migration uses the original snapshot, not the candidate's disks.
+      const rollback = await restoreN8n(snapshot);
+      containers.push(rollback.name);
+      volumes.push(...rollback.volumes);
+      assert.equal(rollback.credentials, 1);
+      assert.equal(rollback.workflows, 1);
+      assert.ok(rollback.volumes.every(volume => !restored.volumes.includes(volume)));
+    } finally {
+      for (const container of containers.reverse()) docker('rm', '-f', container);
+      for (const volume of volumes.reverse()) docker('volume', 'rm', volume);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}

@@ -154,13 +154,17 @@ async function proof() {
     assert.ok(railBox && mainBox && railBox.x < mainBox.x, 'The desktop workflow rail is to the left of the main view');
     assert.equal(await page.getByRole('link', { name: /^(Calendar|Passwords)$/ }).count(), 0);
     const batch = page.getByRole('region', { name: 'Related worker batches' });
+    const details = batch.getByText('Worker batch details', { exact: true });
+    await details.click();
     await batch.getByText('Runtime-reported correlation.', { exact: false }).waitFor();
     assert.equal(await batch.getByText(/verified in n8n/).count(), 0, 'The workflow view does not claim execution verification');
     const executionLink = automationLink(null, { workflow: workflow.id, execution: began, instance: instanceId });
     await page.evaluate(hash => { location.hash = hash; }, executionLink);
+    await batch.getByText(/verified in n8n/).waitFor({ state: 'attached' });
+    await details.click();
     await batch.getByText(/verified in n8n/).waitFor();
     assert.equal(new URL(page.url()).hash, executionLink);
-    const exactBrowser = batch.getByRole('link', { name: new RegExp(`${runId} / ask-browser`) });
+    const exactBrowser = batch.getByRole('link', { name: new RegExp(`${runId} / ask-browser$`) });
     assert.equal(await exactBrowser.getAttribute('href'), workerLink(runId, 'ask-browser'));
     const inbox = page.getByRole('region', { name: 'Needs you' });
     async function openInbox() {
@@ -298,6 +302,17 @@ async function proof() {
     assert.equal(ledger.length, 1);
     assert.equal(ledger[0].id, runId);
 
+    await instance.restartHub();
+    assert.deepEqual(await readRun(), final);
+    assert.deepEqual(await read('cli-failure'), failure);
+    assert.deepEqual(await Promise.all(items.slice(0, batchSize).map(item => read(item.id))), retained);
+    assert.deepEqual((await scope()).runs.map(run => [run.id, run.participation]), [[runId, ['origin', 'resume']]]);
+    const failedItemLink = workerLink(runId, 'cli-failure');
+    await page.goto(`${instance.hubOrigin}/${failedItemLink}`);
+    await page.getByRole('heading', { name: 'Worker item: cli-failure', exact: true }).waitFor();
+    await page.getByText(failure.error.message, { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Queue retry', exact: true }).count(), 0);
+
     return {
       proof: 'mixed-worker-batch',
       recordedAt: new Date().toISOString(),
@@ -333,6 +348,8 @@ async function proof() {
       receipts: { recordedWriteAttempts: recorded.attempt, initiallyAbsentWriteAttempts: repeated.attempt },
       retainedWithoutRerun: retained.length,
       terminalFailures: { [failure.error.code]: 1 },
+      terminalFailureRetainedAcrossHubRestart: true,
+      terminalFailureVisibleInUi: true,
       codex: instance.codex ? 'real local CLI, synthetic Responses provider' : 'skipped: executable unavailable',
     };
   } finally {

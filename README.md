@@ -1,6 +1,6 @@
 # Automation Hub
 
-A local-first macOS workspace for n8n. Pick a workflow, follow its connections, and inspect what happened at each node in an actual execution. Open Studio when you want Codex to build and test a new automation. n8n owns the workflow, triggers, schedules and runs.
+A local-first macOS workspace for n8n. Describe the outcome in Studio, review the isolated test and approve the exact revision. n8n owns the triggers and runs. The Hub shows the result, the next projected start and the items waiting for you.
 
 [![Recorded dispatch workflow with an execution overlay and node evidence](docs/screenshots/dispatch-dark.png)](docs/verification.md)
 
@@ -18,10 +18,12 @@ bash mac/hub open
 The installer places **Automation Hub Next** in `~/Applications`. The local observer keeps running when the window closes.
 
 - **Explore a recording:** open the sample workspace to inspect a workflow and its recorded executions without connecting an account. It is separate from the live library.
-- **Connect your workflows:** use [the n8n connection guide](engine/README.md) to connect your instance, or start a clean Docker engine. The default connection is read-only. Create the API key in your own n8n editor; the Hub never asks for your n8n account password.
-- **Inspect a run:** select a workflow in the sidebar, choose its execution and select a node. A run uses its execution-specific graph. Outputs and errors are bounded, redacted previews; open the native editor for the complete provider record.
+- **Connect your workflows:** open **Connection settings** to check the observer, its read scopes, Studio and the worker catalog. Use the [connection guide](engine/README.md) for an existing instance or a clean Docker engine. The observer key is read-only; Studio publishing and worker execution use separate credentials.
+- **Inspect a run:** find a workflow by purpose, favorite or status. Its summary separates the n8n outcome, terminal-node output and linked worker checkpoints. Select a node or recorded attempt for the evidence. Large graphs have a **Jump to node** control that restores readable scale. Choose **Published workflow** or an individual execution in **Snapshot** to inspect that exact graph.
 - **Build an automation:** choose **Add automation** and record the trigger, desired result and success criteria. [Studio](hub/studio/README.md) uses Codex and the installed n8n SDK to generate a draft. Review the diff, fixture substitutions and native execution evidence before authorizing that exact version for publication. [Authoring, repair and rollback](hub/author/CONTRACT.md).
 - **Resolve a handoff:** **Needs you** opens the exact blocked item. Inspect the receipt before retrying an uncertain action. In the [320-item rehearsal](checks/batch/evidence.json), both n8n executions succeeded while one item deliberately failed. Eight completed items survived cancellation without rerunning.
+- **Start with a recipe:** choose an editable Studio starter for opportunities, research, inbox follow-up, newsletters, saved ideas or project monitoring. A starter fills in the request and checks; it does not create or activate a workflow.
+- **Report to Grokbot:** configure the [outbound reporting bridge](docs/reporting.md) with a read-only feed and a receiver that acknowledges delivery keys. For unattended operation, see [remote workers over TLS](hub/remote/README.md).
 
 ## Details
 

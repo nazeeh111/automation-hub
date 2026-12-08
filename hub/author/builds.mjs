@@ -22,7 +22,7 @@ export async function queueBuild(record, body, store) {
     if (existing.retryOf !== retryOf) fail(409, 'operation_id_conflict', 'This build ID already belongs to a different command.');
     return existing;
   }
-  if (record.pending || record.publication || activeOperation(currentOperation(record))) {
+  if (record.pending || record.publication || record.rollback || activeOperation(currentOperation(record))) {
     fail(409, 'build_unavailable', 'Resolve the current operation or create a repair request before starting a build.');
   }
   const prior = retryOf && record.operations?.find(candidate => candidate.id === retryOf);

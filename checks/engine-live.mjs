@@ -74,8 +74,9 @@ async function fixtureCredentials(base) {
 async function main() {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
+  const instanceTimezone = 'America/Chicago';
   const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', join(engine, 'compose.yaml'), ...args], {
-    ...options, env: { ...process.env, HUB_ENGINE_PORT: String(port), HUB_ENGINE_TIMEZONE: 'Etc/UTC' },
+    ...options, env: { ...process.env, HUB_ENGINE_PORT: String(port), HUB_ENGINE_TIMEZONE: instanceTimezone },
   });
   const endpoint = docker('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}');
   assert.ok(endpoint.startsWith('unix://') && (!process.env.DOCKER_HOST || process.env.DOCKER_HOST.startsWith('unix://')),
@@ -100,7 +101,8 @@ async function main() {
     const originalKey = keyFingerprint();
     const { observerKey, seedKey, mcpToken, expose } = await fixtureCredentials(base);
     const defaults = parseEnv(await readFile(join(engine, 'service.env.example'), 'utf8'));
-    const env = { ...defaults, HUB_N8N_URL: base, HUB_N8N_API_KEY: observerKey };
+    const env = { ...defaults, HUB_N8N_URL: base, HUB_N8N_API_KEY: observerKey,
+      HUB_N8N_TIMEZONE: instanceTimezone, HUB_N8N_SCHEDULE_VERSION: '2.49.8' };
     const observer = configuration(env);
     const seed = configuration({ HUB_N8N_URL: base, HUB_N8N_API_KEY: seedKey, HUB_N8N_MCP_TOKEN: mcpToken });
     Object.assign(process.env, env);
@@ -130,12 +132,12 @@ async function main() {
     }
 
     const trigger = { id: 'schedule', name: 'Schedule', type: 'n8n-nodes-base.scheduleTrigger',
-      typeVersion: 1, position: [0, 0], parameters: { rule: { interval: [{ field: 'cronExpression', expression: '0 0 29 2 *' }] } } };
+      typeVersion: 1, position: [0, 0], parameters: { rule: { interval: [{ field: 'cronExpression', expression: '0 0 * * *' }] } } };
     const data = { id: 'data', name: 'Published output', type: 'n8n-nodes-base.set',
       typeVersion: 1, position: [200, 0], parameters: { values: { number: [{ name: 'count', value: 42 }] } } };
-    const workflow = (name, node) => ({ name, nodes: [trigger, node],
+    const workflow = (name, node, settings = {}) => ({ name, nodes: [trigger, node],
       connections: { Schedule: { main: [[{ node: node.name, type: 'main', index: 0 }]] } },
-      settings: { timezone: 'Etc/UTC' } });
+      settings });
     const executed = await api(seed, '/workflows', {
       method: 'POST', body: workflow('Executed fixture', { ...data, name: 'Executed output' }),
     });
@@ -165,15 +167,22 @@ async function main() {
     const draft = await update(workflow('Current fixture draft', { ...data, name: 'Draft output' }));
     assert.equal(new Set([draft.versionId, published.versionId, executed.versionId]).size, 3);
 
-    const reconcile = async () => {
+    const reconcile = async (currentVersion, expectedTimezone) => {
       const list = await route('/refresh', 'POST');
       assert.equal(list.observationState, 'observed');
       assert.deepEqual(list.workflows.map(item => item.id), [executed.id]);
       const detail = await route(workflowPath);
-      assert.equal(detail.workflow.versionId, draft.versionId);
+      assert.equal(detail.workflow.versionId, currentVersion);
       assert.equal(detail.workflow.activeVersionId, published.versionId);
       assert.deepEqual(detail.workflow.controls, []);
       assert.ok(detail.graph.nodes.some(node => node.name === 'Draft output'));
+      assert.equal(detail.schedules.versionId, published.versionId);
+      assert.equal(detail.schedules.timezone, expectedTimezone);
+      assert.equal(detail.schedules.upcoming.state, 'projected');
+      const [next] = detail.schedules.upcoming.entries;
+      assert.equal(next?.timezone, expectedTimezone);
+      const localHour = new Intl.DateTimeFormat('en', { timeZone: expectedTimezone, hour: '2-digit', hourCycle: 'h23' });
+      assert.equal(localHour.format(new Date(next.start)), '00');
       const version = await route(`${workflowPath}/versions/${encodeURIComponent(published.versionId)}`);
       assert.ok(version.graph.nodes.some(node => node.name === 'Published output'));
       const receipt = await route(runPath);
@@ -182,18 +191,20 @@ async function main() {
       assert.ok(receipt.graph.nodes.some(node => node.name === 'Executed output'));
       assert.deepEqual(receipt.execution.controls, []);
     };
-    await reconcile();
+    await reconcile(draft.versionId, instanceTimezone);
+    const override = await update(workflow('Current fixture draft', { ...data, name: 'Draft output' }, { timezone: 'Etc/UTC' }));
+    await reconcile(override.versionId, 'Etc/UTC');
     compose('restart', 'n8n');
     start();
     assert.equal(inspect().Id, original.Id);
-    await reconcile();
+    await reconcile(override.versionId, 'Etc/UTC');
     compose('down', '--timeout', '10');
     assert.equal(docker('volume', 'inspect', '--format', '{{.Name}}', volume), volume);
     start();
     assert.notEqual(inspect().Id, original.Id);
     assert.equal(keyFingerprint(), originalKey);
-    await reconcile();
-    console.log('Verified read-only discovery, current/published/executed graphs, native execution, and workflow/run/key persistence.');
+    await reconcile(override.versionId, 'Etc/UTC');
+    console.log('Verified read-only discovery, current/published/executed graphs, published timezone, native execution, and workflow/run/key persistence.');
   } finally {
     try { await hub?.close(); } finally {
       try { compose('down', '--volumes', '--timeout', '10'); } finally {

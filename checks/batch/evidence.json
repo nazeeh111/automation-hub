@@ -1,15 +1,15 @@
 {
   "proof": "mixed-worker-batch",
-  "recordedAt": "2026-12-08T05:14:57.522Z",
+  "recordedAt": "2026-12-08T17:55:54.450Z",
   "source": {
     "n8n": "native disposable Docker instance, public execution API with native node run data",
     "hub": "real macOS Hub service, scoped worker API and rendered UI in Chromium",
     "dockerToMac": "direct host.docker.internal with runtime Header Auth",
     "image": "docker.n8n.io/n8nio/n8n:2.49.8"
   },
-  "workflowId": "4S2GLKAFXixUzIc7",
-  "publishedVersionId": "dc7fc143-83b5-45ac-bc74-8ae75533ed2f",
-  "hubRunId": "batch-a244fd43-e13",
+  "workflowId": "ffA15A9d9mUid0Mi",
+  "publishedVersionId": "a4a8ad09-f6f1-4470-9196-78fa3425c3c9",
+  "hubRunId": "batch-9011cd59-900",
   "items": 320,
   "initialExecution": {
     "id": "1",
@@ -64,5 +64,7 @@
   "terminalFailures": {
     "CODEX_EXEC_FAILED": 1
   },
+  "terminalFailureRetainedAcrossHubRestart": true,
+  "terminalFailureVisibleInUi": true,
   "codex": "real local CLI, synthetic Responses provider"
 }

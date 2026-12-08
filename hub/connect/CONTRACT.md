@@ -16,11 +16,29 @@ error in the Hub service convention. Unknown operations return `undefined`.
   `{ state: "restart_required", restartRequired: true }`. Responses never
   contain credentials.
 
-The UI owner can default-import `ConnectN8n` from `hub/connect/ConnectN8n.jsx`
-and render `<ConnectN8n api={api} onConnected={callback} />`. `api` is the
-ordinary authenticated Hub API function. The optional callback receives the
-save receipt, which does **not** indicate that the running process has loaded the
-credentials. Leave the surface mounted to display the restart handoff.
+For live Connection settings, render `<ConnectionSettings api={api}
+resource={inventory} />` from `hub/connect/ConnectionSettings.jsx`, where
+`api` is the authenticated Hub API function and `inventory` is the shared
+`/api/n8n` resource. Scope diagnostics describe operations from the existing
+discovery result. Worker and authoring setup use their existing checks on
+demand. Backup and restore instructions do not inspect local snapshots.
+
+`GET /api/deployment` is UI-role-only on the loopback operator Hub. It returns
+`{ deployment: "local" }` for the default service. The remote worker host
+supplies `{ deployment: "remote", runtime, observedAt, monthlyEstimate }`.
+`runtime` reports the in-process HTTPS listener and the current Hub worker
+recovery state. It is not an external TLS reachability or native execution
+check. `monthlyEstimate` is `{ currency, amount }` from the optional remote
+environment settings, or `null` if absent/invalid. It is not provider billing.
+The TLS worker gateway does not forward this route. The reporting instructions
+specify how to verify the separate receiver; this route does not read bridge
+secrets, state or receipts.
+
+For a standalone wizard, render `<ConnectN8n api={api}
+onConnected={callback} />` from `hub/connect/ConnectN8n.jsx`. The optional
+callback receives the save receipt, which does **not** indicate that the
+running process has loaded the credentials. Leave the wizard mounted to
+display the restart handoff.
 
 macOS uses its existing launcher lifecycle: quit the open Hub window, then run
 `bash mac/hub stop` followed by `bash mac/hub open` from the checkout. The

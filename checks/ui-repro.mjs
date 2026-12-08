@@ -28,6 +28,14 @@ test('real recording: select and inspect nodes, favorite and filter, monitor run
     await diagram.waitFor();
     await expect(diagram.locator('.hub-graph-node')).toHaveCount(11);
     await expect(page.getByRole('main').getByRole('heading',{level:1})).toHaveText('Reconcile dispatch receipts');
+    const brief=page.getByRole('region',{name:'Automation summary'});
+    await expect(brief).toContainText('Released · Recheck queued');
+    await expect(brief).toContainText('External effect unverified');
+    await expect(brief).toContainText('10 nodes reported');
+    await rail.getByLabel('Status',{exact:true}).selectOption('Last run failed');
+    await expect(rail.getByRole('link',{name:'Audit transfer ledger',exact:true})).toBeVisible();
+    await expect(rail.getByRole('link',{name:'Reconcile dispatch receipts',exact:true})).toHaveCount(0);
+    await rail.getByLabel('Status',{exact:true}).selectOption('');
     await diagram.getByRole('button',{name:/^Receipt matches\?/}).click();
     const inspector=page.getByRole('complementary',{name:'Receipt matches?'});
     await inspector.waitFor();
@@ -54,6 +62,10 @@ test('real recording: select and inspect nodes, favorite and filter, monitor run
       await expect(page.locator('html')).toHaveAttribute('data-theme',theme);
       if(screenshots) await page.screenshot({path:join(screenshots,`dispatch-${theme}.png`)});
     }
+    await page.getByRole('button',{name:'Workflow overview',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Current graph',exact:true})).toBeVisible();
+    await expect(brief).toContainText('Terminal output: Held');
+    await expect(brief).toContainText('External effect unverified');
     await rail.getByRole('link',{name:/Run monitor/}).click();
     await page.getByRole('button',{name:'Recent runs'}).click();
     const failed=page.getByRole('main').getByRole('link').filter({hasText:'Audit transfer ledger'}).filter({hasText:/Error|Failed/i});

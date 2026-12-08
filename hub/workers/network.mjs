@@ -13,21 +13,23 @@ for (const cidr of [
   ['203.0.113.0', 24], ['224.0.0.0', 3],
 ]) blocked.addSubnet(...cidr);
 
+export function lookupPublic(host, _options, callback) {
+  lookup(host, { family: 4, all: true }, (error, addresses) => {
+    if (error) return callback(error);
+    if (!addresses.length || addresses.some(({ address }) => blocked.check(address))) {
+      return callback(workerFailure('NETWORK_SCOPE_DENIED', 'The hostname did not resolve to an allowed public address.'));
+    }
+    callback(null, addresses[0].address, 4);
+  });
+}
+
 export function scopedResponse(url, { signal, body, headers = {}, types, limit = 64 * 1024 }) {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const req = request(url, {
       signal, method: body ? 'POST' : 'GET', headers, agent: false,
       family: 4,
-      lookup(host, _options, callback) {
-        lookup(host, { family: 4, all: true }, (error, addresses) => {
-          if (error) return callback(error);
-          if (!addresses.length || addresses.some(({ address }) => blocked.check(address))) {
-            return callback(workerFailure('NETWORK_SCOPE_DENIED', 'The hostname did not resolve to an allowed public address.'));
-          }
-          callback(null, addresses[0].address, 4);
-        });
-      },
+      lookup: lookupPublic,
     }, response => {
       const contentType = response.headers['content-type']?.split(';')[0].trim().toLowerCase();
       if (response.statusCode < 200 || response.statusCode >= 300) {

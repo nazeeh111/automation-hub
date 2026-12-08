@@ -42,7 +42,9 @@ same batch, unrelated native scopes stay empty, and the selected execution
 labels the worker linkage and independent native verification separately.
 The check compares the first eight items with their original complete
 records, verifies every normalized result and its attempt count, and checks
-that one terminal item failure did not prevent the 319 successes. The n8n
+that one terminal item failure did not prevent the 319 successes. It restarts
+the Hub once more, checks the final counts and exact failure record, and opens
+the failed item in the UI. The n8n
 execution status, wait nodes and group counts come from the isolated
 instance's public execution API. The restarted fixture Hub points its CLI
 worker at `/usr/bin/false` to produce the terminal failure deterministically;

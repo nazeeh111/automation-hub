@@ -419,7 +419,8 @@ try {
         await page.getByRole('combobox',{name:'Snapshot'}).waitFor();
         assert.equal(await page.getByRole('combobox',{name:'Snapshot'}).inputValue(),`run:${externalRun.executionId}`);
         const metadata = page.locator('.hub-evidence').filter({ has: page.getByRole('heading', { name: 'Execution metadata', exact: true }) });
-        await metadata.getByText('Success', { exact: true }).waitFor();
+         await metadata.getByText('Success', { exact: true }).waitFor();
+         await metadata.getByText('Times and identifiers', { exact: true }).click();
         await metadata.getByText(edited.versionId, { exact: true }).waitFor();
         await checkGraph(page, 'Execution graph');
         await page.getByRole('heading', { name: 'Execution result', exact: true }).waitFor();

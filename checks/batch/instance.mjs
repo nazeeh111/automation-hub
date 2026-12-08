@@ -172,7 +172,7 @@ export async function startInstance() {
       label: 'Disposable batch proof', scopes, expiresAt: Math.floor(Date.now() / 1000) + 3600,
     } })).data.rawApiKey;
     assert.ok(apiKey, 'n8n minted a disposable scoped key');
-    const initialPid = await startHub();
+    let hubPid = await startHub();
     const catalog = await worker('/catalog', { role: 'runtime' });
     assert.equal(catalog.mode, 'fixture');
     assert.equal(catalog.workers.find(item => item.id === 'browser.review')?.setup, 'ready',
@@ -185,7 +185,8 @@ export async function startInstance() {
         assert.equal((await stopHub('SIGKILL')).signal, 'SIGKILL');
         const pid = await startHub();
         assert.equal(hubOrigin, previous);
-        assert.notEqual(pid, initialPid);
+        assert.notEqual(pid, hubPid);
+        hubPid = pid;
       },
       async createRuntimeCredential(name) {
         const result = await n8n('/api/v1/credentials', { method: 'POST', status: 200, body: {

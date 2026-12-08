@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { createDeploymentRoute, localDeploymentRoute } from '../hub/connect/deployment.mjs';
 import { startHub } from '../hub/service.mjs';
 
 async function openWorkspace(browser, origin, token) {
@@ -25,7 +26,7 @@ export async function verifyVisualizer(origin, token, workflowName, executionId)
     await page.getByRole('button', { name: 'Recent runs', exact: true }).click();
     await page.getByRole('main').getByRole('link', { name: new RegExp(`Execution ${executionId}(?: |$)`) }).click();
     await page.getByRole('heading', { name: 'Execution graph', exact: true }).waitFor();
-    await page.getByText(`Execution ${executionId}`, { exact: true }).waitFor();
+    assert.equal(await page.getByRole('combobox',{name:'Snapshot'}).inputValue(), `run:${executionId}`);
     await diagram.getByRole('button', { name: /^Review,/ }).click();
     const evidence = page.getByRole('complementary', { name: 'Review', exact: true });
     await evidence.getByText('Output items', { exact: true }).waitFor();
@@ -43,11 +44,63 @@ async function verifyWizard() {
   const fixtureKey = 'disposable-browser-fixture';
   let hub, browser, submissions = 0;
   let engineRunning = false;
+  let configured = false;
+  let refreshed = 0;
+  let workerChecks = 0;
+  let authorChecks = 0;
+  let deploymentRoute = localDeploymentRoute;
   try {
     hub = await startHub({
       directory, port: 0,
       modules: {
-        n8n: { n8nRoute: () => ({ connection: { state: 'unconfigured' }, workflows: [] }) },
+        deployment: { deploymentRoute: args => deploymentRoute(args) },
+        n8n: {
+          n8nRoute({ path, method }) {
+            if (path === '/api/n8n/refresh') {
+              assert.equal(method, 'POST');
+              refreshed += 1;
+            }
+            if (path.startsWith('/api/n8n/runs')) return { runs: [] };
+            if (!configured) return { connection: { state: 'unconfigured' }, workflows: [] };
+            return {
+              connection: { state: refreshed ? 'ready' : 'unavailable', baseUrl: editorUrl, reason: refreshed ? null : 'N8N_AUTH' },
+              capabilities: {
+                api: refreshed ? { state: 'ready', operations: ['getWorkflows'] } : { state: 'unavailable', operations: [] },
+                mcp: { state: 'unconfigured', tools: [] },
+              },
+              coverage: { executions: 'unavailable' },
+              workflows: [],
+            };
+          },
+        },
+        workers: {
+          workerRoute({ path, method }) {
+            assert.equal(method, 'GET');
+            if (path === '/api/workers/needs-you') return { items: [] };
+            assert.equal(path, '/api/workers/catalog');
+            workerChecks += 1;
+            return workerChecks === 1
+              ? { mode: 'production', setup: 'missing_policy', workers: [] }
+              : { mode: 'production', setup: 'ready', workers: [
+                { id: 'fixture.review', kind: 'browser', setup: 'chromium_setup_required' },
+                { id: 'fixture.summarize', kind: 'codex', setup: 'codex_budget_setup_required' },
+              ] };
+          },
+        },
+        author: {
+          authorRoute({ path, method, query }) {
+            assert.equal(path, '/api/author');
+            assert.equal(method, 'GET');
+            assert.equal(query.get('view'), 'capabilities');
+            authorChecks += 1;
+            return { capabilities: {
+              configured: authorChecks >= 3,
+              publicationReady: authorChecks >= 2,
+              publicationTarget: authorChecks >= 2 ? 'fixture' : null,
+              reason: authorChecks === 1 ? 'Configure the dedicated loopback n8n publication engine.' : null,
+            } };
+          },
+        },
         connect: {
           connectRoute({ path, body, role }) {
             assert.equal(role, 'ui');
@@ -90,7 +143,79 @@ async function verifyWizard() {
     assert.equal(submissions, 1);
     assert.equal(await masked.count(), 0);
     assert.ok((await wizard.innerText()).includes('bash mac/hub stop'));
-    console.log('Built visualizer: fresh launch, sidebar setup, engine retry, and a single masked read-key save at 320px passed.');
+
+    configured = true;
+    await page.reload();
+    const workspace = page.getByRole('region', { name: 'n8n workspace' });
+    await workspace.getByText(/n8n denied the inventory read/).waitFor();
+    assert.equal(await wizard.count(), 0);
+    assert.equal(await workspace.getByRole('link', { name: 'Open n8n editor' }).getAttribute('href'), `${editorUrl}/`);
+    await workspace.getByText('Review or change private settings', { exact: true }).click();
+    await workspace.getByText('HUB_N8N_API_KEY', { exact: true }).waitFor();
+    await workspace.getByRole('button', { name: 'Refresh n8n' }).click();
+    await workspace.getByText('Connected', { exact: true }).waitFor();
+    assert.equal(refreshed, 1);
+    await workspace.getByText('Observer scope diagnostics', { exact: true }).click();
+    await workspace.getByText('Read operation reported', { exact: true }).waitFor();
+    assert.equal(await workspace.getByText('Read operation not reported. Review this scope in n8n.', { exact: true }).count(), 3);
+    assert.equal(workerChecks, 0);
+    const workers = page.getByRole('region', { name: 'Worker setup' });
+    await workers.getByRole('button', { name: 'Check worker setup', exact: true }).click();
+    await workers.getByText(/To install workers, create workers-policy.json/).waitFor();
+    await workers.getByRole('button', { name: 'Check worker setup again' }).click();
+    await workers.getByText(/Install the project’s Chromium/).waitFor();
+    await workers.getByText(/Review the pinned model, price expiry, and per-item and daily spending limits/).waitFor();
+    assert.equal(workerChecks, 2);
+    assert.equal(await page.locator('input[type=password]').count(), 0);
+
+    assert.equal(authorChecks, 0);
+    const studio = page.getByRole('region', { name: 'Studio and publication' });
+    await studio.getByRole('button', { name: 'Check authoring setup', exact: true }).click();
+    await studio.getByText('Not checked', { exact: true }).waitFor();
+    await studio.getByText('Configure the dedicated loopback n8n publication engine.', { exact: false }).waitFor();
+    await studio.getByText('Set up the publication connection', { exact: true }).click();
+    await studio.getByText('HUB_AUTHOR_N8N_API_KEY', { exact: true }).waitFor();
+    await studio.getByText('Set up Build and test', { exact: true }).click();
+    await studio.getByRole('link', { name: 'Open Studio' }).waitFor();
+    const checkAuthor = studio.getByRole('button', { name: 'Check authoring setup again' });
+    await checkAuthor.click();
+    await studio.getByText('Verified fixture target', { exact: true }).waitFor();
+    await studio.getByText('Unavailable', { exact: true }).waitFor();
+    await checkAuthor.click();
+    await studio.getByText('Isolated runtime verified', { exact: true }).waitFor();
+    assert.equal(authorChecks, 3);
+
+    const backup = page.getByRole('region', { name: 'Backup and restore' });
+    await backup.getByText(/does not report whether a snapshot exists/).waitFor();
+    await backup.getByText('Back up and rehearse a Hub restore', { exact: true }).click();
+    await backup.getByText(/restore-hub "\$SNAPSHOT" "\$REHEARSAL"/).waitFor();
+    await backup.getByText('Back up and rehearse an n8n restore', { exact: true }).click();
+    await backup.getByText(/restore-n8n "\$SNAPSHOT"/).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'configured settings fit a 320px viewport');
+
+    const workerOrigin = () => 'https://workers.example.test:8443';
+    deploymentRoute = createDeploymentRoute({ workerOrigin });
+    configured = false;
+    await page.reload();
+    const deployment = page.getByRole('region', { name: 'Remote deployment' });
+    await deployment.getByText('Listening on the remote host', { exact: true }).waitFor();
+    await deployment.getByText(workerOrigin(), { exact: true }).waitFor();
+    await deployment.getByText('Unknown', { exact: true }).waitFor();
+    assert.ok(await deployment.locator('time').getAttribute('datetime'));
+    assert.equal(await wizard.count(), 0);
+    assert.equal(await studio.count(), 0);
+    await workspace.getByText('Use an existing n8n workspace', { exact: true }).click();
+    await workspace.getByText('/etc/automation-hub-remote/service.env', { exact: true }).waitFor();
+    deploymentRoute = createDeploymentRoute({ workerOrigin, amount: '12.50', currency: 'USD' });
+    await deployment.getByRole('button', { name: 'Refresh deployment status' }).click();
+    await deployment.getByText('USD 12.50 / month', { exact: true }).waitFor();
+    await deployment.getByText(/no billing data from a provider/).waitFor();
+    const reporting = page.getByRole('region', { name: 'Reporting bridge' });
+    await reporting.getByText(/does not observe bridge process or delivery status/).waitFor();
+    await reporting.getByText('Set up or verify the reporting handoff', { exact: true }).click();
+    await reporting.getByText('systemctl is-active automation-hub-grokbot', { exact: true }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'remote settings fit a 320px viewport');
+    console.log('Built visualizer: connection onboarding, diagnostics, recovery, and remote estimate and reporting handoff at 320px passed.');
   } finally {
     await browser?.close();
     await hub?.close();

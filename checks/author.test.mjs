@@ -163,6 +163,155 @@ test('repair deduplicates queued work and drafts from execution metadata', async
   assert.equal(executionReads, 1);
 });
 
+test('cutover recovery can abandon the replacement and restore exactly the original after restart', async t => {
+  const { open } = await setup(t);
+  const target = {
+    ...makeDraft().workflow, id: 'original', active: true,
+    versionId: 'original-version', activeVersionId: 'original-version',
+  };
+  const studio = { createStudioDraft: makeDraft, testStudioDraft: () => isolatedEvidence };
+  const workflows = new Map([[target.id, structuredClone(target)]]);
+  const get = async id => structuredClone(workflows.get(id));
+  const mutations = [];
+  const native = {
+    get, getOrNull: get, assertDefinition: get, cutoverReady: true, idempotencyVerified: true, credentialFingerprint: 'fixture',
+    async create(workflow) {
+      const replacement = { ...workflow, id: 'replacement', versionId: 'replacement-version', active: false, activeVersionId: null };
+      workflows.set(replacement.id, replacement);
+      return get(replacement.id);
+    },
+    async unpublish(id, key) {
+      if (mutations.some(mutation => mutation.key === key)) return get(id);
+      mutations.push({ id, key });
+      Object.assign(workflows.get(id), { active: false, activeVersionId: null });
+      throw Object.assign(new Error('Lost unpublish response.'), { status: 503 });
+    },
+    async publish(id, version, key) {
+      mutations.push({ id, version, key });
+      Object.assign(workflows.get(id), { active: true, activeVersionId: version });
+      throw Object.assign(new Error('Lost restore response.'), { status: 503 });
+    },
+  };
+  const first = open(studio, native);
+  const command = (call, id, verb, body) => call('POST', `/${id}/${verb}`, body);
+  const { id } = await first.call('POST', '', { ...request, workflowId: target.id });
+  const drafted = await command(first.call, id, 'draft');
+  assert.equal(drafted.draft.cutover.versionId, target.versionId);
+  const { revision } = drafted.draft;
+  await command(first.call, id, 'test', { revision });
+  native.cutoverReady = false;
+  await assert.rejects(command(first.call, id, 'publish', { revision, approved: true, strategy: 'cutover' }),
+    { status: 409, code: 'cutover_engine_required' });
+  assert.equal(workflows.size, 1);
+  native.cutoverReady = true;
+  await assert.rejects(command(first.call, id, 'publish', { revision, approved: true, strategy: 'cutover' }), { status: 503 });
+  assert.equal((await get(target.id)).active, false);
+  assert.equal((await get('replacement')).active, false);
+
+  const { call } = open(studio, native);
+  const { recovery } = await call('GET', `/${id}`);
+  const restore = { operationId: recovery.operationId, revision, approved: true, restoreOriginal: true };
+  assert.equal(recovery.canRestoreOriginal, true);
+  await assert.rejects(command(call, id, 'reconcile', { ...restore, revision: 'different' }), { status: 409 });
+  workflows.get(target.id).settings = { timezone: 'Etc/UTC' };
+  // A mismatched definition cannot be touched even with explicit recovery approval.
+  await assert.rejects(command(call, id, 'reconcile', restore), { status: 409 });
+  assert.equal(mutations.length, 1);
+  workflows.get(target.id).settings = {};
+  await assert.rejects(command(call, id, 'reconcile', restore), { status: 503 });
+  const pending = (await call('GET', `/${id}`)).recovery;
+  const resume = { operationId: pending.operationId, revision, approved: true };
+  assert.equal(pending.phase, 'restore-original');
+  const recovered = await command(call, id, 'reconcile', restore);
+  assert.equal(recovered.status, 'rolled_back');
+  assert.equal(recovered.publication, null);
+  assert.equal(recovered.rollback.restoredVersionId, target.versionId);
+  assert.equal((await get(target.id)).activeVersionId, target.versionId);
+  assert.equal((await get('replacement')).active, false);
+  assert.deepEqual(mutations.map(item => item.key.split(':').at(-1)), ['pause-original', 'restore-original']);
+  assert.deepEqual((await command(call, id, 'reconcile', restore)).rollback, recovered.rollback);
+  assert.deepEqual((await command(call, id, 'reconcile', resume)).rollback, recovered.rollback);
+});
+
+test('cutover withholds reverse while native publish is processing and monitors both original and replacement', async t => {
+  const { open } = await setup(t);
+  const target = {
+    ...makeDraft().workflow, id: 'original', active: true,
+    versionId: 'original-version', activeVersionId: 'original-version',
+  };
+  const studio = { createStudioDraft: makeDraft, testStudioDraft: () => isolatedEvidence };
+  const workflows = new Map([[target.id, structuredClone(target)]]);
+  const get = async id => structuredClone(workflows.get(id));
+  const updateActivity = (id, version) => {
+    Object.assign(workflows.get(id), { active: version !== null, activeVersionId: version });
+    assert(!(workflows.get(target.id).active && workflows.get('replacement').active));
+  };
+  const release = deferred();
+  let nativeCompletion, acknowledged = false;
+  const writes = [];
+  const native = {
+    get, getOrNull: get, assertDefinition: get, cutoverReady: true, idempotencyVerified: true, credentialFingerprint: 'fixture',
+    executions: async () => [{ id: '1', status: 'success', startedAt: new Date().toISOString() }],
+    async create(workflow) {
+      workflows.set('replacement', { ...workflow, id: 'replacement', versionId: 'replacement-version', active: false, activeVersionId: null });
+      return get('replacement');
+    },
+    async unpublish(id, key) { writes.push({ id, key }); updateActivity(id, null); },
+    async publish(id, version, key) {
+      writes.push({ id, key });
+      if (id === target.id) {
+        updateActivity(id, version);
+        return;
+      }
+      if (!nativeCompletion) {
+        nativeCompletion = release.promise.then(() => { updateActivity(id, version); acknowledged = true; });
+        throw Object.assign(new Error('Connection timed out before native publication finished.'), { status: 503 });
+      }
+      if (!acknowledged) throw Object.assign(new Error('Idempotency key is still processing.'), { status: 409 });
+    },
+  };
+  const { call } = open(studio, native);
+  const { id } = await call('POST', '', { ...request, workflowId: target.id });
+  const command = (verb, body) => call('POST', `/${id}/${verb}`, body);
+  const { draft } = await command('draft');
+  await command('test', { revision: draft.revision });
+  await assert.rejects(command('publish', { revision: draft.revision, approved: true, strategy: 'cutover' }), { status: 503 });
+  const { recovery } = await call('GET', `/${id}`);
+  const resume = { operationId: recovery.operationId, revision: recovery.revision, approved: true };
+  const restore = { ...resume, restoreOriginal: true };
+  assert.equal(recovery.canRestoreOriginal, false);
+  assert.equal((await get(target.id)).active, false);
+  assert.equal((await get('replacement')).active, false);
+  await assert.rejects(command('reconcile', restore), { code: 'cutover_publish_unsettled' });
+  await assert.rejects(command('reconcile', resume), { status: 409 });
+  assert.equal((await call('GET', `/${id}`)).recovery.operationId, recovery.operationId);
+  release.resolve();
+  await nativeCompletion;
+  await assert.rejects(command('reconcile', restore), { code: 'cutover_publish_unsettled' });
+  const published = await command('reconcile', resume);
+  assert.equal(published.status, 'published');
+  assert.deepEqual(writes.filter(write => write.id === 'replacement').map(write => write.key),
+    Array(3).fill(`${recovery.operationId}:publish`));
+
+  const monitor = async (health, originalState) => {
+    const checked = (await command('monitor')).monitor;
+    assert.equal(checked.health, health);
+    assert.equal(checked.originalState, originalState);
+  };
+  const original = workflows.get(target.id);
+  await monitor('healthy', 'inactive');
+  Object.assign(original, { active: true, activeVersionId: target.versionId });
+  await monitor('drifted', 'active');
+  Object.assign(original, { active: false, activeVersionId: null, name: 'Outside edit' });
+  await monitor('drifted', 'changed');
+  const rollback = { revision: published.publication.revision, approved: true };
+  await assert.rejects(command('rollback', rollback), { status: 409 });
+  original.name = target.name;
+  await monitor('healthy', 'inactive');
+  assert.equal((await command('rollback', rollback)).rollback.restoredVersionId, target.versionId);
+  assert.equal((await get('replacement')).active, false);
+});
+
 test('build capacity, exact cancellation and Codex quota are visible in durable receipts', async t => {
   const { connect } = await setup(t);
   // Hold both model calls while the rest of the queue remains cancelable.

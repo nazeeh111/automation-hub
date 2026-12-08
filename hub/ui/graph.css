@@ -110,8 +110,16 @@
 
 @media (min-width: 960px) {
   .hub-workflow-graph[data-spacious="true"] .hub-graph-viewport {
-    height: clamp(var(--graph-height), 53vh, 600px);
+    height: clamp(288px, calc(100vh - 550px), 580px);
   }
+}
+.hub-node-jump {
+  max-width: min(170px, 40vw);
+  min-height: 36px;
+  color: var(--hub-text);
+  background: var(--graph-node);
+  border: 1px solid var(--hub-control);
+  border-radius: 5px;
 }
 
 .hub-workflow-graph .hub-graph-viewport[data-scrollable="true"] { cursor: grab; }

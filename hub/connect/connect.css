@@ -19,8 +19,8 @@
   background: var(--hub-accent-pale);
   border-radius: 8px;
 }
-.hub-connect :is(p, h3, h4, pre) { margin: 0; }
-.hub-connect-heading h3 { font-size: 18px; font-weight: 600; }
+.hub-connect :is(p, h2, h3, h4, pre) { margin: 0; }
+.hub-connect-heading :is(h2, h3) { font-size: 18px; font-weight: 600; }
 .hub-connect-heading p, .hub-connect-field > span, .hub-connect-form footer > span { color: var(--hub-muted); }
 .hub-connect-address {
   display: flex;
@@ -74,6 +74,12 @@
 .hub-connect-note { display: grid; gap: 8px; }
 .hub-connect pre { padding: 8px 12px; background: var(--hub-raised); border-radius: 8px; }
 .hub-connect .hub-connect-error { color: var(--hub-bad); background: var(--hub-bad-pale); padding: 8px 12px; border-radius: 8px; }
+.hub-connect-instructions { padding-inline-start: 22px; }
+.hub-connect-instructions li + li { margin-top: 6px; }
+.hub-connect-diagnostics { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.hub-connect-diagnostics > * { padding: 8px 12px; background: var(--hub-raised); border-radius: 8px; }
+.hub-connect-diagnostics dd { margin: 2px 0 0; color: var(--hub-secondary); }
+.hub-connect-diagnostics dt { font-weight: 600; }
 
 @media (max-width: 480px) {
   .hub-connect { padding: 12px; }

@@ -26,6 +26,25 @@
 .viz-snapshot-select{display:inline-flex;gap:8px;align-items:center;font-size:12px;color:var(--hub-muted);max-width:100%}
 .viz-snapshot-select select{max-width:min(290px,58vw);min-height:32px;padding:4px 8px;background:var(--hub-surface);color:var(--hub-text);border:1px solid var(--hub-control);border-radius:5px}
 .viz-sample-label{display:inline-flex}
+.viz-run-brief{border-block:1px solid var(--hub-line);padding:12px 0;color:var(--hub-text)}
+.viz-run-facts{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(2,minmax(0,1fr));gap:16px}
+.viz-run-facts>div{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px;overflow-wrap:anywhere}
+.viz-run-facts span,.viz-run-facts small,.viz-brief-note{color:var(--hub-muted);font-size:12px}
+.viz-run-facts strong{font-size:14px;font-weight:550;line-height:1.35;font-variant-numeric:tabular-nums}
+.viz-run-facts>div:first-child strong{font-size:17px}
+.viz-brief-link{display:inline-flex;gap:4px;align-items:center;margin-top:8px}
+.viz-brief-note{margin:8px 0 0}
+.viz-blocked{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 16px}
+.viz-blocked strong{color:var(--hub-warn)}
+.viz-blocked ul{list-style:none;padding:0;margin:0}
+.viz-run-brief .hub-evidence{margin:12px 0 0;padding:8px 0 0;border:0;border-top:1px solid var(--hub-line)}
+.viz-library-filters{display:flex;gap:8px}
+.viz-library-filters label{display:grid;gap:4px;min-width:0;flex:1;font-size:12px;color:var(--hub-rail-muted)}
+.viz-library-filters select{width:100%;min-height:32px;padding:4px;border:1px solid var(--hub-control);border-radius:5px;color:var(--hub-rail-ink)}
+@media(max-width:600px){
+  .viz-run-facts{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .viz-run-facts>div:first-child{grid-column:1/-1}
+}
 @media(min-width:960px){[data-index-collapsed=true] .viz-compact-rail{display:flex;flex-direction:column;align-items:center;gap:10px}
   .viz-compact-rail a,.viz-compact-rail button{display:grid;place-items:center;width:36px;height:36px;background:transparent;color:var(--hub-rail-ink);border:0;border-radius:5px}
   .viz-compact-rail :is(a,button):hover{background:var(--hub-rail-selected)}}

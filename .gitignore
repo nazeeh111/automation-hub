@@ -29,6 +29,9 @@ runtime/
 *.token
 *.env
 checks/.n8n-backup-proof-*/
+checks/.n8n-empty-proof-*/
+checks/.n8n-upgrade-proof-*/
+checks/.connect-ui-*/
 checks/.hub-backup-proof-*/
 checks/review-ui/
 mac/.build/

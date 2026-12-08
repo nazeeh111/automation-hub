@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -78,6 +78,8 @@ test('a quiescent Hub snapshot restores workflow preferences and redacted n8n ob
     await assert.rejects(lstat(snapshot), { code: 'ENOENT' });
     await hub.close();
     hub = null;
+    await mkdir(join(source, 'browser-sessions'), { mode: 0o700 });
+    await writeFile(join(source, 'browser-sessions', 'synthetic-cookie'), 'local account session', { mode: 0o600 });
 
     const lease = new DatabaseSync(join(source, 'service-lock.sqlite'));
     try {
@@ -104,6 +106,7 @@ test('a quiescent Hub snapshot restores workflow preferences and redacted n8n ob
     }
     await backupHub(source, snapshot);
     await assert.rejects(lstat(join(snapshot, 'data', 'service-lock.sqlite')), { code: 'ENOENT' });
+    await assert.rejects(lstat(join(snapshot, 'data', 'browser-sessions')), { code: 'ENOENT' });
     await restoreHub(snapshot, restored);
     await assert.rejects(restoreHub(snapshot, restored), { code: 'EEXIST' });
     assert.equal((await lstat(join(restored, 'ui.token'))).mode & 0o777, 0o600);

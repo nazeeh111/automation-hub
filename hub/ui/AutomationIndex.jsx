@@ -3,9 +3,17 @@ import {Status,Timestamp} from './AutomationParts.jsx';
 import Icon from './Icon.jsx';
 import {automationLink} from './routes.mjs';
 
+const statusFilters = {
+  'In progress': row => ['new','queued','running','waiting'].includes(row.latestExecution?.status),
+  'Last run failed': row => ['error','crashed','failed'].includes(row.latestExecution?.status),
+  'Published': row => row.active === true && !row.archived,
+  'Not published': row => row.active === false || row.archived,
+};
+
 export default function AutomationIndex({workflows,inventory,current,sample,preferences,change,liveRuns,view,attentionCount}) {
   const [term,setTerm]=useState('');
   const [tag,setTag]=useState('');
+  const [status,setStatus]=useState('');
   const [mobileSearchFocus,setMobileSearchFocus]=useState(false);
   const list=useRef(null);
   const search=useRef(null);
@@ -33,15 +41,17 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
     if(view==='library' && mobileSearchFocus) {search.current?.focus();setMobileSearchFocus(false);}
   },[view,mobileSearchFocus]);
   const instanceId=inventory.data?.connection.instanceId ?? 'unconfigured';
+  const connection=inventory.data?.connection.state;
+  const offline=!sample && Boolean(inventory.error || inventory.data?.observationState==='offline' || connection==='unavailable');
   const favorites=new Set(preferences.favorites.filter(row=>row.instanceId===instanceId).map(row=>row.id));
   const tags=[...new Set(workflows.flatMap(row=>row.tags ?? []))].sort();
   const normalized=term.trim().toLowerCase();
-  const filtered=workflows.filter(row=>(!tag || row.tags?.includes(tag)) &&
+  const filtered=workflows.filter(row=>(!tag || row.tags?.includes(tag)) && (!status || statusFilters[status](row)) &&
     [row.name,...(row.tags ?? [])].join(' ').toLowerCase().includes(normalized));
   const groups=new Map();
   for (const row of filtered) {
     if(favorites.has(row.id)) continue;
-    const group=row.tags?.[0] ?? 'Workflows';
+    const group=tag || row.tags?.[0] || 'Untagged';
     if(!groups.has(group)) groups.set(group,[]);
     groups.get(group).push(row);
   }
@@ -94,23 +104,32 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
       <a className="hub-index-attention" href={automationLink('runs')} aria-current={view==='runs'?'page':undefined}>
         <Icon name="clock"/><span>Run monitor</span>{liveRuns?.length>0 && <b>{liveRuns.length}</b>}
       </a>
-      {!sample && <a className="hub-index-attention" href={automationLink('attention')} aria-current={view==='attention'?'page':undefined}><Icon name="inbox"/><span>Needs you</span>{attentionCount>0 && <b>{attentionCount}</b>}</a>}
+      {!sample && <a className="hub-index-attention" href={automationLink('attention')} aria-current={view==='attention'?'page':undefined}><Icon name="inbox"/><span>Needs you</span>{Boolean(attentionCount) && <b>{attentionCount}</b>}</a>}
       <label className="hub-index-search"><Icon name="search"/><input ref={search} type="search" value={term} onChange={e=>setTerm(e.target.value)}
         onKeyDown={keys} aria-label="Search workflows" placeholder="Find a workflow"/></label>
-      {tags.length>0 && <label className="hub-index-purpose">Purpose <select value={tag} onChange={e=>setTag(e.target.value)}>
-        <option value="">All purposes</option>{tags.map(name=><option key={name}>{name}</option>)}</select></label>}
+      {workflows.length>0 && <div className="viz-library-filters">
+        {tags.length>0 && <label>Purpose<select aria-label="Purpose" value={tag} onChange={e=>setTag(e.target.value)}>
+          <option value="">All purposes</option>{tags.map(name=><option key={name}>{name}</option>)}</select></label>}
+        <label>Status<select aria-label="Status" value={status} onChange={e=>setStatus(e.target.value)}>
+          <option value="">All statuses</option>{Object.keys(statusFilters).map(name=><option key={name}>{name}</option>)}</select></label>
+      </div>}
     </div>
     <div className="hub-index-scroll" ref={list} onKeyDown={keys}>
       {group('Favorites',filtered.filter(row=>favorites.has(row.id)),'favorites')}
       {[...groups].sort(([a],[b])=>a.localeCompare(b)).map(([name,rows])=>group(name,rows,'purpose'))}
-      {!filtered.length && <p className="viz-index-empty">{workflows.length?'No matching workflows':inventory.loading?'Reading workflows…':'No workflows to display'}</p>}
+      {!filtered.length && <p className="viz-index-empty">{workflows.length?'No matching workflows':inventory.loading?'Reading workflows…':
+        offline ? 'Workflow library unavailable' : 'No workflows to display'}</p>}
+      {!filtered.length && (normalized || tag || status) && <button className="hub-button hub-button-plain" onClick={()=>{
+        setTerm('');setTag('');setStatus('');search.current?.focus();
+      }}>Clear filters</button>}
       {!sample && !workflows.length && <a className="hub-index-inline" href={automationLink(null,{source:'sample'})}>Recorded sample <Icon name="arrow"/></a>}
     </div>
     <footer className="hub-index-footer">
       {sample && <a href={automationLink(null,{source:'live'})}><Icon name="back"/><span>Back to live</span></a>}
       {!sample && <div className="hub-index-utilities"><a href={automationLink('authoring')}>Studio</a><a href={automationLink('workers')}>Worker runs</a></div>}
       <a href={automationLink('setup',{source:'live'})} title="Connection settings"><Icon name="settings"/><span>Connection settings</span></a>
-      <small>{sample?'Recorded workspace':inventory.data?.connection.state==='ready'?'Connected to n8n':'Local workspace'}</small>
+      <small>{sample?'Recorded workspace':offline ? <>n8n unavailable{inventory.data?.observedAt && <> · Last observed <Timestamp compact value={inventory.data.observedAt}/></>}</> :
+        connection==='ready'?'Connected to n8n':connection==='connecting'?'Connecting to n8n':'Local workspace'}</small>
     </footer>
   </aside>;
 }

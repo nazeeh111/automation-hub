@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { isAbsolute, join } from 'node:path';
+import { browserSessionPolicy } from './browser-session/policy.mjs';
+import { codexBudget, fitsCodexInput, utcDay } from './codex-budget.mjs';
+import { defaultStartsPerMinute } from './start-rate.mjs';
 
 export const validText = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 500;
 export const keys = (value, allowed) => value && typeof value === 'object' && !Array.isArray(value)
@@ -56,7 +59,7 @@ function executable(path) {
   if (!info.isFile() || !(info.mode & 0o111) || (info.mode & 0o022)) throw new Error('Invalid executable');
 }
 
-export function readPolicy(directory) {
+export function readPolicy(directory, { remote = false } = {}) {
   // Only process configuration enables fixtures; a request or policy cannot enable them.
   if (process.env.HUB_WORKER_FIXTURES === '1') return { fixtures: true };
   const path = join(directory, 'workers-policy.json');
@@ -67,30 +70,42 @@ export function readPolicy(directory) {
         || !Array.isArray(policy.hosts) || policy.hosts.length > 30
         || !policy.hosts.every(host => typeof host === 'string' && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host))
         || !Array.isArray(policy.workers) || policy.workers.length > 50) throw new Error('Invalid manifest');
-    if (policy.codex !== undefined && (!keys(policy.codex, ['executable', 'keyFile', 'dailyCalls'])
+    if (policy.codex !== undefined && (!keys(policy.codex, [
+      'executable', 'keyFile', 'dailyCalls', 'perItemMicroUsd', 'dailyMicroUsd', 'pricing',
+    ])
         || !Number.isInteger(policy.codex.dailyCalls) || policy.codex.dailyCalls < 1
         || policy.codex.dailyCalls > 50 || typeof policy.codex.keyFile !== 'string'
         || !isAbsolute(policy.codex.keyFile))) throw new Error('Invalid Codex limits');
     const workers = Object.create(null);
     for (const definition of policy.workers) {
-      const { id, kind, description } = definition;
-      const common = ['id', 'kind', 'description'];
-      if (!idPattern.test(id) || typeof id !== 'string' || workers[id] || !validText(description)) {
+      const { id, kind, description, placement, maxStartsPerMinute = defaultStartsPerMinute } = definition;
+      const common = ['id', 'kind', 'description', 'placement', 'maxStartsPerMinute'];
+      if (!idPattern.test(id) || typeof id !== 'string' || workers[id] || !validText(description)
+          || !Number.isInteger(maxStartsPerMinute) || maxStartsPerMinute < 1 || maxStartsPerMinute > defaultStartsPerMinute
+          || (placement !== undefined && !['local-only', 'remote'].includes(placement))) {
         throw new Error('Invalid worker definition');
       }
       let options;
       let valid = input => keys(input, []) && Object.keys(input).length === 0;
       let setup = 'ready';
+      const held = remote && placement !== 'remote';
       switch (kind) {
         case 'script':
-          if (!keys(definition, [...common, 'script'])) throw new Error('Invalid script worker');
-          options = { script: definition.script, scriptHash: digest(scriptSource(definition.script)) };
+          if (!keys(definition, [...common, 'script']) || typeof definition.script !== 'string'
+              || !isAbsolute(definition.script) || !definition.script.endsWith('.mjs')) throw new Error('Invalid script worker');
+          options = { script: definition.script, scriptHash: held ? null : digest(scriptSource(definition.script)) };
           valid = input => keys(input, ['text']) && validText(input.text);
           break;
         case 'api':
         case 'browser':
           if (!keys(definition, [...common, 'url'])) throw new Error('Invalid public read worker');
           options = { url: configuredEndpoint(definition.url, policy.hosts) };
+          break;
+        case 'browser-session':
+          if (placement === 'remote' || !keys(definition, [...common, 'session'])) {
+            throw new Error('Browser sessions require the local operator');
+          }
+          options = browserSessionPolicy(definition.session, policy.hosts);
           break;
         case 'codex':
           if (!policy.codex || !keys(definition, [...common, 'model', 'instruction', 'maxOutputTokens'])
@@ -106,9 +121,11 @@ export function readPolicy(directory) {
             model: definition.model,
             instruction: definition.instruction,
             maxOutputTokens: definition.maxOutputTokens,
+            budget: codexBudget(policy.codex, definition.model, definition.maxOutputTokens),
           };
-          valid = input => keys(input, ['text']) && validText(input.text);
-          if (process.env.HUB_WORKER_ALLOW_LIVE_CODEX !== '1') setup = 'live_model_disabled';
+          valid = input => keys(input, ['text']) && validText(input.text) && fitsCodexInput(options.instruction, input.text);
+          if (held || process.env.HUB_WORKER_ALLOW_LIVE_CODEX !== '1') setup = 'live_model_disabled';
+          else if (!options.budget || options.budget.validThroughUtc < utcDay()) setup = 'codex_budget_setup_required';
           else {
             try {
               executable(options.executable);
@@ -120,7 +137,12 @@ export function readPolicy(directory) {
           break;
         default: throw new Error('Unknown worker kind');
       }
-      workers[id] = { kind, description, valid, options, setup, version: digest(JSON.stringify([kind, options])) };
+      // A rate change applies to existing work; execution and placement changes still require a new run.
+      const identity = placement === undefined ? [kind, options] : [kind, options, placement];
+      workers[id] = {
+        kind, description, valid, options, setup, maxStartsPerMinute, placement: placement ?? 'local-only',
+        version: digest(JSON.stringify(identity)),
+      };
     }
     return { setup: 'ready', workers };
   } catch {

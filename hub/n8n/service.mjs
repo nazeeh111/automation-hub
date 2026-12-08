@@ -549,6 +549,11 @@ class Provider {
       // current saved graph is the one supplying live triggers.
       definition = null;
     }
+    if (definition && definition !== raw && this.config.scheduleVersion === '2.49.8') {
+      // n8n 2.49.8 applies workflow timezone changes to the active graph without publishing draft nodes.
+      definition = { ...definition, settings: raw.settings };
+      return schedules(definition, { active, versionId, timezoneFallback: this.config.timezone });
+    }
     return schedules(definition, { active, versionId, timezoneFallback: definition === raw ? this.config.timezone : null });
   }
 

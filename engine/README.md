@@ -30,6 +30,8 @@ Open `http://127.0.0.1:5678` and complete owner setup. Connect using the Hub's m
 
 The engine binds only to loopback and stays running after you close the Hub, editor, or shell. Docker Desktop must remain running. `automation-hub-engine-local_data` retains workflows, records, and n8n's encryption key. Use `docker compose -p automation-hub-engine-local -f engine/compose.yaml stop` to pause it. Keep the same volume when replacing the container and avoid `down --volumes`.
 
+Studio's **Review cutover** requires synchronous trigger teardown. To opt in, set `HUB_ENGINE_PUBLICATION_OUTBOX=false` in the managed engine's persistent Compose environment and apply the configuration during an approved maintenance window. Keep using that environment for future Compose runs. This selects n8n's in-memory Schedule Trigger instead of its default durable scheduler. The default engine continues to support ordinary Studio publication and observation.
+
 ## Optional: enable supported native controls
 
 Set `HUB_N8N_CONTROLS=1` only for an operator who intends to send confirmed actions to n8n. Grant only the additional scopes that correspond to desired controls: `workflow:activate` / `workflow:deactivate` for Publish / Unpublish, `execution:retry` for Retry, and `execution:stop` for Stop. Publishing operates on an existing n8n version selected by the operator.
@@ -50,7 +52,7 @@ The client workspace is independent of the Hub's observer key, Run toggle, and S
 
 ## Optional: Studio publication and n8n workers
 
-- **Studio:** See the [Studio guide](../hub/studio/README.md) for Codex and offline tests. To opt in to Studio's build, test, and approved publication flow, create a separate expiring Public API key on the dedicated managed n8n engine. Set `HUB_AUTHOR_N8N_URL`, `HUB_AUTHOR_N8N_CONTAINER`, and `HUB_AUTHOR_N8N_API_KEY` in the Hub service environment. Grant `workflow:create`, `workflow:read`, `workflow:delete`, `workflow:activate`, `workflow:deactivate`, `execution:list`, and `execution:read`. See the [authoring contract](../hub/author/CONTRACT.md#host-configuration) for target requirements.
+- **Studio:** See the [Studio guide](../hub/studio/README.md) for Codex and offline tests. To opt in to Studio's build, test, and approved publication flow, create a separate expiring Public API key on the dedicated managed n8n engine. Set `HUB_AUTHOR_N8N_URL`, `HUB_AUTHOR_N8N_CONTAINER`, and `HUB_AUTHOR_N8N_API_KEY` in the Hub service environment. Grant `workflow:create`, `workflow:read`, `workflow:activate`, `workflow:deactivate`, `execution:list`, and `execution:read`. See the [authoring contract](../hub/author/CONTRACT.md#host-configuration) for target requirements.
 - **Workers:** To wire an n8n workflow to an owner-installed worker, create an n8n **Header Auth** credential with `Authorization: Bearer <runtime token>` from the Hub's private `$HUB_DATA_DIR/runtime.token`. For Docker Desktop, use `http://host.docker.internal:<Hub port>/api/workers/...` with the normal Host header and no Origin header; use `http://127.0.0.1:<Hub port>` for host n8n. This token is scoped to the Hub worker API. See the [worker contract](../hub/workers/CONTRACT.md#run-from-n8n) for import and resume.
 
 ## Verify and back up

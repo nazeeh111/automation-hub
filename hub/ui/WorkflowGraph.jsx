@@ -224,7 +224,7 @@ function Attempts({ attempts }) {
   </details>;
 }
 
-function NodeInspector({ node, evidence, snapshot, schedules, executionView, resultState, partial, currentStatus,
+function NodeInspector({ node, evidence, snapshot, schedules, executionView, resultState, partial, currentStatus, nativeUrl,
   observed, chosenAttempt, heading, close, controlId }) {
   if (!node) return <div id={controlId} className="hub-graph-cleared">Select a node to inspect its details.</div>;
   const { ambiguous, run, error, artifacts, failed, completed, active } = evidence;
@@ -236,7 +236,7 @@ function NodeInspector({ node, evidence, snapshot, schedules, executionView, res
       <div className="hub-graph-inspector-icon"><GraphGlyph name={glyph(node.type)} /></div>
       <div>
         <h3 id={`${controlId}-name`} tabIndex={0} ref={heading}>{node.name}</h3>
-        <p>{typeName(node.type)} · {snapshot}</p>
+        <p>{typeName(node.type)} · {executionView ? 'Executed graph' : 'Workflow graph'}</p>
       </div>
       <button type="button" className="hub-button hub-icon-button" aria-label="Clear node selection" onClick={close}>
         <GraphGlyph name="close" />
@@ -297,12 +297,20 @@ function NodeInspector({ node, evidence, snapshot, schedules, executionView, res
             <h4>Artifact metadata</h4>
             <ul>{artifacts.map((artifact, index) => <li key={index}>
               <strong>{artifact.name ?? 'Unnamed artifact'}</strong>
-              <span>{[artifact.mimeType, artifact.extension && `.${artifact.extension}`,
-                typeof artifact.size === 'number' ? count(artifact.size, 'byte') : artifact.size].filter(Boolean).join(' · ')}</span>
+               <span>{[artifact.mimeType, artifact.extension && `.${artifact.extension}`,
+                 typeof artifact.size === 'number' ? count(artifact.size, 'byte') : artifact.size].filter(Boolean).join(' · ')}</span>
+               {artifact.preview?.length > 0 && <div className="hub-graph-inspector-block">
+                 <h4>Report preview</h4>
+                 {artifact.preview.map((row, index) => <dl className="hub-graph-facts hub-graph-output" key={index}>
+                   {Object.entries(row).map(([key, value]) => <div key={key}><dt>{humanize(key)}</dt><dd>{value}</dd></div>)}
+                 </dl>)}
+               </div>}
             </li>)}</ul>
+            {nativeUrl && <a href={nativeUrl} target="_blank" rel="noreferrer">Inspect file in n8n <Icon name="external" /></a>}
           </div>}
         </div>}
     </>}
+    <details className="hub-disclosure"><summary>Snapshot details</summary><p>{snapshot}</p></details>
   </aside>;
 }
 
@@ -516,7 +524,7 @@ function TraceStrip({ trace, selected, chosen, select }) {
   </div>;
 }
 
-function GraphCanvas({ graph, result, results, execution, snapshot, schedules }) {
+function GraphCanvas({ graph, result, results, execution, snapshot, schedules, nativeUrl }) {
   const instance = useId();
   const inspectorId = `${instance}-inspector`;
   const viewportId = `${instance}-viewport`;
@@ -644,6 +652,19 @@ function GraphCanvas({ graph, result, results, execution, snapshot, schedules })
     }
   }
 
+  function jumpToNode(event) {
+    const node = diagram.byId.get(event.target.value);
+    if (!node) return;
+    select(node.id, event.currentTarget);
+    setFocusId(node.id);
+    if (scale >= 1) revealNode(node);
+    else {
+      zoomAnchor.current = {x: node.x + nodeWidth / 2, y: node.y + nodeHeight / 2,
+        pixelX: size.width / 2, pixelY: size.height / 2};
+      setZoom(1);
+    }
+  }
+
   function changeZoom(next) {
     const element = viewport.current;
     if (next === 'fit') {
@@ -721,6 +742,10 @@ function GraphCanvas({ graph, result, results, execution, snapshot, schedules })
             {execution?.status === 'waiting' && <span>Waiting in n8n</span>}
           </div>
           <div className="hub-graph-controls" role="group" aria-label="Graph controls">
+            {diagram.nodes.length > 24 && <select className="hub-node-jump" aria-label="Jump to node" value="" onChange={jumpToNode}>
+              <option value="" disabled>Jump to node…</option>
+              {diagram.nodes.map(node => <option key={node.id} value={node.id}>{node.name}</option>)}
+            </select>}
             <button type="button" className="hub-button hub-graph-fit" onClick={() => changeZoom('fit')} title="Fit graph (0)">
               <GraphGlyph name="fit" /> Fit graph
             </button>
@@ -794,7 +819,7 @@ function GraphCanvas({ graph, result, results, execution, snapshot, schedules })
             scale={scale} insetX={insetX} insetY={insetY} />}
         </div>}
       </div>
-      <NodeInspector node={selected} evidence={evidence.get(selected?.id)} snapshot={snapshot} executionView={executionView}
+      <NodeInspector node={selected} evidence={evidence.get(selected?.id)} snapshot={snapshot} executionView={executionView} nativeUrl={nativeUrl}
         resultState={resultState} partial={result?.evidenceState === 'partial'} currentStatus={execution?.status}
         chosenAttempt={trace.events.find(event => event.key === traceKey && event.node === selected)?.attempt}
         observed={observed} schedules={schedules} heading={inspectorHeading} close={() => clear(true)} controlId={inspectorId} />
@@ -821,5 +846,5 @@ export default function WorkflowGraph({ graph, graphSource, results, result, exe
         : snapshotLabel ?? 'Current graph';
   const key = snapshotKey ?? (execution ? `${execution.workflowId ?? ''}:${execution.id}:${execution.versionId ?? ''}` : snapshot);
   return <GraphCanvas key={key} graph={graph} results={results} result={result} execution={execution}
-    schedules={schedules} snapshot={snapshot} />;
+    schedules={schedules} snapshot={snapshot} nativeUrl={safeLink(url)} />;
 }

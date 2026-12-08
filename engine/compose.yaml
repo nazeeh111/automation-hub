@@ -16,6 +16,11 @@ services:
       N8N_RUNNERS_ENABLED: "true"
       N8N_DIAGNOSTICS_ENABLED: "false"
       N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      # Exclusive cutover needs synchronous trigger teardown; keep the durable
+      # scheduler on unless the operator explicitly selects that mode.
+      N8N_USE_WORKFLOW_PUBLICATION_SERVICE: ${HUB_ENGINE_PUBLICATION_OUTBOX:-true}
+      N8N_SCHEDULER_ENABLED: ${HUB_ENGINE_PUBLICATION_OUTBOX:-true}
+      N8N_MULTI_MAIN_SETUP_ENABLED: "false"
       TZ: ${HUB_ENGINE_TIMEZONE:-Etc/UTC}
       GENERIC_TIMEZONE: ${HUB_ENGINE_TIMEZONE:-Etc/UTC}
     volumes:

@@ -7,12 +7,13 @@ export const credentialName = 'Automation Hub Worker Runtime';
 
 export function workerWorkflow({
   origin, items, resumeRunId, resumeItemIds, id = workflowId, runPrefix = `workers-${id}`,
-  pollSeconds = 65, maxPasses = 45, linkNative = true,
+  pollSeconds = 65, maxPasses = 75, linkNative = true, retryLimit = 3,
 }) {
   const target = new URL(origin);
-  if (target.protocol !== 'http:' || !['127.0.0.1', 'host.docker.internal'].includes(target.hostname)
-      || !target.port || target.username || target.password || target.pathname !== '/' || target.search || target.hash) {
-    throw new Error('Use the exact private Hub origin and port.');
+  const local = target.protocol === 'http:' && ['127.0.0.1', 'host.docker.internal'].includes(target.hostname) && target.port;
+  if (!(local || target.protocol === 'https:')
+      || target.username || target.password || target.pathname !== '/' || target.search || target.hash) {
+    throw new Error('Use the exact loopback Hub origin and port, or the private remote Hub HTTPS origin.');
   }
   const base = `${target.origin}/api/workers`;
   const workerAuth = { httpHeaderAuth: { id: credentialId, name: credentialName } };
@@ -22,13 +23,37 @@ export function workerWorkflow({
     type: `n8n-nodes-base.${type}`, typeVersion, position, parameters, ...more,
   });
   const code = (name, position, jsCode) => add(name, 'code', 2, position, { jsCode });
-  const http = (name, position, method, url, jsonBody, sendBody = true) => add(
+  const http = (name, position, method, url, jsonBody, sendBody = true, inspectStatus = false) => add(
     name, 'httpRequest', 4.2, position, {
       method, url, authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth',
       sendBody, specifyBody: 'json', jsonBody,
-      options: { batching: { batch: { batchSize: 4, batchInterval: 50 } }, timeout: 18_000 },
+      options: { batching: { batch: { batchSize: 4, batchInterval: 50 } }, timeout: 18_000,
+        redirect: { redirect: { followRedirects: false } },
+        ...(inspectStatus ? { response: { response: { fullResponse: true, neverError: true, responseFormat: 'json' } } } : {}),
+      },
     }, { credentials: workerAuth, retryOnFail: true, maxTries: 3, waitBetweenTries: 1000 },
   );
+  const decodeResponse = (source, describeRequest) => `
+return $input.all().map(({json: response}, index) => {
+  const {statusCode, body} = response;
+  const input = $(${JSON.stringify(source)}).itemMatching(index).json;
+  const {method, route, rateRead} = ${describeRequest};
+  const pairedItem = {item: index};
+  if (statusCode >= 200 && statusCode < 300) {
+    return {json: {...body, ...(rateRead ? {rateRead: true} : {})}, pairedItem};
+  }
+  if (statusCode === 429 && body?.code === 'WORKER_START_RATE' && method === 'POST' && route.endsWith('/step')) {
+    const retryAt = Date.parse(body.retryAt);
+    if (!Number.isFinite(retryAt) || !Number.isSafeInteger(body.retryAfterSeconds) || body.retryAfterSeconds < 1) {
+      throw Error('Hub worker start-rate refusal is missing a valid retry time for ' + route);
+    }
+    // The relative delay also protects a remote Hub whose clock is ahead of or behind n8n.
+    const notBefore = Math.max(retryAt, Date.now() + body.retryAfterSeconds * 1000);
+    return {json: {startRate: {route: route.slice(0, -5), notBefore}}, pairedItem};
+  }
+  throw Error('Hub HTTP ' + statusCode + ' ' + (body?.code ?? '') + ' for ' + method + ' ' + route + ': ' + (body?.error ?? 'Request failed.'));
+});
+  `.trim();
   const provider = linkNative ? ', provider: {workflowId: String($workflow.id), executionId: String($execution.id)}' : '';
   add('Manual Trigger', 'manualTrigger', 1, [0, 0], {});
   code('Build run', [220, 0], resumeRunId ? `
@@ -47,9 +72,13 @@ const {items, itemIds} = $('Build run').first().json;
 return (itemIds ?? items.map(item => item.id)).map(itemId => ({json:{runId, itemId}}));
   `.trim());
   add('Loop over items', 'splitInBatches', 3, [880, 0], { batchSize: 8, options: {} });
-  http('Initial step', [1100, 180], resumeRunId ? 'GET' : 'POST',
+  http('Request initial item', [1100, 180], resumeRunId ? 'GET' : 'POST',
     `={{ "${base}/runs/" + $json.runId + "/items/" + $json.itemId${resumeRunId ? '' : ' + "/step"'} }}`,
-    '{"revision":0}', !resumeRunId);
+    '{"revision":0}', !resumeRunId, true);
+  code('Initial step', [1320, 180], decodeResponse('Loop over items', `{
+    method: ${JSON.stringify(resumeRunId ? 'GET' : 'POST')},
+    route: '/runs/' + input.runId + '/items/' + input.itemId + ${JSON.stringify(resumeRunId ? '' : '/step')}
+  }`));
   code('Plan exact item actions', [1100, -100], `
 if ($runIndex >= ${maxPasses}) throw Error('Worker wait budget exhausted; reopen the exact run to resume.');
 const responses = $input.all().map(entry => entry.json);
@@ -58,44 +87,69 @@ if (responses[0]?.run) {
   return [];
 }
 const runId = $('Create run').first().json.run.id;
+const now = Date.now();
+const regularPass = now + ${pollSeconds} * 1000;
+let notBefore = now;
 const actions = [];
-for (const {item} of responses) {
+const held = [];
+for (const {item, startRate, rateRead} of responses) {
+  if (startRate) {
+    notBefore = Math.max(notBefore, startRate.notBefore);
+    actions.push({json:{method:'GET', route:startRate.route, rateRead:true}});
+    continue;
+  }
+  if (!item) throw Error('Hub worker response did not contain an exact item.');
   const route = '/runs/' + runId + '/items/' + item.id;
+  if (item.status === 'queued' && item.error?.code === 'WORKER_LOCAL_ONLY') {
+    held.push({json:{method:'GET', route}});
+    continue;
+  }
   if (item.status === 'failed') throw Error('Worker ' + item.id + ' failed: ' + item.error?.code);
   if (item.status === 'completed' || item.status === 'canceled') continue;
-  if (item.status === 'retryable' && item.attempt >= 3) throw Error('Attempt budget exhausted for ' + item.id);
+  if (item.status === 'retryable' && item.attempt >= ${retryLimit}) throw Error('Attempt budget exhausted for ' + item.id);
   const action = {
     queued:'step', retryable:'retry', needs_reconciliation:'reconcile',
     waiting_input:null, running:null,
   }[item.status];
   if (action === undefined) throw Error('Unrecognized worker state: ' + item.status);
+  if (!(rateRead && action === 'step')) notBefore = Math.max(notBefore, regularPass);
   actions.push({json:{
     method: action ? 'POST' : 'GET',
     route: action ? route + '/' + action : route,
     revision: item.revision,
   }});
 }
-return actions.length ? actions : [{json:{method:'GET', route:'/runs/' + runId + '?limit=1'}}];
+if (actions.length) {
+  const waitSeconds = Math.max(1, Math.ceil((notBefore - now) / 1000));
+  return actions.concat(held).map(action => ({json:{...action.json, waitSeconds}}));
+}
+if (held.length) return [];
+return [{json:{method:'GET', route:'/runs/' + runId + '?limit=1', waitSeconds:${pollSeconds}}}];
   `.trim());
   add('Wait for next pass', 'wait', 1.1, [1320, -100], {
-    resume: 'timeInterval', amount: pollSeconds, unit: 'seconds',
+    resume: 'timeInterval', amount: '={{ $json.waitSeconds }}', unit: 'seconds',
   }, { webhookId: `${id}-wait` });
   // Keep JSON mode enabled for POST actions; the local Hub ignores the body on reads.
-  http('Run exact action', [1540, -100], '={{ $json.method }}',
-    `={{ "${base}" + $json.route }}`, '={{ JSON.stringify({revision: $json.revision ?? 0}) }}');
+  http('Request exact action', [1540, -100], '={{ $json.method }}',
+    `={{ "${base}" + $json.route }}`, '={{ JSON.stringify({revision: $json.revision ?? 0}) }}', true, true);
+  code('Run exact action', [1760, -100], decodeResponse('Wait for next pass', 'input'));
   const next = node => ({ node, type: 'main', index: 0 });
   return {
     id, name: 'Scoped workers: batch, wait and resume',
-    active: false, settings: { executionOrder: 'v1', executionTimeout: Math.max(180, pollSeconds * maxPasses + 90) }, nodes,
+    active: false, settings: {
+      executionOrder: 'v1', executionTimeout: Math.min(3600, Math.max(180, pollSeconds * maxPasses + 90)),
+    }, nodes,
     connections: {
       'Manual Trigger': { main: [[next('Build run')]] },
       'Build run': { main: [[next('Create run')]] },
       'Create run': { main: [[next('Expand run items')]] },
       'Expand run items': { main: [[next('Loop over items')]] },
-      'Loop over items': { main: [[next('Plan exact item actions')], [next('Initial step')]] },
+      'Loop over items': { main: [[next('Plan exact item actions')], [next('Request initial item')]] },
+      'Request initial item': { main: [[next('Initial step')]] },
       'Initial step': { main: [[next('Loop over items')]] },
       'Plan exact item actions': { main: [[next('Wait for next pass')]] },
-      'Wait for next pass': { main: [[next('Run exact action')]] },
+      'Wait for next pass': { main: [[next('Request exact action')]] },
+      'Request exact action': { main: [[next('Run exact action')]] },
       'Run exact action': { main: [[next('Plan exact item actions')]] },
     },
   };

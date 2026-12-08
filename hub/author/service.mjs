@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { configuration as observerConfig } from '../n8n/client.mjs';
+import { cutoverOriginal, inactive, matchesOriginal, pauseOriginal, readOriginal, restoreOriginal } from './cutover.mjs';
 import { authorConfig, isolatedN8n } from './n8n.mjs';
-import { canonical, fail, fingerprint, nativeRevision, workflowBody } from './support.mjs';
+import { canonical, fail, fingerprint, nativeDefinitionRevision, nativeRevision, workflowBody } from './support.mjs';
 import { activeOperation, buildRunner, cancelBuild, checkId, currentOperation, queueBuild } from './builds.mjs';
 
 const collection = '/api/author';
@@ -58,7 +60,7 @@ function persistence(directory, emit) {
         record.publication?.revision, record.rollback?.revision, record.monitor?.checkedAt, operation?.id,
         operation?.state, operation?.phase].join(':');
       if (status && !record.pending) {
-        try { emit?.({ key, status: record.publication ? (record.rollback ? 'restored' : 'published') : status }); } catch {
+        try { emit?.({ key, status: record.rollback ? 'restored' : record.publication ? 'published' : status }); } catch {
           // A detached build can finish while the Hub is closing its event feed.
         }
       }
@@ -81,11 +83,38 @@ function detail(record, operation = currentOperation(record)) {
       nativeVersionId: pending.nativeVersionId ?? null,
       revision: pending.approvalRevision,
       strategy: pending.strategy,
+      ...(pending.original && {
+        original: { workflowId: pending.original.workflowId, name: pending.original.name, versionId: pending.original.versionId },
+        phase: pending.phase,
+        canRestoreOriginal: pending.action === 'publish' &&
+          (pending.phase === 'pause-original' || (pending.phase === 'publish' && pending.publishAcknowledged === true)),
+      }),
       retryUntil: Number.isFinite(deadline) ? new Date(deadline).toISOString() : null,
       message: 'A native authoring write is pending or could not be verified. Inspect the n8n publication engine before making further changes.',
     };
   }
   return result;
+}
+
+async function detailWithPublicationLink(record, config, nativeFor) {
+  const result = detail(record);
+  if (!result.publication) return result;
+
+  let instanceId = null;
+  if (config && record.instance) {
+    try {
+      const observer = observerConfig(process.env);
+      if (observer?.apiKey && observer.baseUrl === config.origin) {
+        // An endpoint match alone cannot distinguish a replacement database on
+        // the same port. nativeFor checks against the receipt's data binding.
+        await nativeFor(record);
+        instanceId = observer.instanceId;
+      }
+    } catch {
+      // Keep the saved evidence readable even when a link cannot be verified.
+    }
+  }
+  return { ...result, publication: { ...result.publication, instanceId } };
 }
 
 async function library(store, query) {
@@ -183,8 +212,15 @@ function approval(body) {
   if (body?.approved !== true) fail(400, 'approval_required', 'Explicit approval is required for this n8n change.');
 }
 
+function requireCutoverEngine(native) {
+  if (!native.cutoverReady) {
+    fail(409, 'cutover_engine_required', 'Cutover needs the pinned single-main n8n engine configured for synchronous trigger teardown.');
+  }
+}
+
 async function generate(record, native, directory, studio, evidence) {
   if (record.publication) conflict('Create a repair request to revise a published workflow.');
+  if (record.rollback) conflict('Create a fresh request after rolling back cutover.');
   const target = record.workflowId ? await native.get(record.workflowId) : null;
   if (target?.isArchived) fail(422, 'archived_workflow', 'An archived workflow cannot be the basis of a new publication.');
   const previous = target ? workflowBody(target) : null;
@@ -198,13 +234,15 @@ async function generate(record, native, directory, studio, evidence) {
     }
   }
   const baseRevision = target ? nativeRevision(target) : null;
+  const original = cutoverOriginal(target);
   if (target) proposal.workflow.name = `${proposal.workflow.name.slice(0, 104)} [Hub ${record.id.slice(0, 8)}]`;
   record.instance = native.identity;
-  record.base = target ? { revision: baseRevision } : null;
+  record.base = target ? { revision: baseRevision, ...(original && { original }) } : null;
   const publicationMode = target ? 'sibling' : 'new';
   const baselineActive = target?.active === true;
   record.draft = {
     ...proposal, publicationMode, baselineActive,
+    ...(original && { cutover: { workflowId: original.workflowId, name: original.name, versionId: original.versionId } }),
     revision: fingerprint({ request: record.id, instance: native.identity, baseRevision, proposal, publicationMode, baselineActive }),
     createdAt: now(),
   };
@@ -215,7 +253,7 @@ async function generate(record, native, directory, studio, evidence) {
 }
 
 async function test(record, body, publication, studio) {
-  if (record.publication) conflict('Create a new request to test a change to a published workflow.');
+       if (record.publication || record.rollback) conflict('Create a new request to test another revision.');
   revision(body?.revision, record.draft?.revision);
   const evidence = await studio.testStudioDraft(record.draft);
   if (evidence.passed && !separateEvidence(evidence, publication.instance)) {
@@ -242,6 +280,7 @@ async function publish(record, body, native, store) {
     if (record.rollback) conflict('This publication was rolled back. Create a fresh request to publish again.');
     return record;
   }
+  if (record.rollback) conflict('This cutover was rolled back. Create a fresh request to publish again.');
   if (!record.test?.passed || record.test.revision !== record.draft.revision) {
     conflict('Run a passing isolated test of the reviewed draft before publishing.');
   }
@@ -249,17 +288,33 @@ async function publish(record, body, native, store) {
     conflict('Publication requires evidence from a different isolated n8n instance.');
   }
   const targetId = record.workflowId;
-  const strategy = record.draft.baselineActive ? 'dual-run-sibling' : record.draft.publicationMode;
+  const cutover = record.draft.baselineActive && body.strategy === 'cutover';
+  const strategy = cutover ? 'cutover' : record.draft.baselineActive ? 'dual-run-sibling' : record.draft.publicationMode;
   if (targetId && body.strategy !== strategy) {
     if (record.draft.baselineActive) {
-      fail(400, 'dual_run_approval_required', 'Explicitly approve dual-run sibling publication. Both the original and the sibling will be active.');
+      fail(400, 'dual_run_approval_required', 'Explicitly approve cutover or dual-run sibling publication.');
     }
     fail(400, 'sibling_approval_required', 'Approve the versioned sibling strategy explicitly. The original workflow will remain inactive.');
+  }
+  if (cutover && !record.base?.original) {
+    conflict('Cutover needs a fresh review of an original whose current and published versions match.');
+  }
+  if (cutover) requireCutoverEngine(native);
+  if (targetId) {
+    const competing = (await store.list()).some(other => {
+      if (other.id === record.id || other.instance !== record.instance) return false;
+      if (other.pending?.original && other.pending.workflowId === targetId) return true;
+      if (other.workflowId !== targetId || other.rollback) return false;
+      const existing = other.pending ?? other.publication;
+      return existing && (cutover || existing.strategy === 'cutover');
+    });
+    if (competing) conflict('Resolve the other publication for this original before cutting over.');
   }
   await checkBase(record, native);
   record.pending = {
     ...intent('publish', record.draft.revision, native),
     strategy, workflowId: null, workflowName: record.draft.workflow.name, phase: 'create',
+    ...(cutover && { original: record.base.original }),
   };
   await store.save(record);
   return completePublication(record, native, store);
@@ -290,6 +345,8 @@ async function checkBase(record, native) {
 async function completePublication(record, native, store, recovering = false) {
   const operation = record.pending;
   const definition = record.draft.workflow;
+  if (operation.original) requireCutoverEngine(native);
+  const verifyReplay = () => { if (recovering) checkReplay(operation, native); };
   if (!operation.workflowId) {
     if (recovering) checkReplay(operation, native);
     try { await checkBase(record, native); } catch (error) {
@@ -306,23 +363,58 @@ async function completePublication(record, native, store, recovering = false) {
   }
   let current = await native.assertDefinition(operation.workflowId, definition);
   if (current.versionId !== operation.nativeVersionId) conflict('The n8n draft changed after it was created.');
-  if (!(operation.phase === 'publish' && current.active && current.activeVersionId === current.versionId)) {
-    if (current.active || current.activeVersionId) conflict('The new workflow became active outside this approved publication.');
+  if (operation.original) {
+    if (operation.phase === 'create') {
+      if (!inactive(current)) conflict('The new workflow must be inactive before cutover.');
+      await checkBase(record, native);
+      operation.replacementDefinitionRevision = nativeDefinitionRevision(current);
+      operation.phase = 'pause-original';
+      await store.save(record);
+    }
+    current = await readReplacement(record, native, operation);
+    if (operation.phase === 'pause-original') {
+      if (!inactive(current)) conflict('The replacement became active before cutover. Inspect both workflows in n8n.');
+      await pauseOriginal(native, operation, record.base.revision, verifyReplay);
+    }
+    if (!inactive(await readOriginal(native, operation.original))) {
+      conflict('The original is active. Restore it or inspect both workflows in n8n before continuing.');
+    }
+  }
+  const settlingPublish = operation.original && operation.phase === 'publish' && operation.publishAcknowledged !== true;
+  if (settlingPublish || !(operation.phase === 'publish' && current.active && current.activeVersionId === current.versionId)) {
+    if (!settlingPublish && (current.active || current.activeVersionId)) {
+      conflict('The new workflow became active outside this approved publication.');
+    }
     if (recovering) checkReplay(operation, native);
-    await checkBase(record, native);
+    if (!operation.original) await checkBase(record, native);
     operation.phase = 'publish';
     operation.publishStartedAt ??= now();
     await store.save(record);
+    if (operation.original) {
+      const replacement = await readReplacement(record, native, operation);
+      if ((!settlingPublish && !inactive(replacement)) ||
+          !inactive(await readOriginal(native, operation.original))) {
+        conflict('The original or replacement is no longer inactive. Activation was withheld.');
+      }
+    }
     await native.publish(current.id, current.versionId, `${operation.operationId}:publish`);
-    current = await native.assertDefinition(current.id, definition);
+    if (operation.original) {
+      operation.publishAcknowledged = true;
+      await store.save(record);
+    }
+    current = operation.original ? await readReplacement(record, native, operation) : await native.assertDefinition(current.id, definition);
     if (!current.active || current.activeVersionId !== operation.nativeVersionId || current.versionId !== operation.nativeVersionId) {
       conflict('n8n did not report the reviewed version as published.');
     }
+  }
+  if (operation.original && !inactive(await readOriginal(native, operation.original))) {
+    conflict('The original is active again. Inspect both workflows before confirming cutover.');
   }
   record.publication = {
     revision: nativeRevision(current), workflowId: current.id, nativeVersionId: current.activeVersionId,
     draftRevision: record.draft.revision, publishedAt: operation.publishStartedAt,
     strategy: operation.strategy, previousWorkflowId: record.workflowId, operationId: operation.operationId,
+    ...(operation.original && { original: { workflowId: operation.original.workflowId, name: operation.original.name, versionId: operation.original.versionId } }),
   };
   record.pending = null;
   record.status = 'published';
@@ -339,14 +431,23 @@ async function rollback(record, body, native, store) {
   if (!current || nativeRevision(current) !== publishedRevision) {
     conflict('The n8n workflow changed since publication. Review the current workflow before rolling back.');
   }
+  if (record.publication.strategy === 'cutover') {
+    requireCutoverEngine(native);
+    await readOriginal(native, record.base.original);
+  }
   record.pending = {
     ...intent('rollback', publishedRevision, native), workflowId, workflowName: current.name, nativeVersionId: current.versionId,
+    ...(record.publication.strategy === 'cutover' && {
+      strategy: 'cutover', original: record.base.original, phase: 'stop-replacement',
+      replacementDefinitionRevision: nativeDefinitionRevision(current),
+    }),
   };
   await store.save(record);
   return completeRollback(record, native, store);
 }
 
 async function completeRollback(record, native, store, recovering = false) {
+  if (record.pending.original) return completeCutoverRollback(record, native, store, recovering);
   const { workflowId, nativeVersionId, operationId } = record.pending;
   let current = await native.assertDefinition(workflowId, record.draft.workflow);
   if (!recovering || current.active || current.activeVersionId) {
@@ -371,17 +472,95 @@ async function completeRollback(record, native, store, recovering = false) {
   return record;
 }
 
+async function readReplacement(record, native, operation) {
+  const workflow = await native.assertDefinition(operation.workflowId, record.draft.workflow);
+  if (workflow.versionId !== operation.nativeVersionId ||
+      nativeDefinitionRevision(workflow) !== operation.replacementDefinitionRevision ||
+      !(inactive(workflow) || (workflow.active === true && workflow.activeVersionId === operation.nativeVersionId))) {
+    conflict('The reviewed replacement workflow or its active version changed. Inspect both workflows in n8n before proceeding.');
+  }
+  return workflow;
+}
+
+async function completeCutoverRollback(record, native, store, recovering) {
+  requireCutoverEngine(native);
+  const operation = record.pending;
+  const { original, workflowId, operationId, approvalRevision, supersededOperationId } = operation;
+  if (supersededOperationId && operation.forwardSettled !== true) {
+    fail(409, 'cutover_publish_unsettled', 'This older recovery receipt did not settle the forward native write. Inspect both workflows and the native request before restoring the original.');
+  }
+  const verifyReplay = () => { if (recovering) checkReplay(operation, native); };
+  await readOriginal(native, original);
+  let replacement = await readReplacement(record, native, operation);
+  if (operation.phase === 'stop-replacement') {
+    if (!inactive(replacement)) {
+      if (record.publication && nativeRevision(replacement) !== record.publication.revision) {
+        conflict('The replacement changed before rollback.');
+      }
+      verifyReplay();
+      await native.unpublish(workflowId, `${operationId}:stop-replacement`);
+      replacement = await readReplacement(record, native, operation);
+    }
+    if (!inactive(replacement)) conflict('n8n did not confirm that the replacement was inactive.');
+    operation.phase = 'restore-original';
+    await store.save(record);
+  }
+  if (!inactive(await readReplacement(record, native, operation))) {
+    conflict('The replacement is active. Original activation was withheld.');
+  }
+  const restored = await restoreOriginal(native, operation, verifyReplay);
+  if (!inactive(await readReplacement(record, native, operation))) {
+    conflict('The replacement is active again. Inspect both workflows before confirming rollback.');
+  }
+  record.rollback = {
+    revision: nativeRevision(replacement), workflowId, rolledBackAt: now(), operationId,
+    originalWorkflowId: restored.id, restoredVersionId: restored.activeVersionId,
+    ...(supersededOperationId && { supersededOperationId, approvalRevision }),
+  };
+  record.status = 'rolled_back';
+  record.pending = null;
+  await store.save(record);
+  return record;
+}
+
 async function reconcile(record, body, native, store) {
   approval(body);
   if (!record.pending) {
     const { publication, rollback } = record;
     const published = publication?.operationId === body.operationId && publication?.draftRevision === body.revision;
     const rolledBack = rollback?.operationId === body.operationId && publication?.revision === body.revision;
-    if (body.operationId && (published || rolledBack)) return record;
+    const abandoned = rollback?.approvalRevision === body.revision &&
+      (rollback?.operationId === body.operationId || (body.restoreOriginal === true && rollback?.supersededOperationId === body.operationId));
+    if (body.operationId && (abandoned || (body.restoreOriginal !== true && (published || rolledBack)))) return record;
     conflict('No matching recorded n8n operation needs reconciliation.');
   }
-  revision(body.operationId, record.pending?.operationId);
-  revision(body.revision, record.pending.approvalRevision);
+  const pending = record.pending;
+  const repeatedRestore = body.restoreOriginal === true && pending.action === 'rollback' &&
+    pending.supersededOperationId === body.operationId;
+  revision(body.operationId, repeatedRestore ? pending.supersededOperationId : pending.operationId);
+  revision(body.revision, pending.approvalRevision);
+  if (repeatedRestore) return completeRollback(record, native, store, true);
+  if (body.restoreOriginal === true) {
+    const operation = pending;
+    if (operation.action !== 'publish' || !operation.original || !['pause-original', 'publish'].includes(operation.phase)) {
+      conflict('This operation cannot be redirected to restoring the original.');
+    }
+    if (operation.phase === 'publish' && operation.publishAcknowledged !== true) {
+      fail(409, 'cutover_publish_unsettled', 'Reconcile the pending replacement activation before restoring the original. An inactive read does not settle that native request.');
+    }
+    requireCutoverEngine(native);
+    await readOriginal(native, operation.original);
+    await readReplacement(record, native, operation);
+    if (operation.phase === 'pause-original') {
+      await pauseOriginal(native, operation, record.base.revision, () => checkReplay(operation, native), true);
+    }
+    record.pending = {
+      ...operation, ...intent('rollback', operation.approvalRevision, native),
+      phase: 'stop-replacement', supersededOperationId: operation.operationId, forwardSettled: true,
+    };
+    await store.save(record);
+    return completeRollback(record, native, store);
+  }
   if (record.pending.action === 'publish') return completePublication(record, native, store, true);
   return completeRollback(record, native, store, true);
 }
@@ -394,11 +573,18 @@ async function monitor(record, native, store) {
   const current = await native.getOrNull(workflowId);
   const executions = current ? (await native.executions(workflowId))
     .filter(run => run.startedAt && Date.parse(run.startedAt) >= Date.parse(record.publication.publishedAt) - 1000) : [];
-  const drifted = !current || nativeRevision(current) !== revision;
+  let originalState;
+  if (record.publication.strategy === 'cutover') {
+    const original = record.base?.original;
+    const workflow = original && await native.getOrNull(original.workflowId);
+    originalState = !workflow ? 'missing' : !matchesOriginal(workflow, original) ? 'changed'
+      : inactive(workflow) ? 'inactive' : 'active';
+  }
+  const drifted = !current || nativeRevision(current) !== revision || (originalState !== undefined && originalState !== 'inactive');
   const lastFinished = executions.find(run => failedExecution(run) || run.status === 'success');
   const health = drifted ? 'drifted' : !lastFinished ? 'no_executions' :
     failedExecution(lastFinished) ? 'failing' : 'healthy';
-  record.monitor = { checkedAt: now(), health, drifted, executions };
+  record.monitor = { checkedAt: now(), health, drifted, executions, ...(originalState && { originalState }) };
   await store.save(record);
   return record;
 }
@@ -506,12 +692,13 @@ async function route({ method, path, body, directory, query = new URLSearchParam
   if (view === 'library') return library(store, query);
   const config = authorConfig();
   if (method === 'GET') {
-    if (id) return detail(await store.get(id));
-    const capabilities = { configured: false, publicationReady: false, isolated: true, publicationTarget: config?.target ?? null };
+    if (id) return detailWithPublicationLink(await store.get(id), config, nativeFor);
+    const capabilities = { configured: false, publicationReady: false, cutoverReady: false, isolated: true, publicationTarget: config?.target ?? null };
     try {
       if (!config) fail(503, 'authoring_unconfigured', 'Configure the dedicated loopback n8n publication engine.');
-      await nativeFor({});
+      const native = await nativeFor({});
       capabilities.publicationReady = true;
+      capabilities.cutoverReady = native.cutoverReady === true;
       const { configured, reason, engineVersion } = await (await loadStudio()).studioCapabilities();
       Object.assign(capabilities, { configured, reason, engineVersion });
     } catch (error) {
@@ -560,9 +747,10 @@ async function route({ method, path, body, directory, query = new URLSearchParam
        return result;
      }
     const native = await nativeFor(record);
-    if (action === 'publish') return detail(await publish(record, body, native, store));
-    if (action === 'rollback') return detail(await rollback(record, body, native, store));
-    if (action === 'reconcile') return detail(await reconcile(record, body, native, store));
+     if (['publish', 'rollback', 'reconcile'].includes(action)) {
+       const mutate = { publish, rollback, reconcile }[action];
+       return serial(`publication:${native.identity}`, async () => detail(await mutate(record, body, native, store)));
+     }
     if (action === 'monitor') return detail(await monitor(record, native, store));
     return runner.diagnostic(async () => {
       const studio = await loadStudio();

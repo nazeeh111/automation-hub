@@ -128,13 +128,18 @@ final class NativeAcceptance {
                 """) == "ready" ? true : nil
         }
         try await click(view, window: window, element: """
-            document.querySelector('main [aria-label="Latest execution"] a[aria-label^="Latest execution 42:"]')
+            document.querySelector('main [aria-label="Automation summary"] a[aria-label^="Latest execution 42:"]')
             """)
         _ = try await wait("execution graph and run outcome") {
             try await self.text(view, """
+                (() => {
+                  const brief = document.querySelector('main [aria-label="Automation summary"]');
+                  return brief?.innerText.includes('Report ready') &&
+                    brief.innerText.includes('External effect unverified') ? 'yes' : '';
+                })() === 'yes' &&
                 new URLSearchParams(location.hash.split('?')[1]).get('execution') === '42' &&
                 document.querySelector('main h1')?.textContent.trim() === 'Native workflow fixture' &&
-                document.querySelector('main .hub-desk-heading .hub-evidence-meta')?.innerText.includes('Execution 42') &&
+                document.querySelector('main .hub-desk-heading .hub-evidence-meta')?.innerText.includes('Executed version') &&
                 document.querySelector('main .hub-result')?.innerText.includes('Succeeded in n8n') &&
                 (\(graphNode))?.dataset.completed === 'true' ? 'ready' : ''
                 """) == "ready" ? true : nil

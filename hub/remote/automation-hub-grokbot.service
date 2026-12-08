@@ -1,0 +1,19 @@
+[Unit]
+Description=Automation Hub private Grokbot reporting bridge
+Wants=automation-hub-remote.service
+After=automation-hub-remote.service
+
+[Service]
+Type=simple
+User=automation-hub
+Group=automation-hub
+UMask=0077
+WorkingDirectory=/opt/automation-hub
+EnvironmentFile=/etc/automation-hub-remote/grokbot.env
+ExecStart=/usr/bin/node hub/reporting/grokbot.mjs watch
+# Watch handles transient errors. Leave terminal errors stopped for reconciliation.
+Restart=no
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

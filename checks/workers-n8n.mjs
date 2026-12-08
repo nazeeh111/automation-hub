@@ -135,10 +135,28 @@ try {
   await writeFile(script, await readFile(new URL('../hub/workers/normalize.mjs', import.meta.url)), { mode: 0o600 });
   await writeFile(join(production, 'workers-policy.json'), JSON.stringify({
     version: 1, hosts: [], workers: [
-      { id: 'owner.normalize', kind: 'script', description: 'Owner-installed transform', script },
+      { id: 'owner.normalize', kind: 'script', description: 'Owner-installed transform', script, maxStartsPerMinute: 1 },
     ],
   }), { mode: 0o600 });
-  hub = await startHub({ directory: production, port: 0, modules: { workers } });
+  const requests = [];
+  hub = await startHub({ directory: production, port: 0, modules: { workers: {
+    ...workers,
+    async workerRoute(args) {
+      const entry = { path: args.path, method: args.method, revision: args.body?.revision, at: Date.now() };
+      if (args.path.includes('/items/')) requests.push(entry);
+      try {
+        const result = await workers.workerRoute(args);
+        entry.status = result?.item?.status;
+        entry.attempt = result?.item?.attempt;
+        entry.returnedRevision = result?.item?.revision;
+        return result;
+      } catch (error) {
+        entry.code = error.code;
+        entry.retryAt = error.retryAt;
+        throw error;
+      }
+    },
+  } } });
   const productionToken = (await readFile(join(production, 'runtime.token'), 'utf8')).trim();
   const productionWorkflowId = `${workflowId}Production`;
   const productionCredentialId = `${credentialId}Production`;
@@ -146,7 +164,9 @@ try {
   const productionFlow = workerWorkflow({
     origin: `http://host.docker.internal:${new URL(hub.origin).port}`,
     id: productionWorkflowId, runPrefix: 'production', pollSeconds: 1, linkNative: false,
-    items: [{ id: 'owner-item', worker: 'owner.normalize', input: { text: '   owner scope   ' } }],
+    items: ['a', 'b', 'c'].map(id => ({
+      id, worker: 'owner.normalize', input: { text: `   owner scope ${id}   ` },
+    })),
   });
   for (const node of productionFlow.nodes.filter(node => node.credentials)) {
     node.credentials = { httpHeaderAuth: { id: productionCredentialId, name: productionCredentialName } };
@@ -161,14 +181,33 @@ try {
   await inContainer('n8n', 'execute', `--id=${productionWorkflowId}`);
   const { runs: productionRuns } = await request('/runs', { bearer: productionToken });
   assert.equal(productionRuns.length, 1);
-  const productionItem = await request(`/runs/${productionRuns[0].id}/items/owner-item`, { bearer: productionToken });
-  assert.deepEqual(productionItem.item.result, { normalized: 'owner scope' });
+  assert.deepEqual(productionRuns[0].counts, { completed: 3 });
+  const refusals = requests.filter(entry => entry.code === 'WORKER_START_RATE');
+  assert.ok(refusals.length >= 3, 'One item must be throttled again in the exact action loop.');
+  assert.equal(new Set(refusals.map(entry => entry.path)).size, 2);
+  for (const refusal of refusals) {
+    const itemPath = refusal.path.slice(0, -5);
+    const later = requests.slice(requests.indexOf(refusal) + 1);
+    const exact = later.filter(entry => entry.path === itemPath || entry.path === refusal.path);
+    assert.equal(exact[0].method, 'GET');
+    assert.ok(exact[0].at >= Date.parse(refusal.retryAt));
+    assert.equal(exact[0].status, 'queued');
+    assert.equal(exact[0].attempt, 0);
+    assert.equal(exact[1].method, 'POST');
+    assert.equal(exact[1].revision, exact[0].returnedRevision);
+  }
+  for (const id of ['a', 'b', 'c']) {
+    const { item: productionItem } = await request(`/runs/${productionRuns[0].id}/items/${id}`, { bearer: productionToken });
+    assert.equal(productionItem.attempt, 1);
+    assert.deepEqual(productionItem.result, { normalized: `owner scope ${id}` });
+  }
   console.log(JSON.stringify({
     proof: 'isolated n8n workflow', image, run, items: 320, completed: 320,
     actualSteps: ['script subprocess', 'HTTP receipt', 'offline Chromium', 'isolated Codex CLI'],
     operatorHandoffs: 2, exactRetries: ['api-absent'], reconciledWithoutRetry: ['api-recorded'],
     resume: 'an exact restarted run completed without replaying the completed item',
-    productionMode: 'n8n executed one owner-installed script in the Docker sandbox',
+    productionMode: 'n8n waited for a one-start-per-minute cap and re-read exact items before stepping three sandboxed scripts',
+    startRateRefusals: refusals.length,
   }, null, 2));
 } finally {
   if (launched) await docker('stop', '--time', '2', name).catch(() => {});

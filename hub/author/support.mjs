@@ -28,13 +28,22 @@ export function workflowBody(workflow) {
   };
 }
 
-export function nativeRevision(workflow) {
-  return fingerprint({
-    id: workflow.id, versionId: workflow.versionId, activeVersionId: workflow.activeVersionId,
-    active: workflow.active, isArchived: workflow.isArchived, workflow: workflowBody(workflow),
+function revisionFields(workflow) {
+  return {
+    id: workflow.id, versionId: workflow.versionId, isArchived: workflow.isArchived, workflow: workflowBody(workflow),
     pinData: workflow.pinData ?? {}, tags: (workflow.tags ?? []).map(tag => tag.id).sort(),
     description: workflow.description, parentFolderId: workflow.parentFolderId,
-    nodeGroups: workflow.nodeGroups ?? [], versionCounter: workflow.versionCounter,
+    nodeGroups: workflow.nodeGroups ?? [],
+  };
+}
+
+export const nativeDefinitionRevision = workflow => fingerprint(revisionFields(workflow));
+
+export function nativeRevision(workflow) {
+  // Preserve the original receipt format for existing publication and rollback records.
+  return fingerprint({
+    ...revisionFields(workflow), activeVersionId: workflow.activeVersionId,
+    active: workflow.active, versionCounter: workflow.versionCounter,
   });
 }
 

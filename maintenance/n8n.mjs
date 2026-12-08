@@ -100,9 +100,9 @@ function noSharedContainers(source, mounts) {
   if (running.includes(source.Id)) throw shared();
   if (!mounts.length) return;
   for (const id of running) {
-    let other;
+    let otherMounts;
     try {
-      other = inspect(id);
+      otherMounts = JSON.parse(docker(['container', 'inspect', id, '--format', '{{json .Mounts}}']));
     } catch (error) {
       if (!(error instanceof BackupError)) throw error;
       // A disposable peer can be removed after listing. Include stopped
@@ -110,7 +110,8 @@ function noSharedContainers(source, mounts) {
       if (docker(['container', 'ls', '-aq', '--no-trunc', '--filter', `id=${id}`]) !== '') throw error;
       continue;
     }
-    if (other.Mounts.some(otherMount => otherMount.RW && mounts.some(mount =>
+    if (!Array.isArray(otherMounts)) throw new BackupError('Docker did not return the peer container mounts.');
+    if (otherMounts.some(otherMount => otherMount.RW && mounts.some(mount =>
       (mount.type === 'volume' && mount.origin === otherMount.Name) ||
       (mount.type === 'bind' && otherMount.Type === 'bind' &&
         (contains(mount.origin, otherMount.Source) || contains(otherMount.Source, mount.origin)))))) {

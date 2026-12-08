@@ -1,5 +1,5 @@
 import React from 'react';
-import { Status, useResource } from './AutomationParts.jsx';
+import { Failure, Status, useResource } from './AutomationParts.jsx';
 import { CountList, pagePath, PageButtons, useCursor } from './Workers.jsx';
 import { workerLink } from './routes.mjs';
 
@@ -11,25 +11,31 @@ function NativeEvidence({ execution }) {
     unavailable: 'Independent n8n verification is unavailable.',
   };
   if (execution.state !== 'verified') return <p className="hub-muted">{messages[execution.state]}</p>;
-  return <p className="hub-muted">
-    Native execution <code>{execution.executionId}</code> verified in n8n
-    {execution.versionId && <> · executed version <code>{execution.versionId}</code></>}. Worker linkage remains runtime reported.
-  </p>;
+  return <p className="hub-muted">Native execution identity verified in n8n.</p>;
 }
 
 function ScopedProgress({ api, path }) {
   const pager = useCursor();
   const { data, loading, error, refresh } = useResource(api, pagePath(path, pager.after), 10_000);
-  if (!data || (!data.runs.length && !pager.after)) return null;
+  if (!data) return error ? <Failure error="Worker checkpoints unavailable." retry={refresh} /> :
+    <p className="hub-muted">Checking worker checkpoints…</p>;
+  if (!data.runs.length && !pager.after) return error ? <Failure error="Could not refresh worker checkpoints." retry={refresh} /> :
+    <p className="viz-brief-note">No linked worker checkpoints.</p>;
   return <section className="hub-evidence" aria-label="Related worker batches">
-    <div className="hub-section-heading">
-      <h3>Related worker batches</h3>
-      <button className="hub-button" disabled={loading} onClick={refresh}>Refresh batches</button>
-    </div>
     <p className="hub-muted">Runtime-reported correlation. Counts reflect the current shared batch state.</p>
     <NativeEvidence execution={data.nativeExecution} />
     {error && <p className="hub-muted" role="status">Batch refresh failed: {error}</p>}
     <CountList counts={data.counts} />
+    {data.attention.length > 0 && <div className="viz-blocked">
+      <strong>Needs you</strong>
+      <ul>{data.attention.slice(0, 3).map(item => <li key={item.operationId}>
+        <a href={workerLink(item.runId, item.itemId)} aria-label={`${item.request?.prompt || 'Check durable receipt'}: ${item.runId} / ${item.itemId}`}>
+          {item.request?.prompt || 'Check durable receipt'} <span aria-hidden="true">→</span></a>
+      </li>)}</ul>
+      {(data.attentionMore || data.attention.length > 3) && <a href="#automations?view=attention">All blocked items</a>}
+    </div>}
+    <details className="hub-disclosure"><summary>Worker batch details</summary>
+    <button className="hub-button" disabled={loading} onClick={refresh}>Refresh batches</button>
     <ul className="hub-object-list">{data.runs.map(run => <li key={run.id}>
       <a className="hub-object-button" href={workerLink(run.id)}>
         <span className="hub-object-name"><strong>{run.id}</strong><small>{run.participation.map(kind => kind === 'origin' ? 'Started batch' : 'Resumed batch').join(' · ')}</small>
@@ -38,15 +44,7 @@ function ScopedProgress({ api, path }) {
       </a>
     </li>)}</ul>
     <PageButtons pager={pager} nextCursor={data.nextCursor} disabled={loading || Boolean(error)} />
-    {data.attention.length > 0 && <>
-      <h4>Items that need you</h4>
-      <ul className="hub-object-list">{data.attention.map(item => <li key={item.operationId}>
-        <a className="hub-object-button" href={workerLink(item.runId, item.itemId)}>
-          <strong>{item.runId} / {item.itemId}</strong><Status value={item.status} />
-        </a>
-      </li>)}</ul>
-      {data.attentionMore && <p className="hub-muted">More items are available in their worker runs.</p>}
-    </>}
+    </details>
   </section>;
 }
 

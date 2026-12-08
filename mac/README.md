@@ -18,6 +18,8 @@ Or double-click **Start Hub.command** to install on first use and open the nativ
 
 Closing the window or quitting the app leaves `local.automationhub.next.service` running in the current graphical login session. The LaunchAgent starts at login and runs `hub/service.mjs` independently. No administrator access is required. The older `Automation Hub.app` is a separate installation.
 
+Before an upgrade, [back up the stopped service](../maintenance/README.md#automation-hub-next). Reinstall with the same state directory, service port, and editor port if you configured those settings. The installer checks service identity and health and can roll back the staged bundle and LaunchAgent; the separate backup is the recovery source for state.
+
 ## Local settings
 
 - State, session files, and service logs default to `~/Library/Application Support/Automation Hub Next`. The directory must be owned by you and private (`0700`).
@@ -33,5 +35,7 @@ The native window checks the private service’s signed identity challenge and a
 ## Disposable native check
 
 Run `bash mac/hub build` and `node checks/mac-smoke.mjs` from a logged-in Mac desktop. The check gives the bundled service a fresh data directory, ephemeral port, and separate LaunchAgent. It exercises workflow selection, graph and run evidence, the inspector, light and dark appearance, and editor browser handoff in WKWebView. It closes and reopens the AppKit window and checks that the service PID and authenticated health are unchanged. The clean screenshots are in `mac/.build/`. If macOS denies screen capture, the screenshots contain the visible WKWebView rather than the window frame. No system-wide Accessibility permission is required.
+
+To check data compatibility across signed builds, set `HUB_MAC_PREVIOUS_BUNDLE` to the absolute path of a prior `.app` built in a separate checkout. The same smoke check boots that bundle's service first, writes preferences, unloads the disposable LaunchAgent, and boots the current bundle against that state. It checks the original UI token and saved preferences before opening the current WKWebView. This checks service and state compatibility without installing either bundle.
 
 After installing and opening the real bundle, `node checks/mac-installed.mjs` verifies its code signature, compares the served JavaScript and CSS with the production build, and checks Docker Desktop connectivity through the LaunchAgent’s search path. It quits and reopens the installed window and verifies that the authenticated service keeps the same PID.

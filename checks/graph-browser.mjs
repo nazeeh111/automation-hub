@@ -57,7 +57,11 @@ function fixtures() {
         'Receive tickets': [{ data: { main: [[{ json: { count: 4 } }]] } }],
         'Requires review': [{ source: [{ previousNode: 'Receive tickets' }], data: { main: [[], []] } }],
         'Prepare review': [{ executionStatus: 'error', source: [{ previousNode: 'Requires review' }], data: { main: [[{
-          binary: { report: { fileName: 'review.txt', mimeType: 'text/plain', fileSize: 7, fileExtension: 'txt' } },
+          binary: {
+            report: { fileName: 'review.txt', mimeType: 'text/plain', fileSize: 7, fileExtension: 'txt' },
+            counts: { fileName: 'totals.json', mimeType: 'application/json', fileExtension: 'json',
+              data: Buffer.from(JSON.stringify({count: 84, status:'blocked', note:'fixture-private-note'})).toString('base64') },
+          },
         }]] } }],
       },
       error: { name: 'ApplicationError', node: { name: 'Prepare review' }, message: 'Review field is required', httpCode: 422 },
@@ -151,6 +155,7 @@ test('the production graph preserves execution topology, safe node evidence, and
     process.env.HUB_PORT = '0';
     process.env.HUB_N8N_URL = `http://127.0.0.1:${engine.address().port}`;
     process.env.HUB_N8N_API_KEY = 'browser-fixture-key';
+    process.env.HUB_N8N_ARTIFACT_PREVIEWS = '1';
     const { startHub } = await import('../hub/service.mjs');
     hub = await startHub();
     const token = (await readFile(join(directory, 'ui.token'), 'utf8')).trim();
@@ -199,8 +204,14 @@ test('the production graph preserves execution topology, safe node evidence, and
 
     await page.goto(route('tickets', '43'));
     await exact(inspector(page), 'Review field is required').waitFor();
+    const failedBrief = page.getByRole('region', { name: 'Automation summary' });
+    await exact(failedBrief, 'Error in n8n').waitFor();
+    await exact(failedBrief, 'External effect unverified').waitFor();
     assert.match(await inspector(page).textContent(), /HTTP 422/);
     await exact(inspector(page), 'review.txt').waitFor();
+    await exact(inspector(page), 'Report preview').waitFor();
+    await exact(inspector(page), '84').waitFor();
+    assert.doesNotMatch(await inspector(page).innerText(), /fixture-private-note/);
     assert.equal(await viewport(page).locator('svg.hub-graph-edges > path').count(), 7);
     assert.equal(await viewport(page).locator('svg.hub-graph-edges > path[data-observed="true"]').count(), 2);
     assert.equal(await viewport(page).locator('.hub-graph-node[data-failed="true"]').count(), 1);
@@ -255,6 +266,11 @@ test('the production graph preserves execution topology, safe node evidence, and
     await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
     const [zoomWidth, zoomFrame] = await width();
     assert.ok(zoomWidth > zoomFrame);
+    await page.getByLabel('Jump to node').selectOption('Batch stage 360');
+    await inspector(page).getByRole('heading', {name: 'Batch stage 360'}).waitFor();
+    await assertNodesInFrame(page, ['Batch stage 360']);
+    await viewport(page).evaluate(canvas => canvas.closest('.hub-graph-graphic').scrollIntoView({block:'center'}));
+    await capture(page, 'large-selected');
     await assertFittedPage(page);
     assert.deepEqual(pageErrors, []);
 

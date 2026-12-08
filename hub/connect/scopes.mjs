@@ -1,2 +1,10 @@
-// The wizard checks these against the running n8n instance before saving.
-export const readScopes = ['workflow:list', 'workflow:read', 'execution:list', 'execution:read'];
+// The wizard checks these scopes directly. Connection settings only report
+// whether the existing discovery result includes the corresponding operations.
+export const readScopeOperations = {
+  'workflow:list': 'getWorkflows',
+  'workflow:read': 'getWorkflow',
+  'execution:list': 'getExecutions',
+  'execution:read': 'getExecution',
+};
+
+export const readScopes = Object.keys(readScopeOperations);

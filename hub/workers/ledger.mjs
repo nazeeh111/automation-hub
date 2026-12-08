@@ -1,6 +1,7 @@
 import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { initCodexBudget } from './codex-budget.mjs';
 
 export const now = () => new Date().toISOString();
 export const decode = value => value === null ? null : JSON.parse(value);
@@ -55,11 +56,19 @@ export function openLedger(directory, fixtures = false) {
       CREATE TABLE IF NOT EXISTS receipts (
         effect_key TEXT PRIMARY KEY REFERENCES items(effect_key), result TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS local_transfers (
+        run_id TEXT NOT NULL, item_id TEXT NOT NULL,
+        local_hub_id TEXT NOT NULL, local_run_id TEXT NOT NULL UNIQUE,
+        PRIMARY KEY (run_id, item_id),
+        FOREIGN KEY (run_id, item_id) REFERENCES items(run_id, id)
+      );
       CREATE TABLE IF NOT EXISTS transitions (
         run_id TEXT NOT NULL, item_id TEXT NOT NULL, revision INTEGER NOT NULL,
         status TEXT NOT NULL, at TEXT NOT NULL,
         PRIMARY KEY (run_id, item_id, revision)
       );
+      CREATE INDEX IF NOT EXISTS transitions_by_start ON transitions(at DESC, run_id, item_id)
+        WHERE status = 'running';
       CREATE TABLE IF NOT EXISTS outbox (
         sequence INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, event TEXT NOT NULL
       );
@@ -68,6 +77,7 @@ export function openLedger(directory, fixtures = false) {
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
     transact(db, () => {
+      initCodexBudget(db);
       const columns = db.prepare('PRAGMA table_info(items)').all().map(column => column.name);
       if (!columns.includes('worker_version')) {
         db.exec("ALTER TABLE items ADD COLUMN worker_version TEXT NOT NULL DEFAULT 'unversioned'");
@@ -114,14 +124,22 @@ export function publicItem(item) {
   };
 }
 
-export function publicRun(db, run) {
-  const rows = db.prepare('SELECT status, count(*) AS count FROM items WHERE run_id = ? GROUP BY status').all(run.id);
-  const counts = Object.fromEntries(rows.map(({ status, count }) => [status, count]));
-  const done = rows.every(({ status }) => status === 'completed' || status === 'failed');
-  const origin = db.prepare(`
+function countItems(db, runId) {
+  const rows = db.prepare('SELECT status, count(*) AS count FROM items WHERE run_id = ? GROUP BY status').all(runId);
+  return Object.fromEntries(rows.map(({ status, count }) => [status, count]));
+}
+
+function runOrigin(db, runId) {
+  return db.prepare(`
     SELECT instance_id AS instanceId, workflow_id AS workflowId, execution_id AS executionId
     FROM native_runs WHERE run_id = ? AND kind = 'origin'
-  `).get(run.id);
+  `).get(runId);
+}
+
+export function publicRun(db, run) {
+  const counts = countItems(db, run.id);
+  const done = Object.keys(counts).every(status => status === 'completed' || status === 'failed');
+  const origin = runOrigin(db, run.id);
   return {
     id: run.id,
     status: run.canceled ? 'canceled' : done ? 'finished' : 'active',
@@ -135,32 +153,40 @@ export function publicRun(db, run) {
 
 export function transition(db, item, status, changes = {}) {
   const updatedAt = now();
+  const request = decode(item.request);
   const next = {
-    attempt: item.attempt, request: item.answered_request ? decode(item.request) : null, answer: item.answer,
-    answeredRequest: item.answered_request, result: null, error: null,
+    attempt: item.attempt, request: item.answered_request || (item.effect_key && request?.browserSession) ? request : null,
+    answer: item.answer,
+    answeredRequest: item.answered_request, effectKey: item.effect_key, result: null, error: null,
     ownerPid: null, claim: null, leaseUntil: null,
     ...changes,
   };
   const updated = db.prepare(`
     UPDATE items SET status = ?, revision = revision + 1, attempt = ?, request = ?,
-      answer = ?, answered_request = ?, result = ?, error = ?, owner_pid = ?, claim = ?,
+      answer = ?, answered_request = ?, effect_key = ?, result = ?, error = ?, owner_pid = ?, claim = ?,
       lease_until = ?, updated_at = ?
     WHERE run_id = ? AND id = ?
     RETURNING *
   `).get(status, next.attempt, encode(next.request), next.answer, next.answeredRequest,
-    encode(next.result), encode(next.error), next.ownerPid, next.claim, next.leaseUntil,
+    next.effectKey, encode(next.result), encode(next.error), next.ownerPid, next.claim, next.leaseUntil,
     updatedAt, item.run_id, item.id);
   db.prepare('INSERT INTO transitions VALUES (?, ?, ?, ?, ?)')
     .run(item.run_id, item.id, updated.revision, status, updatedAt);
   db.prepare('UPDATE runs SET updated_at = ? WHERE id = ?').run(updatedAt, item.run_id);
-  queueEvent(db, item.run_id, status, updated.revision, item.id);
+  queueEvent(db, item.run_id, status, updated.revision, updated);
   return updated;
 }
 
-export function queueEvent(db, runId, status, revision, itemId) {
+export function queueEvent(db, runId, status, revision, item) {
   const id = db.prepare("SELECT value FROM metadata WHERE key = 'outbox_id'").get().value;
+  const itemId = item?.id;
   const key = JSON.stringify([id, runId, itemId ?? null, revision]);
-  const event = { key, type: 'workers.changed', runId, ...(itemId ? { itemId } : {}), status, revision };
+  const receiptRecorded = status === 'completed' && item?.effect_key != null &&
+    Boolean(db.prepare('SELECT 1 AS present FROM receipts WHERE effect_key = ?').get(item.effect_key));
+  const event = {
+    key, type: 'workers.changed', runId, ...(itemId ? { itemId } : {}), status, revision,
+    counts: countItems(db, runId), provider: runOrigin(db, runId) ?? null, receiptRecorded,
+  };
   db.prepare('INSERT INTO outbox (key, event) VALUES (?, ?)').run(key, JSON.stringify(event));
 }
 

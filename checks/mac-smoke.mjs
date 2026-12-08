@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -12,12 +12,15 @@ const identifier = 'local.automationhub.next';
 const mac = fileURLToPath(new URL('../mac/', import.meta.url));
 const artifacts = join(mac, '.build');
 const bundle = join(artifacts, 'Automation Hub Next.app');
+const previousBundle = process.env.HUB_MAC_PREVIOUS_BUNDLE;
+if (previousBundle) assert.ok(isAbsolute(previousBundle), 'Use the absolute path to a signed disposable build');
 const info = join(bundle, 'Contents', 'Info.plist');
 const agent = `${identifier}.acceptance.${process.pid}`;
 const domain = `gui/${process.getuid()}`;
 const label = `${domain}/${agent}`;
 mkdirSync(artifacts, { recursive: true });
 const working = mkdtempSync(join(artifacts, 'native-acceptance-'));
+const agentPlist = join(working, `${agent}.plist`);
 const directory = join(working, 'state');
 const acceptance = join(working, 'Automation Hub Next Check.app');
 const inspector = join(working, 'mac-window');
@@ -113,9 +116,8 @@ async function waitFor(check, description, timeout = 25_000) {
   assert.fail(description);
 }
 
-function startService(engineOrigin) {
-  const resources = join(bundle, 'Contents', 'Resources');
-  const plist = join(working, `${agent}.plist`);
+function startService(engineOrigin, serviceBundle = bundle) {
+  const resources = join(serviceBundle, 'Contents', 'Resources');
   const entries = [
     ['Label', 'string', agent],
     ['ProgramArguments', 'array'],
@@ -130,14 +132,24 @@ function startService(engineOrigin) {
     ['RunAtLoad', 'bool', 'YES'],
     ['StandardErrorPath', 'string', join(working, 'service.err')],
   ];
-  mkdirSync(directory, { mode: 0o700 });
-  writeFileSync(join(directory, 'service.env'), `HUB_N8N_URL=${engineOrigin}\nHUB_N8N_API_KEY=${fixtureKey}\n`, { mode: 0o600 });
-  output('/usr/bin/plutil', ['-create', 'xml1', plist]);
-  for (const [key, type, value] of entries) {
-    output('/usr/bin/plutil', ['-insert', key, `-${type}`, ...(value === undefined ? [] : [value]), plist]);
+  if (!existsSync(directory)) {
+    mkdirSync(directory, { mode: 0o700 });
+    writeFileSync(join(directory, 'service.env'), `HUB_N8N_URL=${engineOrigin}\nHUB_N8N_API_KEY=${fixtureKey}\n`, { mode: 0o600 });
   }
-  output('/bin/launchctl', ['bootstrap', domain, plist]);
+  output('/usr/bin/plutil', ['-create', 'xml1', agentPlist]);
+  for (const [key, type, value] of entries) {
+    output('/usr/bin/plutil', ['-insert', key, `-${type}`, ...(value === undefined ? [] : [value]), agentPlist]);
+  }
+  output('/bin/launchctl', ['bootstrap', domain, agentPlist]);
   started = true;
+}
+
+async function stopService() {
+  output('/bin/launchctl', ['bootout', label]);
+  await waitFor(() => command('/bin/launchctl', ['print', label]).status !== 0 &&
+    !existsSync(join(directory, 'endpoint.json')), 'Disposable LaunchAgent did not close cleanly');
+  started = false;
+  rmSync(agentPlist);
 }
 
 function buildAcceptanceApp(directory, browserPort) {
@@ -210,10 +222,33 @@ try {
   const engineOrigin = `http://127.0.0.1:${browserPort}`;
   const browserURL = `${engineOrigin}/workflow/mac-fixture`;
   buildAcceptanceApp(directory, browserPort);
+  const tokenFile = join(directory, 'ui.token');
+  const loadToken = () => readFileSync(tokenFile, 'utf8').trim();
+  const preferences = (origin, token, body) => fetch(`${origin}/api/preferences`, {
+    redirect: 'error', signal: AbortSignal.timeout(2000),
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body && { method: 'PUT', body: JSON.stringify(body) }),
+  });
+  let previousState;
+  if (previousBundle) {
+    output('/usr/bin/codesign', ['--verify', '--strict', previousBundle]);
+    startService(engineOrigin, previousBundle);
+    await waitFor(() => existsSync(join(directory, 'endpoint.json')), 'Prior disposable LaunchAgent did not start');
+    const oldOrigin = await health(directory);
+    const oldToken = loadToken();
+    const oldPid = servicePID();
+    const saved = await preferences(oldOrigin, oldToken, { theme: 'light', sidebarCollapsed: false });
+    assert.equal(saved.status, 200);
+    const settings = await saved.json();
+    assert.equal(settings.theme, 'light');
+    previousState = { oldPid, oldToken, settings };
+    await stopService();
+  }
+
   startService(engineOrigin);
   await waitFor(() => existsSync(join(directory, 'endpoint.json')), 'Disposable LaunchAgent did not start');
   const origin = await health(directory);
-  const token = readFileSync(join(directory, 'ui.token'), 'utf8').trim();
+  const token = loadToken();
   await waitFor(async () => {
     const response = await fetch(`${origin}/api/n8n`, {
       redirect: 'error', signal: AbortSignal.timeout(2000), headers: { Authorization: `Bearer ${token}` },
@@ -223,6 +258,14 @@ try {
     return state.workflows?.length === inventory.length;
   }, 'The disposable Hub did not load the full n8n fixture inventory');
   const pid = servicePID();
+  if (previousState) {
+    assert.notEqual(pid, previousState.oldPid);
+    assert.ok(token === previousState.oldToken, 'Native upgrade must preserve the UI token');
+    const saved = await preferences(origin, token);
+    assert.equal(saved.status, 200);
+    assert.deepEqual(await saved.json(), previousState.settings);
+    console.log('Switched signed service bundles on an isolated LaunchAgent; original token and preferences persisted.');
+  }
 
   const first = await runPhase('first', browserURL);
   assert.match(first, /AppKit performClose closed the native window/);
@@ -247,11 +290,17 @@ try {
   console.log(first);
   console.log(`Reopened the workflow visualizer with unchanged LaunchAgent PID ${pid}; screenshot: ${screenshot}`);
 } finally {
-  if (existsSync(inspector)) {
-    command(inspector, ['test-terminate', acceptance]);
-    await waitFor(() => command(inspector, ['gone', acceptance]).status === 0, 'Native test window remained open', 5000);
+  try {
+    if (existsSync(inspector)) {
+      command(inspector, ['test-terminate', acceptance]);
+      await waitFor(() => command(inspector, ['gone', acceptance]).status === 0, 'Native test window remained open', 5000);
+    }
+  } finally {
+    try {
+      if (started) await stopService();
+    } finally {
+      if (engine) await new Promise(resolve => engine.close(resolve));
+      if (!started) rmSync(working, { recursive: true, force: true });
+    }
   }
-  if (started) command('/bin/launchctl', ['bootout', label]);
-  if (engine) await new Promise(resolve => engine.close(resolve));
-  rmSync(working, { recursive: true, force: true });
 }

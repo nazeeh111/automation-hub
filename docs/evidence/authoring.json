@@ -1,10 +1,13 @@
 {
   "status": "passed",
-  "fixtureRun": "97165ee6-6e71-47dd-8359-69507e6742fd",
-  "command": "npm run build && node checks/author-proof.mjs --fixture-codex --browser",
+  "fixtureRun": "37afb4e6-5d82-48d0-a2fd-ed09a58067c2",
+  "date": "2026-12-08",
+  "command": "node checks/author-proof.mjs --fixture-codex --browser",
+  "prerequisite": "npm run build",
+  "sourceReceiptSha256": "7288427d1b9322e42627f2da7b06d291012606f69e141f062613bd07ffc0b80e",
   "runtime": {
     "n8n": "2.49.8",
-    "publication": "disposable loopback n8n with fresh state",
+    "publication": "disposable single-main loopback n8n with fresh state and synchronous trigger teardown",
     "tests": "separate network-disabled n8n containers",
     "author": "actual Codex CLI with local deterministic Responses fixture",
     "codexFixtureRequests": 4
@@ -15,11 +18,55 @@
     "Startup dispatched a saved queued test without a browser request. A simulated interrupted test required explicit retry using the same draft revision, with no extra Codex request.",
     "Isolated cases verified both heartbeat branches and numeric output before approval. The publication target remained empty through build and test.",
     "Lost create and publish replies reconciled against the original operation and the exact native version. Expired replay and stale approval were refused.",
-    "An approved repair published a separate sibling while preserving the original active version. A lost rollback reply reconciled by readback without a second unpublish.",
+    "The rendered Studio UI explicitly confirmed exclusive cutover and rollback. Lost native pause and stop replies reconciled by readback without repeating either verified write.",
     "Monitor reported an outside edit as drift and refused stale publication and rollback. A separate real scheduled execution was observed as healthy and its workflow was then unpublished."
   ],
+  "cutover": {
+    "status": "passed",
+    "original": {
+      "workflowId": "ASuHt0yRgKWpYsB3",
+      "versionId": "18d00556-62ef-4367-a159-e28f614e626f"
+    },
+    "replacement": {
+      "workflowId": "Jhw0R6Gg3j761Bm0",
+      "versionId": "95b13c51-35cf-43e8-b627-3ecbcca0faf1"
+    },
+    "nativeReadbacks": [
+      { "step": "pause-original", "originalActive": false, "replacementActive": false },
+      { "step": "publish", "originalActive": false, "replacementActive": true },
+      { "step": "stop-replacement", "originalActive": false, "replacementActive": false },
+      { "step": "restore-original", "originalActive": true, "replacementActive": false }
+    ],
+    "scheduledRuns": [
+      { "phase": "before cutover", "workflow": "original", "executionId": "8", "triggerTimestamp": "2026-12-08T18:06:15.002+00:00" },
+      { "phase": "after cutover", "workflow": "replacement", "executionId": "10", "triggerTimestamp": "2026-12-08T18:06:25.002+00:00" },
+      { "phase": "after rollback", "workflow": "original", "executionId": "11", "triggerTimestamp": "2026-12-08T18:06:30.004+00:00" }
+    ]
+  },
+  "separateScheduledRun": {
+    "executionId": "26",
+    "triggerTimestamp": "2026-12-08T18:07:45.002+00:00",
+    "result": "Observed healthy; approved rollback then unpublished the workflow."
+  },
+  "liveCodex": {
+    "status": "blocked",
+    "command": "node checks/author-proof.mjs --browser",
+    "cliVersion": "0.174.0-alpha.17",
+    "login": "ChatGPT",
+    "phase": "draft",
+    "errorCode": "codex_quota",
+    "message": "The configured Codex login has reached its usage limit.",
+    "draftGenerated": false,
+    "publicationCreated": false
+  },
+  "priorProof": {
+    "fixtureRun": "97165ee6-6e71-47dd-8359-69507e6742fd",
+    "receiptRevision": "a9f5e94218692581074cff4f62750f9767cb335f",
+    "scope": "Approved dual-run sibling publication preserved the original active version; rollback unpublished the sibling."
+  },
   "limits": [
-    "The Responses fixture verifies the CLI and authoring lifecycle, not live model quality.",
+    "The Responses fixture verifies the CLI and authoring lifecycle. Live model generation remains unverified.",
+    "The cutover proof covers the pinned engine with synchronous trigger teardown and the fixture's native schedule. The default outbox mode does not attest trigger teardown.",
     "No operator n8n instance was used."
   ]
 }

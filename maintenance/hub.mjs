@@ -6,7 +6,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { BackupError, contains, copyTree, inventory, privateDirectory, publish, sameInventory, writePrivateJson } from './files.mjs';
 
 const hubDirectory = join(homedir(), 'Library', 'Application Support', 'Automation Hub Next');
-const leaseFiles = ['service-lock.sqlite', 'service-lock.sqlite-journal', 'service-lock.sqlite-shm', 'service-lock.sqlite-wal'];
+const localState = ['service-lock.sqlite', 'service-lock.sqlite-journal', 'service-lock.sqlite-shm', 'service-lock.sqlite-wal',
+  'browser-sessions'];
 const lsofPath = process.platform === 'linux' ? '/usr/bin/lsof' : '/usr/sbin/lsof';
 
 export class BusyHub extends BackupError {}
@@ -61,13 +62,13 @@ export async function backupHub(source, destination) {
     }
     await assertQuiescent(source);
     return await publish(destination, async stage => {
-      const before = await inventory(source, leaseFiles);
+      const before = await inventory(source, localState);
       const payload = join(stage, 'data');
       await mkdir(payload, { mode: 0o700 });
-      await copyTree(source, payload, leaseFiles);
+      await copyTree(source, payload, localState);
       sameInventory(before, await inventory(payload));
       await assertQuiescent(source);
-      sameInventory(before, await inventory(source, leaseFiles));
+      sameInventory(before, await inventory(source, localState));
       await writePrivateJson(stage, 'manifest.json', { kind: 'hub', version: 1, at: new Date().toISOString(), files: before });
     });
   } finally {

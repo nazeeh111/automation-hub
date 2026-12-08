@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
+import { browserAnswer } from './browser-session/policy.mjs';
+import { beginSession, closeBrowserSessions, closeRunBrowserSessions, finishTakeover } from './browser-session/session.mjs';
+import { browserSessionCheckpoint, reconcileBrowserReceipt, takeoverIdentity } from './browser-session/worker.mjs';
 import { api as nativeApi, configuration } from '../n8n/client.mjs';
 import { execution, id as nativeId } from '../n8n/projection.mjs';
+import { reserveCodexBudget, startCodexReservation } from './codex-budget.mjs';
+import { workerStartRetry } from './start-rate.mjs';
 import {
   decode, drainOutbox, findItem, now, openLedger, publicItem, publicRun, queueEvent, transact, transition,
 } from './ledger.mjs';
@@ -10,6 +16,7 @@ import { browserInstalled, executeStep, fixtureWorkers } from './steps.mjs';
 
 const prefix = '/api/workers';
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+const ledgerIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const claims = new Map();
 const stepTimeout = 12_000;
 const leaseLength = 30_000;
@@ -19,10 +26,71 @@ const invalid = message => error(400, 'WORKER_INVALID_REQUEST', message);
 const conflict = message => error(409, 'WORKER_CONFLICT', message);
 const missing = () => error(404, 'WORKER_NOT_FOUND', 'Worker run, item, or route not found.');
 const isId = value => typeof value === 'string' && identifier.test(value);
+const effectKey = (runId, itemId, worker) => digest(JSON.stringify([runId, itemId, worker]));
 const interruptedStatus = item => item.effect_key ? 'needs_reconciliation' : item.metered ? 'failed' : 'retryable';
 const meteredError = {
   code: 'CODEX_MODEL_UNCONFIRMED', message: 'The model call did not produce a committed result. It may have consumed budget.',
 };
+const localHold = {
+  code: 'WORKER_LOCAL_ONLY', message: 'Held for the local Hub. This deployment cannot run the item.',
+};
+
+function placementView(item, held) {
+  const value = publicItem(item);
+  if (item.status === 'queued' && held(item)) value.error = localHold;
+  return value;
+}
+
+function transferFor(db, item) {
+  return db.prepare(`SELECT local_hub_id AS localHubId, local_run_id AS runId
+    FROM local_transfers WHERE run_id = ? AND item_id = ?`).get(item.run_id, item.id);
+}
+
+function localTransfer(db, method, action, runId, itemId, body, held, viewItem) {
+  const record = action === 'local-result';
+  if (method === 'POST') {
+    mutation(body, record ? ['localHubId', 'localRunId', 'localRevision', 'localAttempt'] : ['localHubId']);
+    if (typeof body.localHubId !== 'string' || !ledgerIdPattern.test(body.localHubId)
+        || (record && (!isId(body.localRunId) || !Number.isSafeInteger(body.localRevision)
+          || !Number.isSafeInteger(body.localAttempt) || body.localAttempt < 1 || body.localRevision <= body.localAttempt))) {
+      throw invalid('Supply the exact local ledger and result identity.');
+    }
+  }
+  return transact(db, () => {
+    let item = getItem(db, runId, itemId);
+    const prior = transferFor(db, item);
+    let transfer = prior;
+    if (method === 'POST') {
+      const current = exactRevision(item, body.revision);
+      if (prior && prior.localHubId !== body.localHubId) throw conflict('This hold is already assigned to another local Hub.');
+      if (record) {
+        if (!prior || prior.runId !== body.localRunId) throw conflict('This result does not match the assigned local run.');
+        const result = { localTransfer: {
+          ...prior, itemId, revision: body.localRevision, attempt: body.localAttempt,
+          evidence: 'operator_relayed_local_ledger',
+        } };
+        if (item.status === 'completed' && JSON.stringify(decode(item.result)) === JSON.stringify(result)) {
+          return { item: viewItem(item) };
+        }
+        if (!current || !['queued', 'canceled'].includes(item.status) || item.attempt !== 0) {
+          throw conflict('Review the current held item before linking the local result.');
+        }
+        item = transition(db, item, 'completed', { result });
+        return { item: viewItem(item) };
+      }
+      if (!prior) {
+        if (!current || item.status !== 'queued' || item.attempt !== 0 || getRun(db, runId).canceled || !held(item)) {
+          throw conflict('Only an exact unstarted local-only hold can be assigned.');
+        }
+        transfer = { localHubId: body.localHubId, runId: `local-${randomUUID()}` };
+        db.prepare('INSERT INTO local_transfers VALUES (?, ?, ?, ?)').run(runId, itemId, transfer.localHubId, transfer.runId);
+        item = transition(db, item, 'queued');
+      }
+    }
+    if (!transfer) throw missing();
+    return { transfer: { ...transfer, itemId, worker: item.worker }, item: viewItem(item) };
+  });
+}
 
 function fields(value, expected) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -152,9 +220,9 @@ function createRun(db, body, workers) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const [id, worker, input] of values) {
-      const effectKey = workers[worker].effect ? digest(JSON.stringify([body.runId, id, worker])) : null;
+      const key = workers[worker].effect ? effectKey(body.runId, id, worker) : null;
       const metered = workers[worker].kind === 'codex' && !!workers[worker].options;
-      insert.run(body.runId, id, worker, input, workers[worker].version ?? 'fixture-v1', effectKey, Number(metered), at);
+      insert.run(body.runId, id, worker, input, workers[worker].version ?? 'fixture-v1', key, Number(metered), at);
     }
     queueEvent(db, body.runId, 'active', 0);
     return { run: publicRun(db, getRun(db, body.runId)) };
@@ -265,7 +333,7 @@ function needsYou(db, query) {
   return { items, nextCursor: rows.length > limit ? `${last.runId}.${last.id}` : null };
 }
 
-function list(db, query, runId) {
+function list(db, query, runId, viewItem) {
   const { after, limit } = page(query);
   return transact(db, () => {
     const run = runId ? publicRun(db, getRun(db, runId)) : null;
@@ -276,7 +344,7 @@ function list(db, query, runId) {
     const records = rows.slice(0, limit);
     const nextCursor = rows.length > limit ? records.at(-1).id : null;
     return run
-      ? { run, items: records.map(publicItem), nextCursor }
+      ? { run, items: records.map(viewItem), nextCursor }
       : { runs: records.map(row => publicRun(db, row)), nextCursor };
   });
 }
@@ -320,7 +388,7 @@ function changeRun(db, action, runId, body) {
   return { run };
 }
 
-function changeItem(db, action, runId, itemId, body) {
+function changeItem(db, action, runId, itemId, body, viewItem, browserResume = false) {
   mutation(body, action === 'input' ? ['requestId', 'answer'] : []);
   if (action === 'input' && (!isId(body.requestId) || !validText(body.answer))) {
     throw invalid('Supply the exact request ID and nonblank text of no more than 500 characters.');
@@ -330,14 +398,19 @@ function changeItem(db, action, runId, itemId, body) {
     const item = getItem(db, runId, itemId);
     const current = exactRevision(item, body.revision);
     if (action === 'input') {
+      const request = decode(item.request);
+      if (request?.browserSession && !browserResume) throw conflict('Resume this checkpoint through its local browser.');
       if (item.answered_request === body.requestId && item.answer === body.answer) return { item };
-      if (!current || run.canceled || item.status !== 'waiting_input'
-          || decode(item.request)?.id !== body.requestId) {
+      if (!current || run.canceled || item.status !== 'waiting_input' || request?.id !== body.requestId) {
         throw conflict('The exact input request is no longer awaiting this answer.');
+      }
+      if (request.expectedAnswer !== undefined && request.expectedAnswer !== body.answer) {
+        throw invalid('Enter the exact approval phrase displayed on this checkpoint.');
       }
       return {
         item: transition(db, item, 'queued', {
-          request: decode(item.request), answer: body.answer, answeredRequest: body.requestId,
+          request, answer: body.answer, answeredRequest: body.requestId,
+          effectKey: request.authorizeEffect ? effectKey(runId, itemId, item.worker) : item.effect_key,
         }),
       };
     }
@@ -351,13 +424,80 @@ function changeItem(db, action, runId, itemId, body) {
     if (receipt) {
       return { item: transition(db, item, 'completed', { result: decode(receipt.result) }) };
     }
+    if (decode(item.request)?.browserSession) return { item };
     const details = { error: { code: 'WORKER_RECEIPT_ABSENT', message: 'No matching receipt was written.' } };
     return { item: transition(db, item, run.canceled ? 'canceled' : 'retryable', details) };
   });
-  return { item: publicItem(item) };
+  return { item: viewItem(item) };
 }
 
-async function step(db, directory, runId, itemId, body, emit, workers) {
+function browserOperationKey(db, options, runId, itemId) {
+  const ledger = db.prepare("SELECT value FROM metadata WHERE key = 'outbox_id'").get().value;
+  return digest(JSON.stringify([ledger, options.origin, options.account, runId, itemId]));
+}
+
+async function browserAction(db, folder, workers, action, runId, itemId, body, viewItem) {
+  mutation(body, ['requestId']);
+  const run = getRun(db, runId);
+  const item = getItem(db, runId, itemId);
+  const request = decode(item.request);
+  const worker = workers[item.worker];
+  const reconciling = item.status === 'needs_reconciliation';
+  const current = exactRevision(item, body.revision);
+  if (request?.id !== body.requestId || !request?.browserSession
+      || worker?.kind !== 'browser-session' || worker.version !== item.worker_version) {
+    throw conflict('The exact local browser checkpoint is no longer active.');
+  }
+  if (!current && !reconciling && action === 'browser-resume'
+      && item.answered_request === body.requestId && item.answer === browserAnswer) return { item: viewItem(item) };
+  if (!current
+      || (!reconciling && (item.status !== 'waiting_input' || run.canceled))) {
+    throw conflict('The exact local browser checkpoint is no longer active.');
+  }
+  const identity = takeoverIdentity({ ...item, requestId: request.id });
+  if (action === 'takeover') {
+    try {
+      const retained = await beginSession(folder, worker.options, identity, 'takeover');
+      const saved = getItem(db, runId, itemId);
+      if (saved.revision !== item.revision) {
+        await retained.close();
+        throw conflict('The exact local browser checkpoint changed.');
+      }
+      return { item: viewItem(saved) };
+    } catch (failure) {
+      if (failure.status) throw failure;
+      if (failure.code?.startsWith('BROWSER_')) throw error(409, failure.code, failure.message);
+      throw error(409, 'BROWSER_SESSION_UNAVAILABLE', 'The local browser could not open this checkpoint.');
+    }
+  }
+  if (!await finishTakeover(folder, worker.options, identity)) {
+    throw conflict('Finish sign-in as the configured account in the local Chromium window first.');
+  }
+  if (reconciling) return { item: viewItem(getItem(db, runId, itemId)) };
+  return changeItem(db, 'input', runId, itemId, { ...body, answer: browserAnswer }, viewItem, true);
+}
+
+async function checkBrowserReceipt(db, folder, workers, runId, itemId, body, viewItem, remote) {
+  mutation(body);
+  const item = getItem(db, runId, itemId);
+  if (!exactRevision(item, body.revision)) return { item: viewItem(item) };
+  if (item.status !== 'needs_reconciliation') throw conflict('This item does not need reconciliation.');
+  const worker = workers[item.worker];
+  const recorded = db.prepare('SELECT result FROM receipts WHERE effect_key = ?').get(item.effect_key);
+  const available = !remote && worker?.kind === 'browser-session' && worker.version === item.worker_version;
+  const receipt = recorded ? decode(recorded.result) : available
+    ? await reconcileBrowserReceipt(worker.options, folder,
+      browserOperationKey(db, worker.options, runId, itemId), AbortSignal.timeout(stepTimeout)) : null;
+  if (!receipt) return { item: viewItem(getItem(db, runId, itemId)) };
+  return transact(db, () => {
+    const current = getItem(db, runId, itemId);
+    if (current.revision !== item.revision) return { item: viewItem(current) };
+    db.prepare('INSERT OR IGNORE INTO receipts VALUES (?, ?)').run(current.effect_key, JSON.stringify(receipt));
+    return { item: viewItem(transition(db, current, 'completed', { result: receipt })) };
+  });
+}
+
+async function step(db, directory, runId, itemId, body, emit, workers, held, viewItem, currentWorker) {
   mutation(body);
   const token = randomUUID();
   const { item, claimed } = transact(db, () => {
@@ -365,6 +505,7 @@ async function step(db, directory, runId, itemId, body, emit, workers) {
     const item = getItem(db, runId, itemId);
     if (!exactRevision(item, body.revision) || run.canceled || item.status !== 'queued') return { item };
     const worker = workers[item.worker];
+    if (held(item)) return { item };
     if (!worker || (worker.version ?? 'fixture-v1') !== item.worker_version) {
       throw conflict('This item’s installed worker definition changed. Create a new run.');
     }
@@ -374,16 +515,23 @@ async function step(db, directory, runId, itemId, body, emit, workers) {
     if (db.prepare("SELECT count(*) AS total FROM items WHERE status = 'running'").get().total >= capacity) {
       throw error(429, 'WORKER_CAPACITY', 'All worker slots are occupied. Retry the same revision later.');
     }
-    if (worker.kind === 'codex' && worker.options) {
-      const day = now().slice(0, 10);
-      const budget = db.prepare('SELECT calls FROM model_budget WHERE day = ?').get(day);
-      if ((budget?.calls ?? 0) >= worker.options.dailyCalls) {
-        throw error(429, 'WORKER_MODEL_BUDGET', 'The installed model has reached its approved UTC daily call limit.');
+    if (worker.maxStartsPerMinute !== undefined) {
+      const installed = currentWorker(item.worker);
+      if (installed?.version !== worker.version) {
+        throw conflict('This item’s installed worker definition changed. Create a new run.');
       }
-      db.prepare(`
-        INSERT INTO model_budget(day, calls) VALUES (?, 1)
-        ON CONFLICT(day) DO UPDATE SET calls = calls + 1
-      `).run(day);
+      if (installed.setup !== 'ready') {
+        throw error(503, 'WORKER_SETUP_REQUIRED', 'The installed worker needs owner setup before it can run.');
+      }
+      const retry = workerStartRetry(db, item.worker, installed.maxStartsPerMinute);
+      if (retry) {
+        throw Object.assign(error(429, 'WORKER_START_RATE',
+          `${item.worker} reached its limit of ${installed.maxStartsPerMinute} starts per minute. Retry the same revision at or after ${retry.retryAt}.`), retry);
+      }
+    }
+    if (worker.kind === 'codex' && worker.options) {
+      const refusal = reserveCodexBudget(db, item, token, worker.options);
+      if (refusal) throw error(429, 'WORKER_MODEL_BUDGET', refusal);
     }
     if (worker.kind === 'script' && worker.options) {
       db.prepare('INSERT INTO sandbox_cleanup VALUES (?)').run(token);
@@ -395,17 +543,42 @@ async function step(db, directory, runId, itemId, body, emit, workers) {
       claimed: true,
     };
   });
-  if (!claimed) return { item: publicItem(item) };
+  if (!claimed) return { item: viewItem(item) };
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(stepTimeout)]);
   claims.set(token, controller);
+  const installedWorker = workers[item.worker];
+  const operationKey = installedWorker.kind === 'browser-session'
+    ? browserOperationKey(db, installedWorker.options, runId, itemId) : null;
+  const beginEffect = () => transact(db, () => {
+    signal.throwIfAborted();
+    const current = getItem(db, runId, itemId);
+    const installed = currentWorker(item.worker);
+    if (!operationKey || current.claim !== token || current.effect_key || current.lease_until <= Date.now()
+        || installed?.version !== item.worker_version || installed.options?.operation?.type !== 'upload') {
+      throw conflict('The exact browser claim no longer authorizes this write.');
+    }
+    const request = decode(current.request) ?? { id: randomUUID(), ...browserSessionCheckpoint(installed.options, current.attempt) };
+    db.prepare('UPDATE items SET effect_key = ?, request = ? WHERE run_id = ? AND id = ?')
+      .run(operationKey, JSON.stringify(request), runId, itemId);
+  });
 
   const commitReceipt = receipt => transact(db, () => {
     signal.throwIfAborted();
     const current = getItem(db, runId, itemId);
-    if (current.claim !== token || current.lease_until <= Date.now()) throw conflict('Worker claim ended.');
-    db.prepare('INSERT OR IGNORE INTO receipts VALUES (?, ?)').run(item.effect_key, JSON.stringify(receipt));
-    return decode(db.prepare('SELECT result FROM receipts WHERE effect_key = ?').get(item.effect_key).result);
+    if (!current.effect_key || current.claim !== token || current.lease_until <= Date.now()) {
+      throw conflict('Worker write is not authorized by an active claim.');
+    }
+    db.prepare('INSERT OR IGNORE INTO receipts VALUES (?, ?)').run(current.effect_key, JSON.stringify(receipt));
+    return decode(db.prepare('SELECT result FROM receipts WHERE effect_key = ?').get(current.effect_key).result);
+  });
+  const authorizeModel = () => transact(db, () => {
+    signal.throwIfAborted();
+    const installed = currentWorker(item.worker);
+    if (installed?.version !== item.worker_version || installed.setup !== 'ready'
+        || !startCodexReservation(db, token, installed.options.budget.validThroughUtc)) {
+      throw error(409, 'CODEX_RESERVATION_INACTIVE', 'The live model reservation no longer authorizes this request.');
+    }
   });
   let outcome;
   let status;
@@ -414,18 +587,22 @@ async function step(db, directory, runId, itemId, body, emit, workers) {
     const data = await executeStep({
       worker: item.worker, input: decode(item.input), answer: item.answer,
       attempt: item.attempt, effectKey: item.effect_key, checkpoint: decode(item.request),
-    }, { signal, directory, claim: token, commitReceipt }, workers[item.worker]);
+      operationId: `${runId}/${itemId}`,
+    }, { signal, directory, browserDirectory: dirname(directory), claim: token, commitReceipt, authorizeModel, beginEffect, operationKey }, installedWorker);
     signal.throwIfAborted();
     if (data.question) {
       status = 'waiting_input';
-      outcome = { request: { id: randomUUID(), ...data.question } };
+      outcome = {
+        request: { id: randomUUID(), ...data.question },
+        ...(data.clearAnswer ? { answer: null, answeredRequest: null } : {}),
+      };
     } else {
       JSON.stringify(data.result);
       status = 'completed';
       outcome = { result: data.result };
     }
   } catch (failure) {
-    status = item.effect_key ? 'needs_reconciliation'
+    status = getItem(db, runId, itemId).effect_key ? 'needs_reconciliation'
       : !item.metered && (signal.aborted || failure.retryable) ? 'retryable' : 'failed';
     const known = /^(SCRIPT_|BROWSER_|CODEX_|NETWORK_)/.test(failure.code ?? '');
     const details = item.metered && (signal.aborted || failure.retryable) ? meteredError : signal.aborted
@@ -440,7 +617,7 @@ async function step(db, directory, runId, itemId, body, emit, workers) {
     const current = getItem(db, runId, itemId);
     if (current.claim !== token) return current;
     if (current.lease_until <= Date.now()) {
-      status = interruptedStatus(item);
+      status = interruptedStatus(current);
       outcome = {
         error: item.metered ? meteredError
           : { code: 'WORKER_INTERRUPTED', message: 'The previous step did not finish in time.' },
@@ -454,9 +631,11 @@ async function step(db, directory, runId, itemId, body, emit, workers) {
   return { item: publicItem(saved) };
 }
 
+export const stopWorkers = ({ directory }) => closeBrowserSessions(directory);
+
 // The host can call this at startup to finish delivering events without scheduling work.
-export async function startWorkers({ directory, emit }) {
-  const policy = readPolicy(directory);
+export async function startWorkers({ directory, emit, remote = false }) {
+  const policy = readPolicy(directory, { remote });
   const { db, folder } = openLedger(directory, policy.fixtures);
   try {
     recoverClaims(db);
@@ -467,12 +646,13 @@ export async function startWorkers({ directory, emit }) {
   }
 }
 
-export async function workerRoute({ method, path, body, directory, query, emit, role }) {
+export async function workerRoute({ method, path, body, directory, query, emit, role, remote = false }) {
   if (path !== prefix && !path.startsWith(`${prefix}/`)) return undefined;
   const parts = path.slice(prefix.length).split('/').slice(1);
   if (parts.length === 1 && parts[0] === '') parts.pop();
   const [runs, runId, items, itemId, action] = parts;
   const root = method === 'GET' && (parts.length === 0 || (parts.length === 1 && runs === 'catalog'));
+  const localIdentity = !remote && method === 'GET' && parts.length === 1 && runs === 'local-identity';
   const attention = method === 'GET' && parts.length === 1 && runs === 'needs-you';
   const scoped = method === 'GET' && parts.length === 1 && runs === 'scoped';
   const collection = parts.length === 1 && runs === 'runs' && ['GET', 'POST'].includes(method);
@@ -481,29 +661,44 @@ export async function workerRoute({ method, path, body, directory, query, emit, 
   const runAction = parts.length === 3 && isId(runId) && ['cancel', 'restart'].includes(items) && method === 'POST';
   const exactItem = parts.length === 4 && items === 'items' && isId(itemId) && method === 'GET';
   const handoff = parts.length === 5 && items === 'items' && isId(itemId) && action === 'handoff' && method === 'GET';
+  const localAction = remote && parts.length === 5 && items === 'items' && isId(itemId)
+    && (action === 'local-transfer' && ['GET', 'POST'].includes(method) || action === 'local-result' && method === 'POST');
   const itemAction = parts.length === 5 && items === 'items' && isId(itemId)
-    && ['step', 'input', 'retry', 'reconcile'].includes(action) && method === 'POST';
-  if (!root && !attention && !scoped && (runs !== 'runs' || (!collection && !isId(runId)
-       || ![collection, run, resume, runAction, exactItem, handoff, itemAction].some(Boolean)))) throw missing();
+    && ['step', 'input', 'retry', 'reconcile', 'takeover', 'browser-resume'].includes(action) && method === 'POST';
+  if (!root && !localIdentity && !attention && !scoped && (runs !== 'runs' || (!collection && !isId(runId)
+       || ![collection, run, resume, runAction, exactItem, handoff, localAction, itemAction].some(Boolean)))) throw missing();
   const runtimeOnly = resume || (collection && method === 'POST') || (itemAction && action === 'step');
-  const uiOnly = runAction || handoff || (itemAction && action === 'input');
+  const uiOnly = runAction || handoff || localIdentity || localAction
+    || (itemAction && ['input', 'takeover', 'browser-resume'].includes(action));
   if (!['ui', 'runtime'].includes(role) || (runtimeOnly && role !== 'runtime') || (uiOnly && role !== 'ui')) {
     throw error(403, 'WORKER_FORBIDDEN', 'This credential cannot perform the requested worker action.');
   }
-  const policy = readPolicy(directory);
+  const policy = readPolicy(directory, { remote });
   const workers = policy.fixtures ? fixtureWorkers : policy.workers;
   const { db, folder } = openLedger(directory, policy.fixtures);
+  const held = item => remote && (workers[item.worker]?.placement === 'local-only' || Boolean(transferFor(db, item)));
+  const viewItem = item => ({
+    ...placementView(item, held),
+    ...(!remote && role === 'ui' && item.status === 'needs_reconciliation' && decode(item.request)?.browserSession
+      ? { browserSession: true } : {}),
+  });
   try {
     recoverClaims(db);
+    if (localIdentity) return { id: db.prepare("SELECT value FROM metadata WHERE key = 'outbox_id'").get().value };
     if (root) {
-      const needsSandbox = !policy.fixtures && Object.values(workers).some(worker => worker.kind === 'script');
+      const needsSandbox = !policy.fixtures && Object.values(workers)
+        .some(worker => worker.kind === 'script' && (!remote || worker.placement === 'remote'));
       const canSandbox = !needsSandbox || await sandboxAvailable(folder);
       const catalog = await Promise.all(Object.entries(workers).map(async ([id, worker]) => {
+        const held = remote && worker.placement === 'local-only';
         let setup = worker.setup ?? 'ready';
-        if (worker.kind === 'script' && !canSandbox) setup = 'script_sandbox_required';
-        if (worker.kind === 'browser' && !await browserInstalled()) setup = 'chromium_setup_required';
-        if (id === 'codex.fixture' && !process.env.HUB_WORKER_CODEX_EXECUTABLE) setup = 'codex_setup_required';
-        return { id, kind: worker.kind, description: worker.description, setup };
+        if (held) setup = 'local_only';
+        else if (worker.kind === 'script' && !canSandbox) setup = 'script_sandbox_required';
+        else if (['browser', 'browser-session'].includes(worker.kind) && !await browserInstalled()) setup = 'chromium_setup_required';
+        else if (id === 'codex.fixture' && !process.env.HUB_WORKER_CODEX_EXECUTABLE) setup = 'codex_setup_required';
+        return { id, kind: worker.kind, description: worker.description, setup,
+          ...(worker.maxStartsPerMinute === undefined ? {} : { maxStartsPerMinute: worker.maxStartsPerMinute }),
+          ...(remote ? { placement: worker.placement ?? 'remote' } : {}) };
       }));
       return { mode: policy.fixtures ? 'fixture' : 'production', setup: policy.setup ?? 'ready', workers: catalog };
     }
@@ -511,16 +706,35 @@ export async function workerRoute({ method, path, body, directory, query, emit, 
     if (scoped) return await scopedRuns(db, query, role);
     if (collection && method === 'POST') return createRun(db, body, workers);
     if (resume) return resumeRun(db, runId, body);
-    if (collection || run) return list(db, query, runId);
-    if (runAction) return changeRun(db, items, runId, body);
-    if (itemAction && action === 'step') {
-      return await step(db, folder, runId, itemId, body, emit, workers);
+    if (collection || run) return list(db, query, runId, viewItem);
+    if (runAction) {
+      const result = changeRun(db, items, runId, body);
+      if (result.run.status === 'canceled') await closeRunBrowserSessions(directory, runId);
+      return result;
     }
-    if (itemAction) return changeItem(db, action, runId, itemId, body);
+    if (localAction) return localTransfer(db, method, action, runId, itemId, body, held, viewItem);
+    if (itemAction && action === 'step') {
+      const currentWorker = id => readPolicy(directory, { remote }).workers?.[id];
+      return await step(db, folder, runId, itemId, body, emit, workers, held, viewItem, currentWorker);
+    }
+    if (itemAction && ['takeover', 'browser-resume'].includes(action)) {
+      if (remote) throw missing();
+      return await browserAction(db, directory, workers, action, runId, itemId, body, viewItem);
+    }
+    if (itemAction && action === 'reconcile' && decode(getItem(db, runId, itemId).request)?.browserSession) {
+      return await checkBrowserReceipt(db, directory, workers, runId, itemId, body, viewItem, remote);
+    }
+    if (itemAction) return changeItem(db, action, runId, itemId, body, viewItem);
     const item = getItem(db, runId, itemId);
-    if (!handoff) return { item: publicItem(item) };
-    if (item.status !== 'waiting_input') throw conflict('This item is not waiting for human input.');
-    return { runId, itemId, revision: item.revision, request: { ...decode(item.request), operationId: `${runId}/${itemId}` } };
+    if (!handoff) return { item: viewItem(item) };
+    const { id, kind, prompt, screen, browserSession } = decode(item.request) ?? {};
+    const reconciliation = !remote && browserSession && item.status === 'needs_reconciliation';
+    if (item.status !== 'waiting_input' && !reconciliation) throw conflict('This item is not waiting for human input.');
+    return {
+      runId, itemId, revision: item.revision,
+      request: { id, kind, prompt, ...(screen && { screen }), operationId: `${runId}/${itemId}`,
+        ...(!remote && browserSession ? { browserSession: { ...browserSession, reconciliation: !!reconciliation } } : {}) },
+    };
   } finally {
     try {
       if (!policy.fixtures) await cleanSandboxes(db, folder);

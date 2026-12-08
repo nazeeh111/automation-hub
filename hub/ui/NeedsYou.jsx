@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import Icon from './Icon.jsx';
 import { Empty, Failure, Loading, Status, Timestamp, useResource } from './AutomationParts.jsx';
-import { Handoff, itemPath, pagePath, PageButtons, useCursor } from './Workers.jsx';
+import { Handoff, itemPath, localBrowserNotice, pagePath, PageButtons, useCursor } from './Workers.jsx';
 import { workerLink } from './routes.mjs';
 
 function Action({ api, item, onChanged }) {
@@ -9,6 +9,7 @@ function Action({ api, item, onChanged }) {
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState('');
   const input = item.status === 'waiting_input';
+  const subject = input ? item.request?.prompt || 'Answer requested' : 'Verify a pending receipt';
   const path = itemPath(item.runId, item.id);
 
   async function save(operation, body) {
@@ -21,9 +22,9 @@ function Action({ api, item, onChanged }) {
     setFailure('');
     try {
       const result = await api(`${path}/${operation}`, { method: 'POST', body });
-      const message = result.item.revision === body.revision ? 'Item unchanged. Review its current state.'
+      const message = localBrowserNotice(operation, result.item) ?? (result.item.revision === body.revision ? 'Item unchanged. Review its current state.'
         : operation === 'input' ? 'Answer recorded.'
-          : result.item.status === 'completed' ? 'Matching receipt found.' : 'No matching receipt was found.';
+          : result.item.status === 'completed' ? 'Matching receipt found.' : 'No matching receipt was found.');
       onChanged(`${item.runId} / ${item.id}: ${message}`);
     } catch (error) {
       setFailure(error.message);
@@ -35,10 +36,12 @@ function Action({ api, item, onChanged }) {
 
   return <li className="hub-evidence">
     <a className="hub-object-button" href={workerLink(item.runId, item.id)}>
-      <span className="hub-object-name"><strong>{item.runId} / {item.id}</strong><small>{item.worker}</small></span>
+      <span className="hub-object-name"><strong>{subject}</strong><small>{item.worker} · <Timestamp value={item.updatedAt} compact /></small>
+        <span className="hub-graph-screen-reader">{item.runId} / {item.id}</span></span>
       <Status value={item.status} /><Icon name="arrow" />
     </a>
-    <p className="hub-muted">{input ? item.request?.prompt : item.error?.message} <Timestamp value={item.updatedAt} compact /></p>
+    {!input && item.error?.message && <p className="hub-muted">{item.error.message}</p>}
+    <details className="hub-disclosure"><summary>Item details</summary><p>{item.runId} / {item.id}</p></details>
     {input ? <>
       <button className="hub-button" disabled={pending} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {expanded ? 'Close checkpoint' : item.request?.kind === 'browser' ? 'Review saved screen and answer' : 'Answer here'}

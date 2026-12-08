@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
+import WorkerResult from './WorkerResult.jsx';
 import { Empty, Failure, label, Loading, Status, Timestamp, useResource } from './AutomationParts.jsx';
 import { workerLink } from './routes.mjs';
 
@@ -38,6 +39,30 @@ export function Handoff({ api, path, busy, save }) {
   if (loading && !data) return <Loading>Loading the operator checkpoint…</Loading>;
   if (error) return <Failure error={error} retry={refresh} />;
   if (!data) return null;
+  const local = data.request.browserSession;
+  if (local) {
+    const target = { revision: data.revision, requestId: data.request.id };
+    return <section className="hub-auto-form" aria-label="Local browser takeover">
+      <h3>{local.reconciliation ? 'Sign in to check the site receipt'
+        : local.standing ? 'Local sign-in required' : 'Local browser approval required'}</h3>
+      <div className="hub-checkpoint">
+        <strong>{data.request.screen?.title}</strong>
+        <p>{local.origin} · {local.account}</p>
+        {!local.reconciliation && <p>{data.request.screen?.text}</p>}
+      </div>
+      <p>Enter login details and MFA only in the dedicated Chromium window on this Mac.</p>
+      <div className="hub-actions">
+        <button type="button" className="hub-button" disabled={busy} onClick={() => save('takeover', target)}>Open local Chromium</button>
+        <button type="button" className="hub-button hub-button-primary" disabled={busy} onClick={() => save('browser-resume', target)}>
+          {local.reconciliation ? 'Finish local sign-in' : local.standing ? 'Verify sign-in and resume' : `Verify sign-in and approve ${local.action}`}
+        </button>
+      </div>
+      <p className="hub-muted">{local.reconciliation
+        ? 'After sign-in, check the durable receipt. An unconfirmed write will stay paused.'
+        : local.standing ? 'The installed policy authorizes this action. n8n resumes after sign-in.'
+          : 'Approval only queues this item. n8n owns the next step.'}</p>
+    </section>;
+  }
   return <form key={data.request.id} className="hub-auto-form" onSubmit={event => {
     event.preventDefault();
     const answer = new FormData(event.currentTarget).get('answer').trim();
@@ -53,6 +78,19 @@ export function Handoff({ api, path, busy, save }) {
     <button className="hub-button hub-button-primary" disabled={busy}>Record answer</button>
     <p className="hub-muted">n8n resumes the worker after your answer is recorded.</p>
   </form>;
+}
+
+export function localBrowserNotice(operation, item) {
+  if (operation === 'takeover') return 'Local Chromium opened. Enter login and MFA there.';
+  if (operation === 'browser-resume') {
+    if (item.status === 'queued') return 'Local sign-in verified. Item approved for n8n.';
+    if (item.status === 'needs_reconciliation') return 'Local sign-in verified. Check the durable receipt.';
+    return 'This item has already moved past sign-in.';
+  }
+  if (operation === 'reconcile' && item.browserSession && item.status === 'needs_reconciliation') {
+    return 'No matching site receipt is confirmed. The write remains paused.';
+  }
+  return null;
 }
 
 function ItemDetail({ api, runId, id, close, onChanged }) {
@@ -78,9 +116,9 @@ function ItemDetail({ api, runId, id, close, onChanged }) {
     try {
       const result = await api(`${path}/${operation}`, { method: 'POST', body });
       setUpdated(result.item);
-      setNotice(result.item.revision === body.revision ? 'The item has not changed. Review its current state.'
+      setNotice(localBrowserNotice(operation, result.item) ?? (result.item.revision === body.revision ? 'The item has not changed. Review its current state.'
         : operation === 'input' ? 'Answer recorded.'
-          : operation === 'retry' ? 'Retry requested. n8n owns the next step.' : 'Receipt check recorded.');
+          : operation === 'retry' ? 'Retry requested. n8n owns the next step.' : 'Receipt check recorded.'));
       onChanged();
     } catch (error) {
       setFailure(error.message);
@@ -104,11 +142,6 @@ function ItemDetail({ api, runId, id, close, onChanged }) {
       <section className="hub-evidence">
         <h3>Item state</h3>
         <div className="hub-evidence-meta"><Status value={item.status} /><Timestamp value={item.updatedAt} /></div>
-        <dl className="hub-facts">
-          <div><dt>Worker</dt><dd><code>{item.worker}</code></dd></div>
-          <div><dt>Attempts</dt><dd>{item.attempt}</dd></div>
-          <div><dt>Revision</dt><dd>{item.revision}</dd></div>
-        </dl>
         {item.error && <p className="hub-item-error">{item.error.message}</p>}
         {item.status === 'retryable' && <button className="hub-button hub-button-primary" disabled={Boolean(pending || error)}
           onClick={() => save('retry', { revision: item.revision })}>Queue retry</button>}
@@ -116,10 +149,16 @@ function ItemDetail({ api, runId, id, close, onChanged }) {
           onClick={() => save('reconcile', { revision: item.revision })}>Check durable receipt</button>}
         {pending && <Loading>Saving item state…</Loading>}
       </section>
-      {item.status === 'waiting_input' && !error && <Handoff key={item.revision} api={api} path={path} busy={Boolean(pending)} save={save} />}
-      {item.result !== null && item.result !== undefined && <section className="hub-evidence">
-        <h3>Recorded result</h3><pre className="hub-item-result">{JSON.stringify(item.result, null, 2)}</pre>
-      </section>}
+      {(item.status === 'waiting_input' || item.browserSession) && !error
+        && <Handoff key={item.revision} api={api} path={path} busy={Boolean(pending)} save={save} />}
+      <WorkerResult result={item.result} />
+      <details className="hub-disclosure"><summary>Worker details</summary>
+        <dl className="hub-facts">
+          <div><dt>Worker</dt><dd><code>{item.worker}</code></dd></div>
+          <div><dt>Attempts</dt><dd>{item.attempt}</dd></div>
+          <div><dt>Revision</dt><dd>{item.revision}</dd></div>
+        </dl>
+      </details>
     </>}
   </div>;
 }

@@ -6,6 +6,7 @@ import {homedir} from 'node:os';
 import {extname,isAbsolute,join,resolve,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
+import {localDeploymentRoute} from './connect/deployment.mjs';
 import {openLedger,reject} from './ledger.mjs';
 
 const dist = fileURLToPath(new URL('../dist/',import.meta.url));
@@ -85,10 +86,11 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
       await drain();
       const timer=setInterval(drain,15000);
       timer.unref();
-      stops.push(async()=>{clearInterval(timer);await running;});
+      stops.push(async()=>{clearInterval(timer);await running;await modules.workers.stopWorkers?.({directory});});
     }
     const routes = {n8n:modules.n8n?.n8nRoute,connect:modules.connect?.connectRoute,sample:modules.sample?.sampleRoute,
-      author:modules.author?.authorRoute,workers:modules.workers?.workerRoute};
+      author:modules.author?.authorRoute,workers:modules.workers?.workerRoute,
+      deployment:modules.deployment?.deploymentRoute ?? localDeploymentRoute};
     server = createServer(async (req,res)=>{
       res.setHeader('Cache-Control','no-store');
       res.setHeader('Referrer-Policy','no-referrer');
@@ -127,7 +129,7 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
           reject(403,'The reporting token grants read-only feed access.');
         if (method==='GET' && path==='/api/health') return json(200,{status:'online',version:'1',workerRecovery});
         const source = path.split('/')[2];
-        const args = {method,path,role,directory,query:url.searchParams,body:await readBody(req),
+        const args = {method,path,role,directory,workerRecovery,query:url.searchParams,body:await readBody(req),
           emit:event=>ledger.emit(source,event)};
         const result = ledger.route(args) ?? (Object.hasOwn(routes,source) ? await routes[source]?.(args) : undefined);
         if (result===undefined) reject(404,'Unknown operation.');
@@ -135,8 +137,11 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
       } catch (error) {
         const status = error.status ?? error.statusCode;
         const publicError = Number.isInteger(status) && status>=400 && status<=599;
+        const startRate = status===429 && error.code==='WORKER_START_RATE';
+        if (startRate) res.setHeader('Retry-After',String(error.retryAfterSeconds));
         json(publicError?status:500,{error:publicError?error.message:'The local operation could not finish.',
-          ...(publicError && typeof error.code==='string' ? {code:error.code} : {})});
+          ...(publicError && typeof error.code==='string' ? {code:error.code} : {}),
+          ...(startRate ? {retryAt:error.retryAt,retryAfterSeconds:error.retryAfterSeconds} : {})});
       }
     });
     await new Promise((ok,fail)=>server.once('error',fail).listen(port,'127.0.0.1',ok));

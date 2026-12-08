@@ -1,13 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Icon from './Icon.jsx';
 import { Empty, Failure, Loading, Status, Timestamp, useResource } from './AutomationParts.jsx';
+import { authoringRecipes } from './authoring-recipes.mjs';
 import { automationLink } from './routes.mjs';
+import { recipeFilename, recipeWorkflowJson } from '../recipes/workflows.mjs';
 
 const activeBuild = operation => ['queued', 'running', 'canceling'].includes(operation?.state);
 const newBuild = () => ({ operationId: crypto.randomUUID() });
 
 function RequestForm({ busy, configured, onSubmit, onCancel, workflowId }) {
   const input = useRef(null);
+  const [recipeId, setRecipeId] = useState('');
+  const [request, setRequest] = useState('');
+  const [criteria, setCriteria] = useState('');
+  const recipe = authoringRecipes.find(item => item.id === recipeId);
+  const hasText = Boolean(request || criteria);
   useEffect(() => { input.current?.focus(); }, []);
   return <form className="hub-auto-form" onSubmit={event => {
     event.preventDefault();
@@ -24,11 +31,43 @@ function RequestForm({ busy, configured, onSubmit, onCancel, workflowId }) {
       <h1>{workflowId ? 'Propose a revision' : 'New automation'}</h1>
       <p>Describe the trigger, the work, and what will prove it succeeded.</p>
     </header>
+    <label>Recipe starter (optional)
+      <select value={recipeId} onChange={event => setRecipeId(event.target.value)} disabled={busy}
+        aria-describedby={recipe ? 'hub-recipe-help' : undefined}>
+        <option value="">Choose a starter or write your own</option>
+        {authoringRecipes.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+      </select>
+    </label>
+    {recipe && <>
+      <div className="hub-actions">
+        <button className="hub-button" type="button" disabled={busy} onClick={() => {
+          setRequest(recipe.request);
+          setCriteria(recipe.criteria.join('\n'));
+          input.current?.focus();
+        }}>{hasText ? 'Replace request and criteria' : 'Use starter'}</button>
+        <a className="hub-button" download={recipeFilename(recipe.id)}
+          href={`data:application/json;charset=utf-8,${encodeURIComponent(recipeWorkflowJson(recipe.id))}`}>
+          Download inactive workflow
+        </a>
+      </div>
+      <p className="hub-evidence-meta" id="hub-recipe-help">
+        Edit the request before submitting, or import the separate JSON file into a new n8n draft and run its synthetic examples.
+      </p>
+      <details className="hub-disclosure">
+        <summary>Export from the terminal</summary>
+        <p>Run from the project directory:</p>
+        <code>node hub/recipes/materialize.mjs {recipe.id} &gt; {recipeFilename(recipe.id)}</code>
+        <p>For the installed Mac app:</p>
+        <code>node "$HOME/Applications/Automation Hub Next.app/Contents/Resources/hub/recipes/materialize.mjs" {recipe.id} &gt; {recipeFilename(recipe.id)}</code>
+      </details>
+    </>}
     <label>What should the workflow do?
-      <textarea ref={input} name="request" required maxLength={4000} rows={3} placeholder="Describe the trigger and what should happen" />
+      <textarea ref={input} name="request" required maxLength={4000} rows={5} placeholder="Describe the trigger and what should happen"
+        value={request} onChange={event => setRequest(event.target.value)} />
     </label>
     <label>Acceptance criteria
-      <textarea name="criteria" required rows={3} placeholder="One verifiable outcome per line" />
+      <textarea name="criteria" required rows={4} placeholder="One verifiable outcome per line"
+        value={criteria} onChange={event => setCriteria(event.target.value)} />
     </label>
     <label>Existing n8n workflow ID (optional)<input name="workflowId" type="text" maxLength={36}
       pattern="[A-Za-z0-9_\-]+" defaultValue={workflowId ?? ''} /></label>
@@ -114,25 +153,40 @@ function DraftEvidence({ detail }) {
 
 function PublishedEvidence({ detail }) {
   const { publication, rollback, monitor } = detail;
-  if (!publication) return null;
+  if (!publication && !rollback) return null;
+  const target = publication?.instanceId && { source: 'live', instance: publication.instanceId, workflow: publication.workflowId };
   return <section className="hub-evidence" aria-label="Publication evidence">
-    <h3>Publication evidence</h3>
+    <h3>{publication ? 'Publication evidence' : 'Cutover recovery'}</h3>
     <dl className="hub-facts">
-      <div><dt>Published n8n workflow</dt><dd><code>{publication.workflowId}</code></dd></div>
+      {publication && <>
+      <div><dt>Published n8n workflow</dt><dd>{target
+        ? <a href={automationLink(null, target)}><code>{publication.workflowId}</code></a>
+        : <code>{publication.workflowId}</code>}</dd></div>
       <div><dt>Published</dt><dd><Timestamp value={publication.publishedAt} /></dd></div>
-      {publication.nativeVersionId && <div><dt>n8n version</dt><dd><code>{publication.nativeVersionId}</code></dd></div>}
+      {publication.nativeVersionId && <div><dt>Published n8n version</dt><dd>{target
+        ? <a href={automationLink(null, { ...target, version: publication.nativeVersionId })}><code>{publication.nativeVersionId}</code></a>
+        : <code>{publication.nativeVersionId}</code>}</dd></div>}
       {publication.operationId && <div><dt>Publish receipt</dt><dd><code>{publication.operationId}</code></dd></div>}
       {publication.previousWorkflowId && <div><dt>Original workflow</dt><dd><code>{publication.previousWorkflowId}</code></dd></div>}
+      {publication.original && <div><dt>Cutover from version</dt><dd><code>{publication.original.versionId}</code></dd></div>}
+      </>}
       {rollback && <div><dt>Rolled back</dt><dd><Timestamp value={rollback.rolledBackAt} /></dd></div>}
       {rollback?.operationId && <div><dt>Rollback receipt</dt><dd><code>{rollback.operationId}</code></dd></div>}
+      {rollback?.restoredVersionId && <div><dt>Restored original version</dt><dd><code>{rollback.restoredVersionId}</code></dd></div>}
       {monitor && <>
         <div><dt>Last checked</dt><dd><Timestamp value={monitor.checkedAt} /></dd></div>
         <div><dt>Workflow health</dt><dd><Status value={monitor.health} /></dd></div>
+        {monitor.originalState && <div><dt>Original state</dt><dd>{{
+          inactive: 'Inactive and unchanged', active: 'No longer inactive', changed: 'Definition changed', missing: 'Missing',
+        }[monitor.originalState]}</dd></div>}
       </>}
     </dl>
+    {publication && !target && <p className="hub-evidence-meta">Links are available when the Hub observer is connected to this publication engine.</p>}
     {monitor?.executions?.length > 0 && <ul className="hub-compact-rows">
       {monitor.executions.map(execution => <li key={execution.id}>
-        <span>Execution <code>{execution.id}</code></span>
+        {target
+          ? <a href={automationLink(null, { ...target, execution: execution.id })}>Execution <code>{execution.id}</code></a>
+          : <span>Execution <code>{execution.id}</code></span>}
         <Status value={execution.status} />
         <Timestamp value={execution.stoppedAt || execution.startedAt} />
       </li>)}
@@ -227,10 +281,13 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
   const sibling = detail?.draft?.publicationMode === 'sibling';
   const dualRun = sibling && detail.draft.baselineActive === true;
   const strategy = dualRun ? 'dual-run-sibling' : sibling ? 'sibling' : null;
+  const cutover = detail?.draft?.cutover;
   const recovery = detail?.status === 'recovery_required' ? detail.recovery : null;
   const rebuilding = Boolean(loading || error || pending);
   const buildDisabled = rebuilding || !capabilities?.configured;
   const nativeDisabled = rebuilding || !capabilities?.publicationReady;
+  const recoveringCutover = Boolean(recovery?.original || (canManage && detail.publication?.original));
+  const cutoverDisabled = nativeDisabled || !capabilities?.cutoverReady;
   return <>
     <header className="hub-desk-heading">
       <button type="button" className="hub-button hub-button-plain" onClick={back}>All requests</button>
@@ -261,20 +318,31 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
       {recovery && <section className="hub-evidence">
         <h3>Publication needs reconciliation</h3>
         <p>{recovery.message}</p>
+        {recovery.original && recovery.action === 'publish' && recovery.phase === 'publish' && !recovery.canRestoreOriginal &&
+          <p>Reconcile the pending replacement activation before restoring the original.</p>}
         <dl className="hub-facts">
           <div><dt>Recorded action</dt><dd>{recovery.action}</dd></div>
           <div><dt>Operation ID</dt><dd><code>{recovery.operationId}</code></dd></div>
           <div><dt>Reviewed revision</dt><dd>{recovery.revision}</dd></div>
           {(recovery.workflowName || recovery.workflowId) && <div><dt>Workflow</dt><dd>{recovery.workflowName ?? recovery.workflowId}</dd></div>}
           {recovery.nativeVersionId && <div><dt>Native version</dt><dd><code>{recovery.nativeVersionId}</code></dd></div>}
+          {recovery.original && <div><dt>Original version</dt><dd>{recovery.original.name} · <code>{recovery.original.versionId}</code></dd></div>}
           {recovery.retryUntil && <div><dt>Replay deadline</dt><dd><Timestamp value={recovery.retryUntil} /></dd></div>}
         </dl>
         {recovery.operationId && recovery.revision != null && <button className="hub-button" type="button"
-          disabled={nativeDisabled || Boolean(confirmation)} onClick={() => confirm('reconcile', recovery.revision, {
+           disabled={(recoveringCutover ? cutoverDisabled : nativeDisabled) || Boolean(confirmation)} onClick={() => confirm('reconcile', recovery.revision, {
             operationId: recovery.operationId, name: recovery.action,
-          })}>Review reconciliation</button>}
+           })}>Review reconciliation</button>}
+        {recovery.canRestoreOriginal && <button className="hub-button" type="button"
+          disabled={cutoverDisabled || Boolean(confirmation)} onClick={() => confirm('reconcile', recovery.revision, {
+            operationId: recovery.operationId, restoreOriginal: true, original: recovery.original,
+          })}>Review restoring original</button>}
       </section>}
       {failure && <Failure error={failure} />}
+      {(recoveringCutover || (canPublish && cutover)) && !capabilities?.cutoverReady &&
+        <p className="hub-evidence-meta">Cutover requires the pinned managed n8n engine with synchronous trigger teardown.</p>}
+      {canPublish && dualRun && !cutover &&
+        <p className="hub-evidence-meta">Cutover needs a fresh review against an original whose current and published versions match.</p>}
       {pending && <Loading>Waiting for {pending} to finish…</Loading>}
       <div className="hub-actions">
         {building && detail.operation.state !== 'canceling' && <button className="hub-button" disabled={rebuilding}
@@ -284,36 +352,55 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
           onClick={() => enqueue('build', retryable ? { retryOf: detail.operation.id } : undefined)}>
           {retryable ? 'Retry build' : canPublish ? 'Rebuild and test' : 'Build and test'}
         </button>}
-        {canPublish && <button className="hub-button hub-button-primary" disabled={nativeDisabled || Boolean(confirmation)}
+        {canPublish && cutover && <button className="hub-button hub-button-primary"
+          disabled={cutoverDisabled || Boolean(confirmation)}
+          onClick={() => confirm('publish', detail.draft.revision, { strategy: 'cutover', original: cutover })}>Review cutover</button>}
+        {canPublish && <button className={`hub-button${cutover ? '' : ' hub-button-primary'}`} disabled={nativeDisabled || Boolean(confirmation)}
           onClick={() => confirm('publish', detail.draft.revision, strategy ? { strategy } : undefined)}>
           {dualRun ? 'Review dual-run publication' : 'Publish revision'}
         </button>}
         {canManage && <>
           <button className="hub-button" disabled={nativeDisabled || Boolean(confirmation)} onClick={() => action('monitor')}>Check published workflow</button>
           <button className="hub-button" disabled={buildDisabled || Boolean(confirmation)} onClick={() => setRepair(true)}>Propose repair</button>
-          <button className="hub-button hub-button-danger" disabled={nativeDisabled || Boolean(confirmation)}
-            onClick={() => confirm('rollback', detail.publication.revision)}>Roll back publication</button>
+           <button className="hub-button hub-button-danger"
+            disabled={(recoveringCutover ? cutoverDisabled : nativeDisabled) || Boolean(confirmation)}
+            onClick={() => confirm('rollback', detail.publication.revision, {
+              original: detail.publication.original, replacementVersion: detail.publication.nativeVersionId,
+            })}>{detail.publication.original ? 'Roll back cutover' : 'Roll back publication'}</button>
         </>}
       </div>
       {confirmation && <div className="hub-confirm" role="group" aria-label={`${confirmation.operation} confirmation`}>
         {confirmation.operation === 'publish' && <>
           <p>Publish tested revision <strong>{confirmation.revision}</strong> to n8n?</p>
+          {confirmation.strategy === 'cutover' && <>
+            <p>Pause <strong>{confirmation.original.name}</strong> at version <code>{confirmation.original.versionId}</code>, then activate the tested replacement only after n8n confirms the original is inactive.</p>
+            <p>Triggers may be briefly unavailable. Executions already running can continue.</p>
+          </>}
           {confirmation.strategy === 'dual-run-sibling' && <p><strong>Both workflows will be active.</strong> Confirm only if the original and the new sibling can run alongside each other.</p>}
           {confirmation.strategy === 'sibling' && <p>Publish a new sibling. The original remains inactive and is left in place.</p>}
         </>}
-        {confirmation.operation === 'rollback' && <p>Unpublish revision <strong>{confirmation.revision}</strong> of the Hub-created workflow?</p>}
+        {confirmation.operation === 'rollback' && (confirmation.original
+          ? <p>Stop replacement version <code>{confirmation.replacementVersion}</code>, then restore <strong>{confirmation.original.name}</strong> at version <code>{confirmation.original.versionId}</code>?</p>
+          : <p>Unpublish revision <strong>{confirmation.revision}</strong> of the Hub-created workflow?</p>)}
         {confirmation.operation === 'reconcile' && <>
-          <p>Recheck the recorded <strong>{confirmation.name}</strong> on revision <strong>{confirmation.revision}</strong>.</p>
-          <p>If n8n’s state still needs verification, the Hub may resend this exact operation using its original identity. It will not start a new operation.</p>
+          {confirmation.restoreOriginal
+            ? <p>Stop the reviewed replacement if it is active, then restore <strong>{confirmation.original.name}</strong> at version <code>{confirmation.original.versionId}</code>?</p>
+            : <>
+              <p>Recheck the recorded <strong>{confirmation.name}</strong> on revision <strong>{confirmation.revision}</strong>.</p>
+              <p>If n8n’s state still needs verification, the Hub may resend this exact operation using its original identity. It will not start a new operation.</p>
+            </>}
         </>}
         <div className="hub-actions">
           <button className={`hub-button ${confirmation.operation === 'rollback' ? 'hub-button-danger' : 'hub-button-primary'}`}
-            disabled={nativeDisabled} onClick={() => {
-              const { operation, revision, strategy, operationId } = confirmation;
-              action(operation, { revision, approved: true, ...(strategy && { strategy }), ...(operationId && { operationId }) });
+             disabled={confirmation.original || recoveringCutover ? cutoverDisabled : nativeDisabled} onClick={() => {
+              const { operation, revision, strategy, operationId, restoreOriginal } = confirmation;
+              action(operation, { revision, approved: true, ...(strategy && { strategy }),
+                ...(operationId && { operationId }), ...(restoreOriginal && { restoreOriginal }) });
             }}>
-            {confirmation.operation === 'reconcile' ? 'Confirm reconciliation'
+            {confirmation.restoreOriginal ? 'Confirm restore original'
+              : confirmation.operation === 'reconcile' ? 'Confirm reconciliation'
               : confirmation.operation === 'rollback' ? 'Confirm rollback'
+                : confirmation.strategy === 'cutover' ? 'Pause original and activate replacement'
                 : confirmation.strategy === 'dual-run-sibling' ? 'Publish and keep both active' : 'Confirm publication'}
           </button>
           <button className="hub-button" disabled={Boolean(pending)} onClick={() => setConfirmation(null)}>Cancel</button>

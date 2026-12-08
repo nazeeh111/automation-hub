@@ -33,14 +33,22 @@ async function inspectContainer(socket, container) {
     { timeout: 10_000, env }))[0];
 }
 
+function synchronousTriggers(inspection) {
+  const env = inspection?.Config?.Env ?? [];
+  return ['N8N_USE_WORKFLOW_PUBLICATION_SERVICE', 'N8N_SCHEDULER_ENABLED', 'N8N_MULTI_MAIN_SETUP_ENABLED'].every(name =>
+    env.filter(value => value.startsWith(`${name}=`)).join() === `${name}=false` &&
+    !env.some(value => value.startsWith(`${name}_FILE=`)));
+}
+
 async function attestPublication(config) {
   if (config.target === 'production') {
     const manifest = await attestEngine(managedProject, process.env);
     if (!manifest || manifest.origin !== config.origin || manifest.scheduleVersion !== verifiedVersion) return null;
     const [socket, instance, volumeCreatedAt] = manifest.identity;
+    const inspection = await inspectContainer(socket, config.container).catch(() => null);
     return {
       instance, identity: fingerprint({ project: managedProject, socket, volumeCreatedAt }),
-      idempotencyVerified: true,
+      idempotencyVerified: true, cutoverReady: inspection?.Id === instance && synchronousTriggers(inspection),
     };
   }
   const socket = await localDockerSocket();
@@ -52,7 +60,7 @@ async function attestPublication(config) {
     inspection.Config.Labels?.['com.automation-hub.author.isolated'] !== 'true' ||
     binds.length !== 1 || binding?.HostIp !== '127.0.0.1' || binding.HostPort !== config.port ||
     inspection.Config.Image !== verifiedImage) return null;
-  return { instance: inspection.Id, identity: inspection.Id, idempotencyVerified: true };
+  return { instance: inspection.Id, identity: inspection.Id, idempotencyVerified: true, cutoverReady: synchronousTriggers(inspection) };
 }
 
 export async function isolatedN8n(config) {
