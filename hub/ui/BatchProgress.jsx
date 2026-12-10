@@ -1,5 +1,5 @@
 import React from 'react';
-import { Failure, Status, useResource } from './AutomationParts.jsx';
+import { Failure, Loading, Status, useResource } from './AutomationParts.jsx';
 import { CountList, pagePath, PageButtons, useCursor } from './Workers.jsx';
 import { workerLink } from './routes.mjs';
 
@@ -18,23 +18,23 @@ function ScopedProgress({ api, path }) {
   const pager = useCursor();
   const { data, loading, error, refresh } = useResource(api, pagePath(path, pager.after), 10_000);
   if (!data) return error ? <Failure error="Worker checkpoints unavailable." retry={refresh} /> :
-    <p className="hub-muted">Checking worker checkpoints…</p>;
+    <Loading>Checking worker checkpoints…</Loading>;
   if (!data.runs.length && !pager.after) return error ? <Failure error="Could not refresh worker checkpoints." retry={refresh} /> :
     <p className="viz-brief-note">No linked worker checkpoints.</p>;
   return <section className="hub-evidence" aria-label="Related worker batches">
-    <p className="hub-muted">Runtime-reported correlation. Counts reflect the current shared batch state.</p>
-    <NativeEvidence execution={data.nativeExecution} />
     {error && <p className="hub-muted" role="status">Batch refresh failed: {error}</p>}
-    <CountList counts={data.counts} />
     {data.attention.length > 0 && <div className="viz-blocked">
-      <strong>Needs you</strong>
+      <h2>Needs you</h2>
       <ul>{data.attention.slice(0, 3).map(item => <li key={item.operationId}>
         <a href={workerLink(item.runId, item.itemId)} aria-label={`${item.request?.prompt || 'Check durable receipt'}: ${item.runId} / ${item.itemId}`}>
           {item.request?.prompt || 'Check durable receipt'} <span aria-hidden="true">→</span></a>
       </li>)}</ul>
       {(data.attentionMore || data.attention.length > 3) && <a href="#automations?view=attention">All blocked items</a>}
     </div>}
+    <div className="viz-batch-counts"><strong>Worker progress</strong><CountList counts={data.counts}/></div>
+    <NativeEvidence execution={data.nativeExecution} />
     <details className="hub-disclosure"><summary>Worker batch details</summary>
+    <p className="hub-muted">Runtime-reported correlation. Counts reflect the current shared batch state.</p>
     <button className="hub-button" disabled={loading} onClick={refresh}>Refresh batches</button>
     <ul className="hub-object-list">{data.runs.map(run => <li key={run.id}>
       <a className="hub-object-button" href={workerLink(run.id)}>

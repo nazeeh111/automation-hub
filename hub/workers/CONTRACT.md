@@ -21,6 +21,7 @@ All paths below are relative to `/api/workers`. `ui` and `runtime` can read the 
 | `POST /runs/:runId/items/:itemId/input` | ui | `{revision,requestId,answer}` → `{item}` |
 | `POST /runs/:runId/items/:itemId/retry` | either | `{revision}` → `{item}` |
 | `POST /runs/:runId/items/:itemId/reconcile` | either | `{revision}` → `{item}` |
+| `POST /runs/:runId/items/:itemId/transfer-resume` | local ui | `{revision}` → `{item}`; only an exact held resumable transfer |
 | `POST /runs/:runId/cancel` | ui | `{revision}` → `{run}` |
 | `POST /runs/:runId/restart` | ui | `{revision}` → `{run}` |
 
@@ -116,6 +117,7 @@ Every installed worker defaults to **30 starts in any rolling 60 seconds**. Set 
 - `api` takes `{}`. It performs one GET to the exact approved HTTPS URL and returns `{data}`. The host must be explicitly listed and resolve exclusively to public IPv4; DNS is pinned to the connection. There are no redirects, cookies, authentication, or runtime-provided headers. JSON limit: 64 KiB.
 - `browser` takes `{}`. It fetches one HTML page under the same HTTPS scope, renders it offline with JavaScript and network access disabled, and saves its text as an exact run/item checkpoint. Only the corresponding UI request can record an answer. The next n8n step returns the saved snapshot and answer without revisiting the site. Requires installed Chromium.
 - `browser-session` takes `{}` and is local-only. It uses a dedicated origin/account profile for visible local login and MFA, then resumes an approved file operation on the exact item. The UI uses `POST /runs/:runId/items/:itemId/takeover` and `POST /runs/:runId/items/:itemId/browser-resume`, each with `{revision,requestId}`. Uploads with uncertain results stay paused until verified by a matching site receipt. See [browser session policy and verification](browser-session/README.md).
+- `resumable-transfer` takes `{}` and is local-only. One host approval binds the exact run/item, staged file, destination account/object and receipt. A runtime may step the queued item but cannot release an uncertain write. A held item presents `transferHold: true` on its exact read and step response. Its `reconcile` action is local UI-only and performs destination reads only; a matching final receipt completes it. The local UI-only `transfer-resume` rechecks those same bounds and queues a valid incomplete transfer without sending bytes. n8n owns the next step. See [install and exercise the worker](../transfers/README.md).
 - `codex` takes `{text}`. Runtime model access uses a dedicated API key. Codex Studio continues to use its own household login. See the setup below.
 
 ### Enable and budget live Codex runtime workers

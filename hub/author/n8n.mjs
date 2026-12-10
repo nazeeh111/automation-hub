@@ -116,6 +116,21 @@ export async function isolatedN8n(config) {
     .every(operation => operations.has(operation))) {
     fail(503, 'native_authoring_api', 'The publication engine did not advertise the required Author operations.');
   }
+  const credentialBindingReady = data.scopes.includes('credential:read') && operations.has('getCredential');
+
+  async function credentialMetadata(id) {
+    if (!credentialBindingReady) {
+      fail(503, 'credential_read_unavailable', 'Credential binding needs n8n credential metadata read access on the Author API key.');
+    }
+    try {
+      const { id: credentialId, name, type, isResolvable, updatedAt } = await api('GET', `credentials/${encodeURIComponent(id)}`);
+      return { id: credentialId, name, type, isResolvable, updatedAt };
+    } catch (error) {
+      // Do not include credential IDs, names, or error bodies in Studio errors.
+      if (error.code === 'native_not_found' || error.code === 'native_authorization') return null;
+      fail(503, 'credential_read_unavailable', 'n8n did not return credential metadata for verification.');
+    }
+  }
 
   async function assertDefinition(id, expected) {
     const saved = await get(id);
@@ -126,7 +141,7 @@ export async function isolatedN8n(config) {
   }
 
   return {
-    ...attestation, credentialFingerprint: fingerprint(config.key),
+    ...attestation, credentialFingerprint: fingerprint(config.key), credentialBindingReady, credentialMetadata,
     get, getOrNull, executions, assertDefinition,
     create: (workflow, key) => api('POST', 'workflows', workflow, key),
     publish: (id, versionId, key) => api('POST', `${workflowPath(id)}/publish`, { versionId }, key),

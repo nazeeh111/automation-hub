@@ -13,18 +13,24 @@ the Hub returns that status and `{ error: message, code }` over HTTP.
 | `GET /api/author?view=capabilities` | — | `{ capabilities }` for the authoring surface |
 | `POST /api/author` | `{ id?, request, criteria: string[], workflowId?, build?: { operationId } }` | Save the request, optionally queue **Build and test** in the same action |
 | `GET /api/author/:id` | — | Request detail |
-| `POST /api/author/:id/build` | `{ operationId, retryOf? }` | Queue **Build and test**, or retry a named previous operation |
+| `GET /api/author/:id?view=brief` | — | Only `{request, criteria}` for **Reuse brief**. Does not launch a build or copy bindings, authority, or receipts. |
+| `POST /api/author/:id/build` | `{ operationId, retryOf? }` or `{ operationId, bindRevision }` | Queue **Build and test**, retry a named operation, or bind the exact local draft and queue fresh isolated tests |
 | `POST /api/author/:id/cancel` | `{ operationId }` | Cancel the exact queued/running build |
 | `POST /api/author/:id/draft` | — | Request detail with newly generated draft |
 | `POST /api/author/:id/test` | `{ revision }` | Request detail with native execution evidence |
-| `POST /api/author/:id/publish` | `{ revision, approved: true, strategy? }` | Publication evidence. Use `"sibling"` for an inactive original, or explicitly select `"cutover"` or `"dual-run-sibling"` for an active original. |
+| `POST /api/author/:id/stage` | `{ revision, approved: true }` | Creates the passing credential-dependent draft as a separate **inactive** n8n workflow. |
+| `POST /api/author/:id/verify-bindings` | `{ revision, workflowId }` | Read-only verification of the credential selections saved on the exact staged workflow in n8n. |
+| `POST /api/author/:id/publish` | `{ revision, approved: true, strategy?, bindingRevision?, workflowId?, nativeVersionId? }` | Publication evidence. Credential-bound publication requires all three binding fields. Use `"sibling"` for an inactive original, or explicitly select `"cutover"` or `"dual-run-sibling"` for an active original. |
 | `POST /api/author/:id/rollback` | `{ revision, approved: true }` | Request detail with rollback evidence |
 | `POST /api/author/:id/reconcile` | `{ operationId, revision, approved: true, restoreOriginal?: true }` | Rechecks and resumes the recorded operation. When `recovery.canRestoreOriginal` is true, explicit `restoreOriginal: true` abandons cutover and restores the reviewed original. |
 | `POST /api/author/:id/monitor` | — | Request detail with a fresh published-workflow inspection |
 | `POST /api/author/:id/repair` | `{ id, build: { operationId }, request?, criteria?: string[] }` | **New** request with its build queued, linked to its parent and any additional criteria appended |
 
-`capabilities` is `{ configured, publicationReady, cutoverReady, isolated: true, engineVersion?, publicationTarget, reason? }`.
-`configured` means both publication and Studio are ready. The Hub can manage
+`capabilities` is `{ configured, studioReady, localDraftReady, publicationReady, cutoverReady, credentialBindingReady, isolated: true, engineVersion?, publicationTarget, studioReason?, publicationReason?, reason? }`.
+The pinned isolated runtime and publication target are checked independently.
+`studioReady` means the catalog check passed; this does not check the Codex login.
+`localDraftReady` means Studio is ready and publication setup is incomplete.
+`configured` means both Studio and publication are ready. The Hub can manage
 an existing publication when `publicationReady` is true even if Studio is unavailable.
 `isolated` describes Studio tests. `publicationTarget` is `"production"`,
 `"fixture"`, or `null`. Requests may still be recorded before publication is
@@ -48,29 +54,46 @@ when the user opens a row, and fetch capability status only when needed.
 
 Request detail:
 
+Requests started from **Propose revision** on an observed workflow include `observedWorkflow: {instanceId, versionId}` alongside `workflowId`. The build compares the observer and publication endpoints and verifies the exact workflow/version before Studio projects its topology and allowed settings for Codex. The before-values used in the private workflow diff remain local. Changing that selection requires a new request, even if two engines use the same workflow ID. A manually entered workflow ID refers to the separately configured publication engine.
+
 ```js
 {
   id, request, criteria, workflowId, parentId, status, createdAt, updatedAt,
-  draft: null || { revision, summary, workflow, checks, untestedCriteria, cases, validation, boundaries, publicationMode, baselineActive, cutover?, createdAt },
+  draft: null || { revision, summary, workflow, checks, untestedCriteria, cases, validation, boundaries, sourceReview?, publicationMode, publicationBound, baselineActive, cutover?, createdAt },
   diff: null || { added, removed, changed }, // arrays of { path, before?, after? }
-  test: null || { revision, passed, executionId, testedAt, method, checks, cases, diagnostic, instanceId },
-  publication: null || { revision, workflowId, draftRevision, nativeVersionId, publishedAt, strategy, previousWorkflowId, operationId, instanceId?, original? },
+  test: null || { revision, passed, executionId, testedAt, method, checks, cases, diagnostic, instanceId, invocationEvidenceVersion? },
+  publication: null || { revision, workflowId, draftRevision, nativeVersionId, publishedAt, strategy, previousWorkflowId, operationId, instanceId?, original?, bindingRevision?, bindingApprovedAt? },
   rollback: null || { revision, workflowId, rolledBackAt, operationId, originalWorkflowId?, restoredVersionId? },
   monitor: null || { checkedAt, health, drifted, executions, originalState? },
-  operation: null || { id, retryOf, state, phase, draftRevision, executionId, createdAt, startedAt, finishedAt, error },
+  operation: null || { id, retryOf, state, phase, bindRevision?, draftRevision, executionId, createdAt, startedAt, finishedAt, error },
   buildReceipts: [/* all build operations */],
-  recovery?, // { action, operationId, workflowId, workflowName, nativeVersionId, revision, strategy, retryUntil, message, original?, phase?, canRestoreOriginal? }
+  credentialReadiness?, // { requirements, held, stage, reviews, editorUrl? }
+  sourceEditorUrl?, // available for source review when the n8n engine binding is attested
+  evidenceRetest?, // "http" or "invocation" for current, older passing evidence that cannot authorize publication
+  recovery?, // { action, operationId, workflowId, workflowName, nativeVersionId, revision, strategy, retryUntil, message, original?, phase?, canRestoreOriginal?, canRetest? }
 }
 ```
 
 Absent identities are `null`. Draft and test checks identify a criterion by its
 1-based `criterion` index. A draft check has `{ criterion, case, node, field,
-expected, item, output }`; a test check adds `actual` (when present) and
-`passed`. `field` is a path array, e.g. `["summary", "severity"]`.
+expected, item, output, invocation? }`; a test check adds `actual` (when
+present), `passed`, and a diagnostic for a missing or ambiguous invocation.
+`field` is a path array, e.g. `["summary", "severity"]`. `invocation` is a
+zero-based node invocation index from 0 to 49. Omitting it requires exactly
+one recorded invocation. Older passing evidence for a check at or downstream
+of converging edges must be retested before publication.
 `untestedCriteria` lists `{ criterion, text }` for criteria that need manual
 review, such as schedule cadence. A passing native test compares the draft's
 assertions with real node outputs; it does not certify the meaning of the
 original prose. Review the assertions along with the diff.
+
+When `recovery.canRetest` is true, `POST /api/author/:id/test` may rerun the
+exact pending draft revision in isolation. This applies when a publication is
+still in `create` or `pause-original` and its HTTP or invocation evidence
+needs a new passing test. A retest leaves the recorded native operation
+intact; reconcile separately with its original operation ID and revision.
+Once activation has been attempted (`publish` phase), reconcile the recorded
+native write instead.
 
 On `GET /api/author/:id`, `publication.instanceId` is the observer instance ID
 when an observer API key is configured, its base URL matches the publication
@@ -103,6 +126,47 @@ changed; refresh the request and review the current state. Draft, test, publish,
 rollback, and reconcile requests wait for the operation result. Disable repeated
 actions while a request is pending. Repair queues its own build.
 
+### Credential readiness
+
+1. Review the isolated test and draft. **Review inactive staging** authorizes
+   creation of one inactive workflow. It does not pause or activate either workflow.
+2. Use **Open … in n8n**. On the listed nodes, select credentials in the native
+   credential picker, save, and leave the workflow inactive. Keep other parts of
+   the workflow unchanged. Add or update credential values only in n8n's
+   credential editor; do not paste credential values into node parameters,
+   requests, or fixtures.
+3. Return to Studio and choose **Verify saved bindings**. Studio compares the
+   staged and current native definitions and requires the exact expected
+   credential type on each listed node. It checks the references against the
+   native credential metadata API. Verifying creates a review receipt and does
+   not run the live workflow. The isolated tests use fixture responses; they
+   do not validate credentials against the external service.
+4. Review the native selections and explicitly approve the staged workflow ID,
+   bound native version, and binding review revision. Studio rechecks them
+   before publishing. A changed reference, definition, or credential metadata
+   requires verification again; restore the reviewed definition or start a new
+   Studio request if the change goes beyond binding. For a replacement, select
+   the usual explicit sibling, dual-run, or cutover strategy.
+
+Supported bindings are fixed Generic Header, Basic, and Query Auth references
+on supported HTTP Request versions in the pinned engine. Simulated integrations
+and other credential modes, including dynamic credentials and client TLS
+credentials, remain held. Studio keeps imported HTTP URLs, headers, query and
+body values out of model context. Recognized inline HTTP authentication and
+revisions that lose an original credential dependency are still held from native
+publication. Stage
+and verification require the Author key to advertise
+`credential:read` and the metadata read operation. Studio never reads credential
+values or copies credential records into the Hub; binding receipts retain workflow
+and version IDs, timestamps, and hashes. The native editor remains the place to
+inspect credential selections. Workflow and credential changes outside Studio
+should stop during approval, cutover, or recovery.
+
+An ambiguous stage has its own reconcile receipt, which can only finish
+staging inactive. The staged workflow stays in n8n, including after rollback.
+Create a new Studio request for a different graph. Older pending publications
+without credential approval cannot resume activation through Studio.
+
 ### Build and test
 
 Generate the request `id` and build `operationId` with `crypto.randomUUID()`.
@@ -110,6 +174,18 @@ Reuse those IDs if the save or queue response is lost. Reusing a request ID
 with different request text, criteria, or target returns `409`; reusing a
 build ID returns its existing receipt rather than launching another build.
 Build and test never publishes or approves a workflow.
+
+When the publication URL, container, or separate Author key is missing, a new
+request without a workflow target can draft and test locally. Revisions and
+repairs still require their attested publication engine. A configured target that
+fails attestation is reported as unavailable; it is not used for an isolated test.
+A local draft is marked `publicationBound: false` and stays local across reruns.
+After setting up the publication connection, **Bind and retest for publication**
+sends the local draft's exact revision as `bindRevision`. This attests the
+current target, preserves the graph, creates a new target-bound revision, clears
+the local test from the review surface, and queues the test phase without calling
+Codex again. It does not write to n8n. Review the new passing evidence and
+explicitly approve that new revision before staging or publishing.
 
 Queue entry points return as soon as the operation is persisted. Poll
 `GET /api/author/:id` while `operation.state` is `queued`, `running`, or
@@ -134,8 +210,13 @@ Studio generates and validates the native graph and runs fixture cases using
 fresh, network-disabled n8n containers. `draft.boundaries` identifies replaced
 triggers, fixture HTTP routes, simulated integrations, and untestable nodes.
 The Hub rejects positive evidence unless every case attests a distinct
-runtime from the publication container. See [the Studio contract](../studio/CONTRACT.md).
+runtime. For target-bound drafts those runtimes must also be separate from the
+attested publication container. See [the Studio contract](../studio/CONTRACT.md).
 Monitor loads recent executions of the published workflow on demand.
+
+## External author providers
+
+[Provider enrollment and CLI](PROVIDERS.md) document scoped access for Grokbot, Codex and other clients. The operator uses the same Studio review, binding and publication routes for provider-authored drafts.
 
 ## Host configuration
 
@@ -149,8 +230,9 @@ Monitor loads recent executions of the published workflow on demand.
   the label `com.automation-hub.author.isolated=true`.
 - `HUB_AUTHOR_N8N_API_KEY`: a key separate from the observation or MCP key,
   sourced from the dedicated production engine for production. Scopes:
-  `workflow:create`, `workflow:read`,
-  `workflow:activate`, `workflow:deactivate`, `execution:list`, `execution:read`.
+   `workflow:create`, `workflow:read`,
+   `workflow:activate`, `workflow:deactivate`, `execution:list`, `execution:read`.
+   Add `credential:read` to enable credential binding verification.
 - `codex` and `docker` must be available on the Hub host. The Codex CLI uses the
   host's local ChatGPT login. `HUB_AUTHOR_CODEX_BIN` can select a specific
   CLI executable. No npm dependencies are required.
@@ -202,3 +284,32 @@ Add `--browser` after building the production interface to exercise the Studio
 route and confirmed publication UI.
 The proof writes local evidence under `.data/author-fixture/`
 and removes the disposable publication container.
+
+To reproduce only the rendered first-use path from a checkout, start local
+Docker with the [pinned n8n image](../../engine/compose.yaml) available, and
+install the Codex CLI on `PATH`. No Codex sign-in or n8n setup is required.
+
+```sh
+npm ci
+npm run browser:install
+npm run build
+node checks/author-proof.mjs --first-use
+```
+
+`--first-use` runs Chromium against the built Hub with fresh private data and
+no publisher. It submits the synthetic heartbeat brief through Studio. The real
+Codex CLI sees that brief and the installed SDK context, with no source workflow
+or monitor evidence, and receives one deterministic proposal from the private
+loopback fixture in `checks/author-responses.mjs`. The pinned n8n runtime runs
+two isolated cases. The proof checks the rendered passing evidence and the API
+refusal to publish the local draft. Its receipt is under `.data/author-fixture/`.
+This mode does not exercise live model generation, production schedule delivery,
+target binding, or publication.
+
+Run `node --test checks/author-credentials.test.mjs` for binding conflicts and
+recovery coverage. `node checks/author-credentials-live.mjs --browser` stages a
+workflow on a fresh pinned n8n engine, saves a disposable credential reference
+through n8n's editor backend, uses the built Studio UI to approve the exact
+version, and verifies a native authenticated request to a disposable HTTP site
+and rollback. Build the UI first with `npm run build`. The live proof uses no
+existing n8n instance, provisioned credential, or personal Hub data.

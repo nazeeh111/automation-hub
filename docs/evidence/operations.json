@@ -1,0 +1,75 @@
+{
+  "verificationDate": "2026-12-10",
+  "environment": "Disposable local Hub data, n8n containers, Chromium and loopback receivers",
+  "checks": [
+    {
+      "command": "node --test checks/backup-hub.test.mjs checks/reporter-recovery.test.mjs checks/grokbot.test.mjs checks/deployment.test.mjs",
+      "passed": 9,
+      "result": "Restored authenticated Hub state; checked deployment roles and scoped reporter replay after loss of acknowledgement and restart."
+    },
+    {
+      "command": "HUB_CHECK_N8N_UPGRADE=1 node --test checks/backup-n8n.test.mjs",
+      "passed": 4,
+      "result": "Restored layer and mounted-home snapshots, decrypted the synthetic credential, verified mounted bytes and restored an empty instance. Restored the 2.49.7 snapshot on its captured image, booted 2.49.8 on the recovered volumes without networking or published ports, and verified readiness, workflow, credential decryption and bytes. Rollback restored the original snapshot on separate volumes. The source remained stopped.",
+      "limits": "Disposable containers and volumes only; no personal installation changed."
+    },
+    {
+      "command": "node checks/remote-rehearsal.mjs",
+      "result": "Passed isolated TLS and role checks, remote n8n schedule with the simulated Mac Hub stopped, Mac-only holds, replay of the exact local continuation, linked receipt and delivery to the synthetic receiver.",
+      "limits": "No separate physical host or production receiver."
+    },
+    {
+      "command": "node --test checks/obsidian.test.mjs",
+      "passed": 2,
+      "result": "Checked operator-only note access, revoked scope, symlink rejection, byte-identical review bindings and private no-overwrite handoff under concurrent preparation."
+    },
+    {
+      "command": "npm run build && node checks/obsidian-browser.mjs",
+      "result": "Built Settings displayed the approved fixture note and source revision and cleared the old view once the note moved out of scope.",
+      "limits": "Synthetic vault; canonical capture requires an attested host event and a writer-supported owning note state."
+    },
+    {
+      "command": "node engine/bootstrap-clients.mjs ABSOLUTE_EXISTING_PROJECT_WORKSPACE STAMPED_LOOPBACK_PORT",
+      "result": "Verified existing project-local Codex and OpenCode configurations, pinned official skill and support-file inventory, license, permissions and private Git boundary. Recursive bytes, modification times and inode identities matched before and after.",
+      "limits": "Read-only verification of the existing project workspace; no live MCP token or account/global client settings used."
+    },
+    {
+      "command": "node checks/n8n-live.mjs",
+      "result": "The isolated 2.49.8 observer picked up external workflow creation, version and publication changes, tag assignment and a successful native execution without a refresh call. Native MCP, timer and DST, result/artifact/error projection, redaction, publish/run/retry/stop/unpublish and offline retained evidence with controls withheld passed.",
+      "observationMilliseconds": {
+        "creation": 14449,
+        "versionAndPublication": 14490,
+        "tagAssignment": 14840,
+        "successfulRun": 14361
+      },
+      "limits": "Disposable n8n and Hub; screenshot mode was not enabled."
+    },
+    {
+      "command": "node checks/remote-authoring.mjs",
+      "result": "A disposable remote operator Hub withheld authoring and identity by default. With the opt-in enabled, the existing CLI authenticated on operator loopback, created and inspected a real Studio-validated provider draft, and ran its exact revision as a native isolated test with the expected ready result. The operator could review it. The worker TLS listener rejected authoring and identity paths for every role; the provider could not publish.",
+      "limits": "Isolated loopback and TLS fixture with the pinned Docker runtime. No real SSH host, live model call, native publication, or cloud service provisioned."
+    },
+    {
+      "command": "node checks/model-endpoints.mjs",
+      "result": "Native n8n returned both known outputs through distinct Header Auth credentials and independently validated request shapes. A single 429 halted before the second provider and a swapped credential failed with 401. Both failure paths and the successful run withheld fixture credential values.",
+      "readback": {
+        "chat": "openai-compatible-ready",
+        "messages": "anthropic-compatible-ready"
+      },
+      "requestStatuses": {
+        "success": [
+          200,
+          200
+        ],
+        "rateLimit": [
+          429
+        ],
+        "wrongCredential": [
+          200,
+          401
+        ]
+      },
+      "limits": "Offline pinned Docker container with in-container loopback only. No live model, upstream cancellation, OmniRoute instance or cloud host tested."
+    }
+  ]
+}

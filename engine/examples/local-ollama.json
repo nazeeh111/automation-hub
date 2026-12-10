@@ -1,0 +1,87 @@
+{
+  "name": "Extract a quantity with a local model",
+  "active": false,
+  "nodes": [
+    {
+      "id": "52b1feaf-4b88-46da-b022-0f896a492755",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "88db4b71-8249-492e-87cf-7db9338d01f8",
+      "name": "Example input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "fc82e18d-b3f7-4631-bfbb-d6f67b07841a",
+              "name": "text",
+              "type": "string",
+              "value": "The warehouse received 12 packages."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "id": "fad7404b-8a4b-4319-ae58-beed4f2d7071",
+      "name": "Extract quantity locally",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:11434/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"model\":\"qwen3:0.6b\",\"stream\":false,\"think\":false,\"options\":{\"temperature\":0,\"num_predict\":48},\"format\":{\"type\":\"object\",\"properties\":{\"quantity\":{\"type\":\"integer\"}},\"required\":[\"quantity\"]},\"messages\":[{\"role\":\"system\",\"content\":\"Extract the number of packages from the user text. Respond with a JSON object containing quantity.\"},{\"role\":\"user\",\"content\":{{ JSON.stringify($json.text) }}}]}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Example input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Example input": {
+      "main": [
+        [
+          {
+            "node": "Extract quantity locally",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -74,6 +74,7 @@ test('real recording: select and inspect nodes, favorite and filter, monitor run
     await expect(page.locator('.hub-graph-node[data-failed=true]')).toHaveCount(1);
     await page.setViewportSize({width:390,height:844});
     await expect(page.getByRole('main')).toBeVisible();
+    if(screenshots) await page.screenshot({path:join(screenshots,'automation-hub-mobile.png')});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
     await page.getByRole('main').getByRole('link',{name:/Workflows|Automation index/}).first().click();
     await expect(rail).toBeVisible();

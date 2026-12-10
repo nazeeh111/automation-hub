@@ -5,6 +5,7 @@ import { isAbsolute, join } from 'node:path';
 import { browserSessionPolicy } from './browser-session/policy.mjs';
 import { codexBudget, fitsCodexInput, utcDay } from './codex-budget.mjs';
 import { defaultStartsPerMinute } from './start-rate.mjs';
+import { transferPolicy } from '../transfers/worker.mjs';
 
 export const validText = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 500;
 export const keys = (value, allowed) => value && typeof value === 'object' && !Array.isArray(value)
@@ -33,6 +34,8 @@ function readOwnerFile(file, size, privateOnly = false) {
     closeSync(handle);
   }
 }
+
+export const readPrivateWorkerFile = (file, size) => readOwnerFile(file, size, true);
 
 export function configuredEndpoint(value, hosts) {
   if (typeof value !== 'string' || value.length > 1000) throw new Error('Invalid HTTPS endpoint');
@@ -78,7 +81,8 @@ export function readPolicy(directory, { remote = false } = {}) {
         || !isAbsolute(policy.codex.keyFile))) throw new Error('Invalid Codex limits');
     const workers = Object.create(null);
     for (const definition of policy.workers) {
-      const { id, kind, description, placement, maxStartsPerMinute = defaultStartsPerMinute } = definition;
+      const { id, kind, description, placement,
+        maxStartsPerMinute = kind === 'resumable-transfer' ? 2 : defaultStartsPerMinute } = definition;
       const common = ['id', 'kind', 'description', 'placement', 'maxStartsPerMinute'];
       if (!idPattern.test(id) || typeof id !== 'string' || workers[id] || !validText(description)
           || !Number.isInteger(maxStartsPerMinute) || maxStartsPerMinute < 1 || maxStartsPerMinute > defaultStartsPerMinute
@@ -106,6 +110,20 @@ export function readPolicy(directory, { remote = false } = {}) {
             throw new Error('Browser sessions require the local operator');
           }
           options = browserSessionPolicy(definition.session, policy.hosts);
+          break;
+        case 'resumable-transfer':
+          if (placement === 'remote' || maxStartsPerMinute > 4 || !keys(definition, common)) {
+            throw new Error('Transfers require local installation and a bounded start rate');
+          }
+          try {
+            if (!remote) options = transferPolicy(directory, id, policy.hosts, {
+              readPrivate: readPrivateWorkerFile, endpoint: configuredEndpoint,
+            });
+          } catch {
+            setup = 'transfer_setup_required';
+          }
+          valid = (input, runId, itemId) => Boolean(options) && keys(input, []) && Object.keys(input).length === 0
+            && options.runId === runId && options.itemId === itemId;
           break;
         case 'codex':
           if (!policy.codex || !keys(definition, [...common, 'model', 'instruction', 'maxOutputTokens'])

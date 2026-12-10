@@ -1,0 +1,46 @@
+{
+  "date": "2026-12-10",
+  "gitBase": "9f70365",
+  "reproduction": [
+    "npm run build",
+    "node checks/author-proof.mjs --first-use --live-codex"
+  ],
+  "codex": "Live Codex CLI using the existing ChatGPT login",
+  "publisherConfigured": false,
+  "checks": [
+    {
+      "check": "rendered untargeted build and test without a publication engine",
+      "engineVersion": "2.49.8",
+      "publicationBound": false,
+      "publicationRejected": "publication_binding_required",
+      "isolatedExecutions": 2,
+      "configuredSchedule": {
+        "seconds": 5,
+        "timezone": "UTC",
+        "cadenceRequiresManualReview": true
+      },
+      "assertions": [
+        {
+          "criterion": 1,
+          "expected": "ready",
+          "actual": "ready"
+        },
+        {
+          "criterion": 2,
+          "expected": 42,
+          "actual": 42
+        },
+        {
+          "criterion": 1,
+          "expected": "missing",
+          "actual": "missing"
+        },
+        {
+          "criterion": 2,
+          "expected": 42,
+          "actual": 42
+        }
+      ]
+    }
+  ]
+}

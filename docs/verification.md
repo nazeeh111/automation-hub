@@ -1,4 +1,6 @@
-# Verify the visualizer
+# Verify Automation Hub
+
+For workflow-specific acceptance, start with the [criteria map](automation-acceptance.md) and `npm run acceptance -- --list`. Each named group exercises a different boundary on disposable instances. Pick the groups that correspond to a workflow's inputs, permissions and external effects.
 
 Run with Node 24.14+ from this repository. The browser checks use the production build and fresh local state. Docker checks create their own disposable n8n instances and synthetic credentials; do not configure them with a personal workspace.
 
@@ -31,7 +33,9 @@ Native screenshots and graph captures use a synthetic workflow or an explicitly 
 
 The [sample capture and provenance](../hub/sample/README.md) include four actual n8n executions, two versions of the dispatch workflow, a held outcome and a failed ledger audit. [Light](screenshots/dispatch-light.png) · [Dark](screenshots/dispatch-dark.png). Regenerate these screenshots with `HUB_UI_SCREENSHOTS=docs/screenshots node --test checks/ui-repro.mjs` after building.
 
-The live Codex CLI attempt used the existing ChatGPT login and stopped in drafting with `codex_quota` (“The configured Codex login has reached its usage limit.”). It produced no draft or publication. The successful proof used the real CLI with deterministic local responses and native n8n execution; it establishes the fixture lifecycle.
+The live first-use check on December 10, 2026 used the existing ChatGPT login to generate a local heartbeat draft. Two separate n8n 2.49.8 executions verified the ready and missing cases and numeric code 42. Chromium displayed passing evidence and the Hub rejected a publication attempt because the draft had no publication binding. The publication lifecycle check uses deterministic local model responses and a disposable n8n publisher. [Redacted live receipt](evidence/studio-live-first-use.json)
+
+A separate run used the live Codex model and a disposable n8n publisher. The original fired before cutover, the generated repair was the only active version after cutover, and rollback restored the exact original version. Native readback reconciled lost replies, and a stale approval failed after an independent edit. Reproduce with `node checks/author-proof.mjs --browser` after building the UI. [Redacted live publication receipt](evidence/studio-live-publication.json)
 
 ### Observed on the development Mac
 
@@ -57,7 +61,6 @@ The live Codex CLI attempt used the existing ChatGPT login and stopped in drafti
 
 | Check | Required input and acceptance |
 | --- | --- |
-| Live Studio generation | Once the existing Codex login has quota, run `node checks/author-proof.mjs --browser`. A pass requires a real model-generated draft, passing isolated native executions, and the approved disposable publication. The deterministic-response run does not satisfy this check. |
 | Connect personal n8n | In **Connection settings**, verify an owner-provisioned read key for the intended instance. Compare a known workflow and its executed version in both Hub and n8n. To exercise controls, separately grant the particular operation and use an approved test workflow. |
 | Unattended remote host | Supply the always-on host, trusted TLS name/certificate and its n8n runtime credential. With the Mac disconnected, let an approved native schedule fire there; confirm the native execution, retained worker receipt and reporter acknowledgement before reconnecting. |
 | Production Grokbot | Supply a receiver implementing the acknowledgement contract, its dedicated bearer and the names/links approved for that audience. Confirm the receiver retained the delivery key once across disconnect and replay. |

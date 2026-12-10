@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Failure, Loading, Status, useResource } from '../ui/AutomationParts.jsx';
+import PublicationKey from './PublicationKey.jsx';
 import Icon from '../ui/Icon.jsx';
 import { automationLink } from '../ui/routes.mjs';
 
@@ -12,12 +13,11 @@ function AuthoringChecks({ api }) {
     {result && <dl className="hub-connect-diagnostics">
       <div>
         <dt>Build and test</dt>
-        <dd>{result.configured ? <>
+        <dd>{(result.studioReady ?? result.configured) ? <>
           <Status value="online">Isolated runtime verified</Status> The n8n catalog check passed. This check does not sign in to Codex or run an automation request.
-        </> : result.publicationReady ? <>
-          <Status value="unavailable">Unavailable</Status> Check local Docker and the pinned image in <code>engine/compose.yaml</code>, then check again.
+          {result.localDraftReady && <> New requests without a workflow target can build and test locally.</>}
         </> : <>
-          <Status value="unverified">Not checked</Status> The Hub checks the Studio runtime after it verifies the publication connection.
+          <Status value="unavailable">Unavailable</Status> Check local Docker and the pinned image in <code>engine/compose.yaml</code>, then check again.
         </>}</dd>
       </div>
       <div>
@@ -27,9 +27,14 @@ function AuthoringChecks({ api }) {
           The Hub verified the target and required API access. Publishing still requires passing request evidence and operator approval.
         </> : <>
           <Status value="unavailable">Unavailable</Status>{' '}
-          {result.reason || 'Check the dedicated loopback engine and separate Author key.'}
+          {result.publicationReason || result.reason || 'Check the dedicated loopback engine and separate Author key.'}
         </>}</dd>
       </div>
+      {result.publicationReady && <div>
+        <dt>Credential references</dt>
+        <dd>{result.credentialBindingReady ? 'Metadata read available' :
+          <>For workflows that need credentials, enable <code>credential:read</code> on the separate Studio key and check again.</>}</dd>
+      </div>}
     </dl>}
     <button type="button" className="hub-button" onClick={refresh} disabled={loading}><Icon name="refresh" /> Check authoring setup again</button>
   </>;
@@ -47,18 +52,11 @@ export default function StudioSetup({ api }) {
     </button>}
     <details className="hub-connect-details">
       <summary>Set up Build and test</summary>
-      <p>Start local Docker and make the exact image pinned in <code>engine/compose.yaml</code> available locally. Install Codex CLI and sign in as the account running the Hub. If the Hub cannot find <code>codex</code>, set <code>HUB_AUTHOR_CODEX_BIN</code> to its absolute path in private <code>service.env</code> and restart the Hub.</p>
+      <p>Start local Docker and make the exact image pinned in <code>engine/compose.yaml</code> available locally. Install Codex CLI and run <code>codex login</code> under the account running the Hub. Choose ChatGPT sign-in. This path needs no OpenAI API key. If the Hub cannot find <code>codex</code>, set <code>HUB_AUTHOR_CODEX_BIN</code> to its absolute path in private <code>service.env</code> and restart the Hub.</p>
       <p>In Studio, create an automation request with acceptance criteria and choose <strong>Build and test</strong>. Review the native graph, fixture results, and any untested criteria before considering publication. See <code>hub/studio/README.md</code>.</p>
+      <p>New requests without an existing workflow target can build and test before the publication connection is set up. To publish a local draft later, select <strong>Bind and retest for publication</strong> in its request detail and review the new revision.</p>
       <a className="hub-button" href={automationLink('authoring')}>Open Studio <Icon name="arrow" /></a>
     </details>
-    <details className="hub-connect-details">
-      <summary>Set up the publication connection</summary>
-      <ol className="hub-connect-instructions">
-        <li>Start the dedicated managed engine with the pinned Compose image and its data volume. The Hub must see it in the local Docker context.</li>
-        <li>In private <code>service.env</code>, set <code>HUB_AUTHOR_N8N_URL</code> to the engine’s <code>http://127.0.0.1:&lt;port&gt;</code> address and <code>HUB_AUTHOR_N8N_CONTAINER</code> to <code>automation-hub-engine-local-n8n-1</code>.</li>
-        <li>In that engine’s <strong>Settings → n8n API</strong>, create a separate key for <code>HUB_AUTHOR_N8N_API_KEY</code> with <code>workflow:create</code>, <code>workflow:read</code>, <code>workflow:activate</code>, <code>workflow:deactivate</code>, <code>execution:list</code>, and <code>execution:read</code>.</li>
-        <li>Restart the Hub and check authoring setup again. See <code>hub/author/CONTRACT.md</code> for target requirements.</li>
-      </ol>
-    </details>
+    <PublicationKey api={api} />
   </section>;
 }

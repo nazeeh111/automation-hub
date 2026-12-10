@@ -18,7 +18,7 @@ const saveErrors = {
 function ReadKeyField() {
   const id = useId();
   return <div className="hub-connect-field">
-    <label htmlFor={id}><strong>Read key</strong></label>
+    <label htmlFor={id}><strong>n8n API read key</strong></label>
     <input id={id} name="readKey" type="password" required spellCheck={false}
       autoCapitalize="none" autoComplete="new-password" aria-describedby={`${id}-hint`} maxLength={8192} />
     <span id={`${id}-hint`}>Select only {readScopes.map((scope, index) => <React.Fragment key={scope}>
@@ -31,8 +31,8 @@ function ReadKeyField() {
 function Restart() {
   return <div className="hub-connect-note" role="status">
     <h4>Settings saved. Restart the Hub to connect.</h4>
-    <p>Quit Automation Hub. From your Hub checkout, stop and reopen it with the commands below. Then return to Automations to see your workflows.</p>
-    <pre><code>{'bash mac/hub stop\nbash mac/hub open'}</code></pre>
+    <p>In the Automation Hub Next menu choose <strong>Restart Background Service</strong>. Return to Automations to see your workflows.</p>
+    <details><summary>Restart from a checkout</summary><pre><code>{'bash mac/hub stop\nbash mac/hub open'}</code></pre></details>
   </div>;
 }
 
@@ -126,10 +126,10 @@ export default function ConnectN8n({ api, onConnected }) {
                 <li>
                   <h4>Open the native n8n editor</h4>
                   <p>Finish owner setup if prompted. In the editor, go to <strong>Settings → n8n API</strong> and create a key with the read permissions below.</p>
-                  <a className="hub-button" href={editor} target="_blank" rel="noopener noreferrer">Open n8n editor <Icon name="external" /></a>
+                  <a className="hub-button" href={`${editor}/settings/api`} target="_blank" rel="noopener noreferrer">Open n8n API settings <Icon name="external" /></a>
                 </li>
                 <li>
-                  <h4>Paste your read key</h4>
+                  <h4>Enter the n8n read key</h4>
                   <ReadKeyField />
                 </li>
               </ol>

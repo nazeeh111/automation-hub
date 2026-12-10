@@ -17,16 +17,7 @@ final class NativeAcceptance {
 
     func run() async {
         do {
-            let view = try await wait("visible workspace") {
-                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.title == "Automation Hub Next" }),
-                      let web = window.contentView?.subviews.compactMap({ $0 as? WKWebView }).first,
-                      !web.isLoading,
-                      try await self.text(web, """
-                          document.querySelector('aside.hub-index') ? 'ready' : ''
-                          """) == "ready"
-                else { return nil as WKWebView? }
-                return web
-            }
+            let view = try await visibleWorkspace()
             guard let window = view.window else { throw Failure("Workspace has no native window") }
             let safeLocation = try await text(view, "location.hash.startsWith('#session=') ? 'visible' : 'removed'")
             guard safeLocation == "removed" else { throw Failure("The session fragment was not cleared") }
@@ -38,11 +29,82 @@ final class NativeAcceptance {
                 window.performClose(nil)
                 guard !window.isVisible else { throw Failure("The native window stayed open") }
                 readings.append("AppKit performClose closed the native window")
+            } else if phase == "reopened" {
+                try await checkRecovery(view, window: window)
+                readings.append("Connection recovery: repeated Reconnect and two confirmed service restarts restored an interactive workspace in the same window")
             }
             try (readings.joined(separator: "\n") + "\n").write(to: status, atomically: true, encoding: .utf8)
         } catch {
             try? "FAILED: \(error)\n".write(to: status, atomically: true, encoding: .utf8)
         }
+    }
+
+    private func visibleWorkspace(replacing previous: WKWebView? = nil) async throws -> WKWebView {
+        try await wait("visible workspace") {
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.title == "Automation Hub Next" }),
+                  !window.isMiniaturized, window.frame.width >= 620, window.frame.height >= 460,
+                  let screen = window.screen, screen.frame.intersects(window.frame),
+                  let web = window.contentView?.subviews.compactMap({ $0 as? WKWebView }).first,
+                  web !== previous, !web.isLoading, !web.isHidden, web.alphaValue == 1,
+                  web.visibleRect.width > 0, web.visibleRect.height > 0,
+                  try await self.text(web, """
+                      (() => {
+                        const workflow = document.querySelector('aside.hub-index a[aria-label="Native workflow fixture"]');
+                        return workflow?.getBoundingClientRect().width > 0 && !location.hash.startsWith('#session=') ? 'ready' : '';
+                      })()
+                      """) == "ready"
+            else { return nil as WKWebView? }
+            return web
+        }
+    }
+
+    private func checkRecovery(_ initial: WKWebView, window: NSWindow) async throws {
+        let menu = NSApp.mainMenu?.items.first?.submenu
+        func invoke(_ title: String) throws {
+            guard let item = menu?.item(withTitle: title), let action = item.action,
+                  NSApp.sendAction(action, to: item.target, from: item) else {
+                throw Failure("Could not invoke the native \(title) menu item")
+            }
+        }
+
+        try invoke("Reconnect")
+        try invoke("Reconnect")
+        var previous = try await visibleWorkspace(replacing: initial)
+        guard previous.window === window else { throw Failure("Reconnect replaced the native window") }
+
+        for _ in 0..<2 {
+            try invoke("Restart Background Service…")
+            let sheet = try await wait("restart confirmation sheet") { window.attachedSheet }
+            window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+            let restored = try await visibleWorkspace(replacing: previous)
+            guard restored.window === window, restored.url?.port != previous.url?.port else {
+                throw Failure("Restart did not load the new service endpoint in the same window")
+            }
+            try await click(restored, window: window,
+                element: #"document.querySelector('aside.hub-index a[aria-label="Native workflow fixture"]')"#)
+            _ = try await wait("workflow graph after restart") {
+                try await self.text(restored, """
+                    document.querySelector('main h1')?.textContent.trim() === 'Native workflow fixture' &&
+                    document.querySelector('main button[aria-label^="Prepare report,"]')?.getBoundingClientRect().width > 0
+                      ? 'ready' : ''
+                    """) == "ready" ? true : nil
+            }
+            previous = restored
+        }
+        try await snapshot(previous, window: window, filename: "native-recovered.png")
+    }
+
+    static func restartFixtureService(_ label: String) throws {
+        // The test bundle is compiled to target the temporary fixture agent only.
+        guard label.hasPrefix("gui/\(getuid())/local.automationhub.next.acceptance.") else {
+            throw Failure("Unsafe fixture LaunchAgent label")
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["kill", "SIGTERM", label]
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw Failure("Could not stop the fixture LaunchAgent") }
     }
 
     private func text(_ view: WKWebView, _ script: String) async throws -> String {

@@ -13,6 +13,7 @@ export default function App() {
     const update = () => setHash(window.location.hash);
     window.addEventListener('hashchange', update);
     window.addEventListener('popstate', update);
+    update();
     return () => {
       window.removeEventListener('hashchange', update);
       window.removeEventListener('popstate', update);

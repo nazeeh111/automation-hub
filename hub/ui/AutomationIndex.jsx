@@ -4,7 +4,7 @@ import Icon from './Icon.jsx';
 import {automationLink} from './routes.mjs';
 
 const statusFilters = {
-  'In progress': row => ['new','queued','running','waiting'].includes(row.latestExecution?.status),
+  'In progress': (row,activeIds) => activeIds.has(row.id) || (row.latestExecution?.observationState==='observed' && ['new','queued','running','waiting'].includes(row.latestExecution?.status)),
   'Last run failed': row => ['error','crashed','failed'].includes(row.latestExecution?.status),
   'Published': row => row.active === true && !row.archived,
   'Not published': row => row.active === false || row.archived,
@@ -46,7 +46,9 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
   const favorites=new Set(preferences.favorites.filter(row=>row.instanceId===instanceId).map(row=>row.id));
   const tags=[...new Set(workflows.flatMap(row=>row.tags ?? []))].sort();
   const normalized=term.trim().toLowerCase();
-  const filtered=workflows.filter(row=>(!tag || row.tags?.includes(tag)) && (!status || statusFilters[status](row)) &&
+  const activeIds=new Set(liveRuns?.map(run=>run.workflowId));
+  const filtering=Boolean(normalized || tag || status);
+  const filtered=workflows.filter(row=>(!tag || row.tags?.includes(tag)) && (!status || statusFilters[status](row,activeIds)) &&
     [row.name,...(row.tags ?? [])].join(' ').toLowerCase().includes(normalized));
   const groups=new Map();
   for (const row of filtered) {
@@ -68,17 +70,17 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
   function group(name,rows,prefix) {
     if(!rows.length) return null;
     const groupId=`${instanceId}:${prefix}:${name}`;
-    const folded=!normalized && preferences.collapsedGroups.includes(groupId);
+    const folded=!filtering && preferences.collapsedGroups.includes(groupId);
     return <section key={groupId} className="viz-group">
-      <button className="viz-group-title" aria-expanded={!folded} onClick={()=>change({group:{name:groupId,collapsed:!folded}})}>
-        <span>{name}</span><span>{rows.length} <span aria-hidden="true">{folded?'›':'⌄'}</span></span>
+      <button className="viz-group-title" aria-expanded={!folded} aria-disabled={filtering} onClick={()=>{if(!filtering) change({group:{name:groupId,collapsed:!folded}});}}>
+        <span>{name}</span><span>{rows.length} <span aria-hidden="true">{!filtering && (folded?'›':'⌄')}</span></span>
       </button>
       {!folded && <ul>{rows.map(row=><li key={row.id} className="viz-index-row">
         <a data-index-item="" className="hub-index-item" aria-current={current===row.id?'page':undefined}
           aria-label={row.name} href={automationLink(null,{workflow:row.id,instance:instanceId})} title={row.name}>
           <Icon name="workflow"/><span className="hub-index-item-label"><strong>{row.name}</strong>
             <small><Status value={row.latestExecution?.status ?? row.state}/>{row.latestExecution &&
-              <> · <Timestamp compact value={row.latestExecution.stoppedAt || row.latestExecution.startedAt}/></>}</small>
+              <> · {row.latestExecutionState!=='observed' && 'Last known · '}<Timestamp compact value={row.latestExecution.stoppedAt || row.latestExecution.startedAt}/></>}</small>
           </span></a>
         <button className="viz-star" aria-label={`${favorites.has(row.id)?'Unfavorite':'Favorite'} ${row.name}`}
           aria-pressed={favorites.has(row.id)} onClick={()=>change({favorite:{kind:'workflow',instanceId,id:row.id,enabled:!favorites.has(row.id)}})}>
@@ -88,7 +90,7 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
     </section>;
   }
   return <aside className="hub-index" aria-label="Automation index">
-    <header className="hub-index-heading"><a className="hub-brand" href={automationLink()}><Icon name="hub"/><span>Automation Hub</span></a>
+    <header className="hub-index-heading"><a className="hub-brand" href={automationLink('library')}><Icon name="hub"/><span>Automation Hub</span></a>
       <button className="viz-collapse" aria-label={collapsed?'Expand sidebar':'Collapse sidebar'} onClick={()=>change({sidebarCollapsed:!collapsed})}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2" y="3" width="16" height="14" rx="2"/><path d="M8 3v14"/></svg></button>
     </header>
@@ -114,7 +116,7 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
           <option value="">All statuses</option>{Object.keys(statusFilters).map(name=><option key={name}>{name}</option>)}</select></label>
       </div>}
     </div>
-    <div className="hub-index-scroll" ref={list} onKeyDown={keys}>
+    <div className="hub-index-scroll" id="hub-workflow-list" tabIndex={-1} ref={list} onKeyDown={keys}>
       {group('Favorites',filtered.filter(row=>favorites.has(row.id)),'favorites')}
       {[...groups].sort(([a],[b])=>a.localeCompare(b)).map(([name,rows])=>group(name,rows,'purpose'))}
       {!filtered.length && <p className="viz-index-empty">{workflows.length?'No matching workflows':inventory.loading?'Reading workflows…':

@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 
-export async function installResponsesFixture(directory) {
+export async function installResponsesFixture(directory, { untargeted = false } = {}) {
   const executable = process.env.HUB_AUTHOR_CODEX_BIN || 'codex';
   const key = randomBytes(32).toString('hex');
   let requests = 0;
@@ -51,6 +51,10 @@ assert.equal(args.pop(), '-');
 const input = readFileSync(0, 'utf8');
 const context = JSON.parse(input.slice(input.lastIndexOf('\\n') + 1));
 assert(context.reference.includes('workflow('));
+if (${JSON.stringify(untargeted)}) {
+  assert.equal(context.currentWorkflow, null);
+  assert.equal(context.monitorEvidence, null);
+}
 const mode = context.criteria.length > 3 ? 'repair' : 'initial';
 const home = mkdtempSync(join(${JSON.stringify(directory)}, 'fixture-home-'));
 const fixtureOrigin = ${JSON.stringify(origin)} + '/' + mode + '/v1';

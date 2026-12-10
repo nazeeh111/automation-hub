@@ -182,3 +182,43 @@ test('attests the exact schedule digest and preserves operator schedule settings
   await connect('save', { revision, readKey });
   assert.doesNotMatch(await readFile(join(directory, 'service.env'), 'utf8'), /HUB_N8N_SCHEDULE_VERSION/);
 });
+
+test('first publication setup verifies the managed engine, preserves the read key, and fences stale form writes', async t => {
+  const fixture = fakeDocker(5678);
+  const digest = 'sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
+  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.49.8@${digest}`;
+  fixture.config.container.Image = 'verified-image';
+  fixture.config.image = { Id: 'verified-image', RepoDigests: [`docker.n8n.io/n8nio/n8n@${digest}`] };
+  const directory = await scratch(t);
+  const path = join(directory, 'service.env');
+  const previous = 'HUB_N8N_API_KEY=read-only-fixture\n';
+  await writeFile(path, previous, { mode: 0o600 });
+  let verified = 0;
+  let concurrent = false;
+  const route = createConnectRoute({
+    project, env: {}, docker: fixture.docker, async verifyPublisher(config) {
+      verified++;
+      assert.equal(config.key, 'publication-fixture');
+      assert.equal(config.origin, fixture.origin);
+      if (concurrent) await writeFile(path, previous + 'HUB_N8N_CONTROLS=0\n', { mode: 0o600 });
+    },
+  });
+  const setup = client(route, directory);
+  const { state, revision } = await setup('publication');
+  assert.equal(state, 'ready');
+  const submit = { revision, publicationKey: 'publication-fixture' };
+  await assert.rejects(client(route, directory, 'reporter')('publication', submit), { code: 'connect_user_only' });
+  await assert.rejects(setup('publication', { revision, publicationKey: 'read-only-fixture' }), { code: 'publication_separate_key' });
+  assert.equal(verified, 0);
+  concurrent = true;
+  await assert.rejects(setup('publication', submit), { code: 'connect_stale' });
+  assert.doesNotMatch(await readFile(path, 'utf8'), /publication-fixture/);
+  concurrent = false;
+  submit.revision = (await setup('publication')).revision;
+  const result = await setup('publication', submit);
+  assert.deepEqual(result, { state: 'restart_required', restartRequired: true });
+  assert.equal(verified, 2);
+  assert.equal((await stat(path)).mode & 0o7777, 0o600);
+  assert.match(await readFile(path, 'utf8'), /^HUB_N8N_API_KEY=read-only-fixture\nHUB_N8N_CONTROLS=0\nHUB_AUTHOR_N8N_URL=/);
+  assert.equal((await setup('publication')).state, 'restart_required');
+});

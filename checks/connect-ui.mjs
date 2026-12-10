@@ -95,15 +95,23 @@ async function verifyWizard() {
             authorChecks += 1;
             return { capabilities: {
               configured: authorChecks >= 3,
+              studioReady: authorChecks !== 2,
+              localDraftReady: authorChecks === 1,
               publicationReady: authorChecks >= 2,
               publicationTarget: authorChecks >= 2 ? 'fixture' : null,
-              reason: authorChecks === 1 ? 'Configure the dedicated loopback n8n publication engine.' : null,
+              publicationReason: authorChecks === 1 ? 'Configure the dedicated loopback n8n publication engine.' : null,
             } };
           },
         },
         connect: {
-          connectRoute({ path, body, role }) {
+          connectRoute({ path, body, role, method }) {
             assert.equal(role, 'ui');
+            if (path === '/api/connect/publication') {
+              if (method === 'GET') return { state: 'ready', editorUrl, revision };
+              assert.equal(method, 'POST');
+              assert.deepEqual(body, { revision, publicationKey: 'studio-fixture' });
+              return { state: 'restart_required', restartRequired: true };
+            }
             if (path.endsWith('/status')) {
               return engineRunning ? { state: 'ready', editorUrl, revision } : { state: 'unavailable', revision };
             }
@@ -125,15 +133,15 @@ async function verifyWizard() {
     if (await entry.isVisible()) await entry.click();
     const checkAgain = wizard.getByRole('button', { name: 'Check again' });
     await checkAgain.waitFor();
-    assert.equal(await wizard.getByRole('link', { name: 'Open n8n editor' }).count(), 0);
+    assert.equal(await wizard.getByRole('link', { name: 'Open n8n API settings' }).count(), 0);
     await wizard.getByText('Advanced setup', { exact: true }).click();
     await wizard.getByText('docker compose -p automation-hub-engine-local -f engine/compose.yaml up -d --wait').waitFor();
     engineRunning = true;
     await checkAgain.click();
     await wizard.getByText('Local engine verified', { exact: true }).waitFor();
     await page.setViewportSize({ width: 320, height: 740 });
-    assert.equal(await wizard.getByRole('link', { name: 'Open n8n editor' }).getAttribute('href'), editorUrl);
-    const masked = wizard.getByLabel('Read key', { exact: true });
+    assert.equal(await wizard.getByRole('link', { name: 'Open n8n API settings' }).getAttribute('href'), `${editorUrl}/settings/api`);
+    const masked = wizard.getByLabel('n8n API read key', { exact: true });
     assert.equal(await masked.getAttribute('type'), 'password');
     assert.equal(await wizard.locator('input').count(), 1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'wizard fits a 320px viewport');
@@ -142,7 +150,7 @@ async function verifyWizard() {
     await wizard.getByText('Settings saved. Restart the Hub to connect.', { exact: true }).waitFor();
     assert.equal(submissions, 1);
     assert.equal(await masked.count(), 0);
-    assert.ok((await wizard.innerText()).includes('bash mac/hub stop'));
+    assert.ok((await wizard.innerText()).includes('Restart Background Service'));
 
     configured = true;
     await page.reload();
@@ -171,10 +179,18 @@ async function verifyWizard() {
     assert.equal(authorChecks, 0);
     const studio = page.getByRole('region', { name: 'Studio and publication' });
     await studio.getByRole('button', { name: 'Check authoring setup', exact: true }).click();
-    await studio.getByText('Not checked', { exact: true }).waitFor();
+    await studio.getByText('Isolated runtime verified', { exact: true }).waitFor();
+    await studio.getByText(/New requests without a workflow target can build and test locally/).waitFor();
     await studio.getByText('Configure the dedicated loopback n8n publication engine.', { exact: false }).waitFor();
     await studio.getByText('Set up the publication connection', { exact: true }).click();
-    await studio.getByText('HUB_AUTHOR_N8N_API_KEY', { exact: true }).waitFor();
+    await studio.getByRole('button', { name: 'Check publication connection' }).click();
+    const publicationKey = studio.getByLabel('n8n API publication key');
+    assert.equal(await studio.getByRole('link', { name: 'n8n API settings' }).getAttribute('href'), `${editorUrl}/settings/api`);
+    assert.equal(await publicationKey.getAttribute('type'), 'password');
+    await publicationKey.fill('studio-fixture');
+    await studio.getByRole('button', { name: 'Verify and save Studio key' }).click();
+    await studio.getByRole('status').filter({ hasText: 'Studio settings saved' }).waitFor();
+    assert.equal(await publicationKey.count(), 0);
     await studio.getByText('Set up Build and test', { exact: true }).click();
     await studio.getByRole('link', { name: 'Open Studio' }).waitFor();
     const checkAuthor = studio.getByRole('button', { name: 'Check authoring setup again' });

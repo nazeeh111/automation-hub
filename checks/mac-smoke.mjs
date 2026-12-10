@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 assert.equal(process.platform, 'darwin', 'Requires a logged-in macOS desktop');
 const identifier = 'local.automationhub.next';
 const mac = fileURLToPath(new URL('../mac/', import.meta.url));
-const artifacts = join(mac, '.build');
+const artifacts = process.env.HUB_MAC_BUILD_DIR || join(mac, '.build');
 const bundle = join(artifacts, 'Automation Hub Next.app');
 const previousBundle = process.env.HUB_MAC_PREVIOUS_BUNDLE;
 if (previousBundle) assert.ok(isAbsolute(previousBundle), 'Use the absolute path to a signed disposable build');
@@ -130,6 +130,7 @@ function startService(engineOrigin, serviceBundle = bundle) {
     ['EnvironmentVariables.HUB_DATA_DIR', 'string', directory],
     ['EnvironmentVariables.HUB_PORT', 'string', '0'],
     ['RunAtLoad', 'bool', 'YES'],
+    ['KeepAlive', 'bool', 'YES'],
     ['StandardErrorPath', 'string', join(working, 'service.err')],
   ];
   if (!existsSync(directory)) {
@@ -165,7 +166,10 @@ function buildAcceptanceApp(directory, browserPort) {
   const injectionPoint = '    app.run()';
   assert.ok(source.includes(injectionPoint), 'Native test bootstrap must wrap the app run loop');
   const main = join(working, 'main.swift');
-  writeFileSync(main, source.replace(injectionPoint, `
+  const restartPoint = 'try InstalledService.restart()';
+  assert.ok(source.includes(restartPoint), 'The fixture must substitute only the native restart target');
+  const fixtureSource = source.replace(restartPoint, `try NativeAcceptance.restartFixtureService(${JSON.stringify(label)})`);
+  writeFileSync(main, fixtureSource.replace(injectionPoint, `
     let args = CommandLine.arguments
     precondition(args.count == 4)
     let acceptance = NativeAcceptance(results: URL(fileURLWithPath: args[1]), phase: args[2], browserURL: args[3])
@@ -175,6 +179,10 @@ ${injectionPoint}`));
     join(mac, 'Endpoint.swift'),
     fileURLToPath(new URL('./mac-acceptance.swift', import.meta.url)), main, '-o', executable,
   ]);
+  // Finder metadata can appear on new app bundles in synced project folders.
+  for (const attribute of ['com.apple.FinderInfo', 'com.apple.ResourceFork']) {
+    output('/usr/bin/xattr', ['-dr', attribute, acceptance]);
+  }
   output('/usr/bin/codesign', ['--force', '--sign', '-', acceptance]);
 }
 
@@ -275,20 +283,18 @@ try {
   assert.equal(await health(directory), origin);
   assert.equal(servicePID(), pid);
 
-  await runPhase('reopened', browserURL);
-  try {
-    await waitFor(() => command(inspector, ['visible', acceptance]).status === 0, 'Reopened native window is not visible');
-  } catch {
-    output(inspector, ['visible', acceptance]);
-  }
-  assert.equal(await health(directory), origin);
-  assert.equal(servicePID(), pid);
+  const reopened = await runPhase('reopened', browserURL);
+  assert.match(reopened, /Connection recovery: repeated Reconnect and two confirmed service restarts/);
+  assert.notEqual(await health(directory), origin);
+  assert.notEqual(servicePID(), pid);
   assert.deepEqual(engineWrites, [], 'The visualizer must only read this disposable n8n fixture');
   const screenshot = join(artifacts, 'native-workspace.png');
   copyFileSync(join(working, 'native-workspace.png'), screenshot);
   copyFileSync(join(working, 'native-workspace-dark.png'), join(artifacts, 'native-workspace-dark.png'));
+  copyFileSync(join(working, 'native-recovered.png'), join(artifacts, 'native-recovered.png'));
   console.log(first);
-  console.log(`Reopened the workflow visualizer with unchanged LaunchAgent PID ${pid}; screenshot: ${screenshot}`);
+  console.log(reopened);
+  console.log(`Restarted only the fixture LaunchAgent from PID ${pid} to ${servicePID()}; screenshot: ${screenshot}`);
 } finally {
   try {
     if (existsSync(inspector)) {

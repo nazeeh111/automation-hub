@@ -56,3 +56,34 @@ test('upload reads only a private, approved, bounded inbox file', async t => {
   await writeFile(target, Buffer.alloc(1024 * 1024 + 1, 97));
   await assert.rejects(uploadFile(files, operation), { code: 'BROWSER_SESSION_FILE' });
 });
+
+test('native upload receipts map only bounded JSON fields and match the approved file and account', async () => {
+  const { responseReceipt } = await import('../hub/workers/browser-session/worker.mjs');
+  const direct = { ...sample, operation: {
+    type: 'upload', filename: 'summary.txt', sha256: sha256('approved'),
+    page: '/new', post: '/documents', fileElement: 'file', submitElement: 'submit',
+    responseReceipt: { id: ['document', 'id'], sha256: ['document', 'hash'], account: ['document', 'owner'] },
+  } };
+  const validate = input => browserSessionPolicy(input, ['portal.example.test']);
+  const options = validate(direct);
+  const key = sha256('local item');
+  const receipt = { document: { id: 'doc-17', hash: options.operation.sha256, owner: account } };
+  assert.deepEqual(responseReceipt(JSON.stringify(receipt), options, key), {
+    receiptId: 'doc-17', operation: key, account, sha256: options.operation.sha256, filename: 'summary.txt',
+    source: 'upload-response',
+  });
+  for (const document of [
+    { ...receipt.document, owner: 'wrong@example.invalid' },
+    { ...receipt.document, hash: sha256('wrong') },
+    { ...receipt.document, id: '' },
+  ]) {
+    assert.throws(() => responseReceipt(JSON.stringify({ document }), options, key), { code: 'BROWSER_SESSION_RECEIPT' });
+  }
+  for (const operation of [
+    { ...direct.operation, keyElement: 'foreign-key' },
+    { ...direct.operation, receipt: '/foreign-receipt' },
+    { ...direct.operation, responseReceipt: { id: ['__proto__'], sha256: ['hash'] } },
+    { ...direct.operation, responseReceipt: { id: ['*.id'], sha256: ['hash'] } },
+    { ...direct.operation, responseReceipt: { id: ['id'] } },
+  ]) assert.throws(() => validate({ ...direct, operation }));
+});

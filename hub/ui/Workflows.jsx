@@ -9,6 +9,15 @@ import { automationLink } from './routes.mjs';
 const workflowRoute = id => `/api/n8n/workflows/${encodeURIComponent(id)}`;
 const executionRoute = (id, run) => `${workflowRoute(id)}/executions/${encodeURIComponent(run)}`;
 const publishedVersion = workflow => workflow?.active === true && !workflow.archived ? workflow.activeVersionId : null;
+
+function versionRole(workflow, versionId) {
+  const current = workflow?.versionId && workflow.versionId === versionId;
+  const published = publishedVersion(workflow) === versionId;
+  if (current && published) return 'Current and published';
+  if (published) return 'Published';
+  if (current) return 'Current';
+  return 'Earlier saved';
+}
 const actionNames = {
   publish: 'Publish workflow', unpublish: 'Unpublish workflow', run: 'Run workflow',
   retry: 'Retry execution', stop: 'Stop execution',
@@ -202,7 +211,7 @@ function SnapshotSelector({workflowId,history,value}) {
   const runs=history.executions ?? [], versions=history.versions ?? [];
   const published=publishedVersion(history.workflow);
   const known=value==='current' || value===`version:${published}` || runs.some(run=>value===`run:${run.id}`) || versions.some(v=>value===`version:${v.versionId}`);
-  return <label className="viz-snapshot-select">Snapshot <select value={value} onChange={event=>{
+  return <label className="viz-snapshot-select">Snapshot <select aria-label="Snapshot" value={value} onChange={event=>{
     const [type,...parts]=event.target.value.split(':');
     const id=parts.join(':');
     window.location.hash=automationLink(null,{workflow:workflowId,execution:type==='run'?id:null,version:type==='version'?id:null});
@@ -232,8 +241,10 @@ function Snapshot({ api, id, item, type, close, onChanged, workflowName,history,
       <button className="hub-button hub-button-plain" onClick={close} disabled={Boolean(operation)}><Icon name="back" /> Workflow overview</button>
       <h1 className="hub-detail-title" ref={heading} tabIndex={-1}>{workflowName || 'Workflow snapshot'}</h1>
       <div className="hub-evidence-meta"><span>{type === 'execution' ? 'Executed version' :
-        item.versionId === publishedVersion(history?.workflow) ? 'Published version' : 'Saved version'}</span>
-         {data?.execution && <Timestamp value={data.execution.startedAt}/>}</div></div>
+        history?.workflow ? versionRole(history.workflow, item.versionId) + ' version' : 'Saved version'}</span>
+         {data?.execution && <><span>Run {data.execution.id}</span><Timestamp value={data.execution.startedAt}/></>}
+         {(type==='execution' ? data?.execution?.versionId : item.versionId) &&
+           <code>{type==='execution' ? data.execution.versionId : item.versionId}</code>}</div></div>
       <div className="hub-actions">
         {!sample && <button className="hub-button" aria-label="Refresh snapshot" disabled={loading || Boolean(operation)} onClick={refresh}><Icon name="refresh" /> Refresh</button>}
         {external && <a href={external} target="_blank" rel="noreferrer" className="hub-button"><Icon name="external" /> Open in n8n</a>}
@@ -249,7 +260,7 @@ function Snapshot({ api, id, item, type, close, onChanged, workflowName,history,
       </RunBrief>}
       <section className="hub-evidence hub-graph-section"><div className="viz-snapshot-bar"><h2>{label(type)} graph</h2>
         <SnapshotSelector history={history} workflowId={id} value={type==='execution'?`run:${item.id}`:`version:${item.versionId}`}/></div>
-        <WorkflowGraph graph={data.graph} graphSource={data.graphSource} url={data.url} results={data.result?.nodes} result={data.result} execution={data.execution}
+        <WorkflowGraph graph={data.graph} graphSource={data.graphSource} url={data.url} results={data.result?.nodes} result={data.result} execution={data.execution} schedules={data.schedules}
           versionId={type==='execution'?data.execution?.versionId:item.versionId} snapshotLabel={type==='execution'?'Execution':'Version'} />
       </section>
       {data.result && <ExecutionResult result={data.result} execution={data.execution} />}
@@ -283,6 +294,61 @@ function Snapshot({ api, id, item, type, close, onChanged, workflowName,history,
   </div>;
 }
 
+function ProviderAccess({ api, workflowId, instanceId, versionId }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(null);
+  const [message, setMessage] = useState('');
+  const route = '/api/author/provider-grants';
+  const selection = { workflowId, instanceId, versionId };
+  const { data, loading, error, refresh } = useResource(api, open ? `${route}?${new URLSearchParams(selection)}` : null);
+  const state = saved ?? data;
+
+  async function change(provider, granted) {
+    if (!state || busy) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const next = await api(route, { method: 'POST', body: {
+        ...selection, providerId: provider.id, granted, expectedRevision: state.revision,
+      } });
+      setSaved(next);
+      setMessage(granted ? `Granted ${provider.id} access to this version.` : `Revoked ${provider.id} access.`);
+    } catch (failure) {
+      setSaved(null);
+      setMessage(failure.message);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <details className="viz-disclosure" onToggle={event => {
+    setOpen(event.currentTarget.open);
+    if (!event.currentTarget.open) { setSaved(null); setMessage(''); }
+  }}>
+    <summary>Provider access</summary>
+    {open && <div className="hub-detail-stack">
+      <p>Enrolled providers can inspect this version and propose a revision for Studio review.</p>
+      {loading && !state && <Loading>Checking provider access…</Loading>}
+      {error && <Failure error={error} retry={refresh} />}
+      {state?.providers.length === 0 && <p>No author providers are enrolled.</p>}
+      {state?.providers.length > 0 && <ul className="hub-compact-rows">
+        {state.providers.map(provider => <li key={provider.id}>
+          <strong>{provider.id}</strong>
+          {provider.current && <span>Current version</span>}
+          {provider.granted && !provider.current && <span>Needs a grant for this version</span>}
+          {!provider.current && <button type="button" className="hub-button" disabled={busy || Boolean(error)}
+            onClick={() => change(provider, true)}>Grant {provider.id}</button>}
+          {provider.granted && <button type="button" className="hub-button" disabled={busy || Boolean(error)}
+            onClick={() => change(provider, false)}>Revoke {provider.id}</button>}
+        </li>)}
+      </ul>}
+      {message && <p className="hub-notice" role="status">{message}</p>}
+    </div>}
+  </details>;
+}
+
 function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChanged, instanceId,sample }) {
   const route = workflowRoute(id);
   const { data, loading, error, refresh } = useResource(api, route, sample ? 0 : 5_000);
@@ -313,7 +379,10 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
         </div>}
       </div>
       <div className="hub-actions">
-        {!sample && data?.observationState==='observed' && <a href={automationLink('authoring',{new:'1',workflow:id})} className="hub-button">Propose revision</a>}
+        {!sample && instanceId && workflow?.versionId && data?.observationState==='observed' &&
+          data.observations?.graph?.observationState !== 'offline' && <a
+            href={automationLink('authoring',{new:'1',workflow:id,instance:instanceId,baseVersion:workflow.versionId})}
+            className="hub-button">Propose revision</a>}
         <button className="hub-button hub-icon-button" aria-label="Refresh details" title="Refresh details"
           onClick={refresh} disabled={loading || Boolean(operation)}><Icon name="refresh" /></button>
         {external && <a href={external} target="_blank" rel="noreferrer" className="hub-button"><Icon name="external" /> Edit in n8n</a>}
@@ -345,10 +414,16 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
           {!sample && <BatchProgress api={api} instanceId={instanceId} workflowId={id}/>}
         </RunBrief>}
       <section className="hub-evidence hub-graph-section"><div className="viz-snapshot-bar"><h2>Current graph</h2>
-        <SnapshotSelector workflowId={id} history={data} value="current"/></div><WorkflowGraph graph={data.graph} schedules={data.schedules}/></section>
-      <details className="viz-disclosure"><summary>Triggers &amp; schedule</summary><Schedules schedules={data.schedules} /></details>
+        <SnapshotSelector workflowId={id} history={data} value="current"/></div><WorkflowGraph graph={data.graph} versionId={workflow.versionId} snapshotLabel="Current"
+          schedules={data.schedules?.versionId===workflow.versionId ? data.schedules : null}/></section>
+      {!sample && instanceId && workflow.versionId && data.observationState === 'observed' &&
+        data.observations?.graph?.observationState !== 'offline' &&
+        <ProviderAccess key={`${instanceId}:${id}:${workflow.versionId}`} api={api} workflowId={id}
+          instanceId={instanceId} versionId={workflow.versionId} />}
+      <details className="viz-disclosure"><summary>Triggers &amp; schedule</summary>
+        {hasDraft && <p className="hub-muted">Schedule from the published version.</p>}<Schedules schedules={data.schedules} /></details>
       <section className="hub-evidence">
-        <h2>Execution history</h2>
+        <h2>Execution timeline</h2>
         <Coverage scope="Execution" value={data.coverage?.executions} />
         {data.executions.length > 0 ? <ul className="hub-object-list">
           {data.executions.map(item => <li key={item.id}>
@@ -371,7 +446,7 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
                 <strong>{item.name || 'Saved workflow version'}</strong>
               </span>
               <Timestamp value={item.createdAt} />
-               <span>{item.versionId === publishedVersion(workflow) ? 'Published' : item.versionId === workflow.versionId ? 'Current' : 'Earlier'}</span>
+               <span>{versionRole(workflow, item.versionId)}</span>
               <Icon name="arrow" />
             </button>
           </li>)}
@@ -388,9 +463,9 @@ function LatestRunBrief({api, history, sample, instanceId}) {
   const snapshot = useResource(api, executionRoute(workflow.id, latest.id), active && !sample ? 5_000 : 0);
   return <RunBrief history={history} data={snapshot.data} sample={sample}>
     {snapshot.error && <p className="viz-brief-note">Run details could not be refreshed.</p>}
+    {!sample && <BatchProgress api={api} instanceId={instanceId} workflowId={workflow.id}/>}
     <a className="viz-brief-link" aria-label={`Latest execution ${latest.id}: ${label(latest.status)}`}
       href={automationLink(null,{workflow:workflow.id, execution:latest.id, instance:instanceId})}>View latest run <Icon name="arrow"/></a>
-    {!sample && <BatchProgress api={api} instanceId={instanceId} workflowId={workflow.id}/>}
   </RunBrief>;
 }
 
@@ -405,17 +480,33 @@ export default function Workflows({ api, resource, workflowId, workflowName, exe
       workflowName={workflowName} onChanged={refresh} versionId={versionId} instanceId={connection?.instanceId} sample={sample}/> : <>
       {error && <Failure error={error} retry={refresh} />}
       {loading && !current && <Loading>Reading workflow inventory…</Loading>}
-      {connection && <header className="hub-desk-heading hub-start-heading">
-        <div><h1>{ready ? 'No workflows visible' : connection.state === 'unconfigured' ? 'Connect n8n' : 'n8n unavailable'}</h1>
-          <p>{ready ? 'Create a workflow or check the read permissions for this workspace.' :
-            connection.state === 'unconfigured' ? 'Use a read key from your n8n editor to open your workflow library.' :
-              <>Check the connection settings.{current.observedAt && <> Last observed <Timestamp value={current.observedAt}/>.</>}</>}</p></div>
-        <div className="hub-actions">
-          <a className="hub-button hub-button-primary" href={automationLink('setup',{source:'live'})}>Connection settings</a>
-          {ready && safeLink(connection.baseUrl) && <a className="hub-button" href={safeLink(connection.baseUrl)} target="_blank" rel="noreferrer">Open n8n <Icon name="external"/></a>}
-          <a className="hub-button hub-button-plain" href={automationLink(null,{source:'sample'})}>Explore sample run <Icon name="arrow"/></a>
-        </div>
-      </header>}
+      {connection && (sample ? <header className="hub-desk-heading">
+        <h1>No sample workflows visible</h1>
+      </header> : <div className="viz-library-home">
+        <header className="hub-desk-heading">
+          <h1>{ready ? 'No workflows visible' : 'Create an automation'}</h1>
+          <p>{ready ? 'Start a draft or check the read permissions for this workspace.'
+            : 'Build and test a new draft locally with Codex before connecting an n8n workspace.'}</p>
+          {connection.state==='unavailable' && <p>n8n is unavailable.{current.observedAt &&
+            <> Last observed <Timestamp value={current.observedAt}/>.</>}</p>}
+          <div className="hub-actions">
+            <a className="hub-button hub-button-primary" href={automationLink('authoring',{new:'1'})}>
+              <Icon name="plus"/> Create with Codex
+            </a>
+            <a className="hub-button" href={automationLink('setup',{source:'live'})}>{ready ? 'Connection settings' : 'Connect n8n'}</a>
+            <a className="hub-button hub-button-plain" href={automationLink(null,{source:'sample'})}>Explore sample run <Icon name="arrow"/></a>
+          </div>
+        </header>
+        <section aria-labelledby="creation-setup">
+          <h2 id="creation-setup">Accounts and keys</h2>
+          <dl className="hub-facts">
+            <div><dt>Draft with Codex</dt><dd>Run <code>codex login</code> in Terminal and sign in with ChatGPT. Studio uses that sign-in for local drafts. No OpenAI or n8n API key is needed for this path.</dd></div>
+            <div><dt>Read or publish in n8n</dt><dd>Create an n8n read key to load workflows and runs. Use a separate n8n publication key when you’re ready to publish.</dd></div>
+            <div><dt>Credentials used by a workflow</dt><dd>Add a service credential in n8n only when the workflow calls that service, such as OpenAI.</dd></div>
+          </dl>
+          <p className="hub-muted">Enrolled GrokBot and other CLI authors can submit drafts for review in Studio.</p>
+        </section>
+      </div>)}
     </>}
   </section>;
 }

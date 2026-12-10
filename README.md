@@ -23,9 +23,14 @@ The installer places **Automation Hub Next** in `~/Applications`. The local obse
 - **Build an automation:** choose **Add automation** and record the trigger, desired result and success criteria. [Studio](hub/studio/README.md) uses Codex and the installed n8n SDK to generate a draft. Review the diff, fixture substitutions and native execution evidence before authorizing that exact version for publication. [Authoring, repair and rollback](hub/author/CONTRACT.md).
 - **Resolve a handoff:** **Needs you** opens the exact blocked item. Inspect the receipt before retrying an uncertain action. In the [320-item rehearsal](checks/batch/evidence.json), both n8n executions succeeded while one item deliberately failed. Eight completed items survived cancellation without rerunning.
 - **Start with a recipe:** choose opportunities, research, inbox follow-up, newsletters, saved ideas or project monitoring. Fill in a Studio request or [export the runnable native workflow](docs/studio-recipes.md). Each export starts inactive, with editable inputs and rules.
+- **Create and edit with Codex or GrokBot:** open a workflow’s **Provider access** control to grant an enrolled client access. That client can inspect the workflow and submit an edit to Studio for testing and review. [Connect an authoring client](hub/author/PROVIDERS.md).
 - **Report to Grokbot:** configure the [outbound reporting bridge](docs/reporting.md) with a read-only feed and a receiver that acknowledges delivery keys. For unattended operation, see [remote workers over TLS](hub/remote/README.md).
 
 ## Give an agent an outcome
+
+In Codex, invoke the [automation-hub skill](.agents/skills/automation-hub/SKILL.md) to submit a draft and run its tests using the current session. In the app, **Create with Codex** opens the same Studio review flow. A model called by a running workflow uses its own n8n credential. [Model endpoints and verification](docs/model-endpoints.md)
+
+[Choose acceptance criteria](docs/automation-acceptance.md) for the steps your workflow actually uses. A [new automation](docs/screenshots/studio-request.png) starts with a blank brief. **Reuse brief** copies a saved request and its criteria without inheriting its destination, credentials or approval. To organize your library, tag the workflow in n8n; those tags become the Hub’s purpose filters.
 
 In **Add automation**, try: “Every weekday at 09:00 America/New_York, check my project tracker for overdue open tasks. Put their links in a review list. Don’t change the tracker.” Add a check such as “One overdue open task and one closed task produce exactly one review item, linked to the open task.” Set the source and bind its credential in n8n. Review the draft’s substitutions and timing before approving the tested revision.
 

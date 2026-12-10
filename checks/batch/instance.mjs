@@ -154,7 +154,7 @@ export async function startInstance() {
     await eventually('disposable n8n readiness', async () => {
       const response = await fetch(`${n8nOrigin}/healthz/readiness`, { signal: AbortSignal.timeout(2_000) }).catch(() => null);
       return response?.ok;
-    });
+    }, 90_000, 500);
     const actualVersion = await docker('exec', name, 'n8n', '--version');
     assert.equal(actualVersion, '2.49.8', 'The isolated n8n executable must match the pinned image');
     await n8n('/rest/owner/setup', { method: 'POST', body: {
@@ -197,6 +197,7 @@ export async function startInstance() {
       async openOperator(page) {
         await page.addInitScript(token => sessionStorage.setItem('automation-hub-session', token), uiToken);
         await page.goto(hubOrigin);
+        await page.getByRole('complementary', {name:'Automation index',exact:true}).waitFor();
       },
     };
   } catch (error) {

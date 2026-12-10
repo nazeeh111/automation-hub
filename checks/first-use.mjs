@@ -21,8 +21,13 @@ try {
   const rail=page.getByRole('complementary',{name:'Automation index'});
   await rail.waitFor();
   assert(!page.url().includes(token),'Launch credential should be consumed before use.');
+  const main=page.getByRole('main');
+  await main.getByRole('heading',{name:'Create an automation',exact:true}).waitFor();
+  await main.getByText('codex login',{exact:true}).waitFor();
+  await main.getByText(/No OpenAI or n8n API key is needed/).waitFor();
+  assert.equal(await main.locator('input[type=password]').count(),0);
   const name='Summarize the daily dispatch queue';
-  await rail.getByRole('link',{name:/New automation|Add automation/i}).click();
+  await main.getByRole('link',{name:'Create with Codex',exact:true}).click();
   await page.locator('textarea[name=request]').fill(name);
   await page.locator('textarea[name=criteria]').fill('Count the queued receipts and include the total in the report.');
    await page.getByRole('button',{name:/Record request|Save request|Create request/i}).click();
@@ -36,7 +41,7 @@ try {
   assert.equal(request.status,200);
   assert.equal((await request.json()).request,name);
   assert.deepEqual(errors,[]);
-  console.log('Passed: fresh private launch → add automation → criteria → reload → exact retained authoring request. No provider credentials used.');
+  console.log('Passed: fresh private launch → Create with Codex → criteria → reload → exact retained authoring request. No provider credentials used.');
 } finally {
   await browser?.close();await hub?.close();await rm(directory,{recursive:true,force:true});
 }
