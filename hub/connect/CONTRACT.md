@@ -30,9 +30,15 @@ supplies `{ deployment: "remote", runtime, observedAt, monthlyEstimate }`.
 recovery state. It is not an external TLS reachability or native execution
 check. `monthlyEstimate` is `{ currency, amount }` from the optional remote
 environment settings, or `null` if absent/invalid. It is not provider billing.
-The TLS worker gateway does not forward this route. The reporting instructions
-specify how to verify the separate receiver; this route does not read bridge
-secrets, state or receipts.
+The TLS worker gateway does not forward this route.
+
+`GET /api/reporting` returns UI-role-only receiver settings, delivery status
+and the local summary command. It never returns the receiver token.
+`POST /api/reporting` accepts `{action, revision}`, plus `{url, token}` for
+`save` or `{url, approved: true}` for `enable`. `disable` stops delivery
+and retains its checkpoint. Use the exact saved URL and revision to enable;
+a stale or unapproved action returns 409. The two reporting previews use
+the existing `/api/summary` and `/api/events?view=grokbot` projections.
 
 For a standalone wizard, render `<ConnectN8n api={api}
 onConnected={callback} />` from `hub/connect/ConnectN8n.jsx`. The optional

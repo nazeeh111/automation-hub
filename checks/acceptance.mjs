@@ -47,7 +47,7 @@ const groups = new Map([
   }],
   ['providers', {
     proves: 'Provider CLI editing, exact workflow grants in the UI and isolated native tests',
-    commands: [['--test', 'checks/author-provider.test.mjs']],
+    commands: [['--test', 'checks/author-provider.test.mjs', 'checks/provider-enrollment.test.mjs']],
   }],
   ['knowledge', {
     proves: 'Operator-only note retrieval, review in Settings and stale handoff rejection',
@@ -55,7 +55,7 @@ const groups = new Map([
   }],
   ['reporting', {
     proves: 'Authenticated, read-only delivery, lost acknowledgements and replay',
-    commands: [['--test', 'checks/grokbot.test.mjs', 'checks/reporter-recovery.test.mjs']],
+    commands: [['--test', 'checks/grokbot.test.mjs', 'checks/reporter-recovery.test.mjs'], ['checks/connect-ui.mjs']],
   }],
   ['remote', {
     proves: 'Remote TLS workers, held local items, reconnect and reporting in isolated containers',

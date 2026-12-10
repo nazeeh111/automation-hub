@@ -157,7 +157,7 @@ export default function Automations({api,route}) {
           view==='runs'?<RunMonitor api={scopedApi} sample={sample}/>:library && workflows.length>0 ?
           <LibraryHome inventory={inventory} active={active} attention={attention} sample={sample} workflowCount={workflows.length}/> :
            <Workflows key={`${sample}:${chosen}:${view}`} api={scopedApi} resource={inventory} workflowId={chosen} executionId={selectedExecution} versionId={route.get('version')}
-             workflowName={workflow?.name} sample={sample}/>}
+             workflowName={workflow?.name} sample={sample} openProviderAccess={route.get('providerAccess')==='1'}/>}
       </div>
     </main>
   </div>;

@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { privateRead, requestJson } from './reporting/client.mjs';
+import { conventionalAuthorDirectory } from './author/enrollment.mjs';
 import { providerIdPattern, providerRolePrefix } from './author/providers.mjs';
 
 const usage = `Usage: node hub/author-client.mjs <provider> <command> [id]
@@ -46,7 +47,7 @@ async function main([id, command, target, ...extra]) {
   if (!providerIdPattern.test(id) || !operation || extra.length ||
       (operation.id ? !/^[A-Za-z0-9_-]{1,36}$/.test(target ?? '') : target !== undefined)) throw new Error(usage);
   const tokenPath = resolve(process.env.HUB_AUTHOR_TOKEN_FILE ||
-    join(homedir(), 'Library', 'Application Support', 'Automation Hub Authors', id + '.token'));
+    join(conventionalAuthorDirectory(), id + '.token'));
   const token = (await privateRead(dirname(tokenPath), basename(tokenPath), 128)).trim();
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid author provider credential.');
   const directory = process.env.HUB_DATA_DIR || join(homedir(), 'Library', 'Application Support', 'Automation Hub Next');

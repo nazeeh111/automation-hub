@@ -6,7 +6,7 @@ The observer reads the configured n8n instance through supported interfaces. It 
 
 The local service retains bounded redacted observations and timestamps, UI preferences, operation receipts and an append-only replay feed in private SQLite databases. If n8n disconnects, cached evidence is labeled with its original observation time and controls are withheld. A missing or partial response is not evidence that a run was canceled. Upcoming times are projections from supported static triggers; n8n remains the scheduler.
 
-The native window verifies a fresh HMAC challenge before opening the loopback service. The UI, reporting client and scoped worker runtime have separate credentials; the provider keys stay server-side. `~/Library/Application Support/Automation Hub Next` is independent of the previous installation. A per-user LaunchAgent owns the observer, not the window.
+The native window verifies a fresh HMAC challenge before opening the loopback service. The UI, enrolled authors, reporting client and scoped worker runtime each have their own credentials. The Hub keeps the n8n connection keys on the service host. `~/Library/Application Support/Automation Hub Next` is independent of the previous installation. A per-user LaunchAgent owns the observer, not the window.
 
 **Studio is a secondary workspace**, separate from viewing n8n data. The private authoring service records a request, acceptance criteria, revision, diff, isolated native execution evidence and specific publication authority. Codex does not receive the publication key. A changed baseline or ambiguous write requires reconciliation. Repair requests preserve the previous record. See the [authoring contract](../hub/author/CONTRACT.md).
 

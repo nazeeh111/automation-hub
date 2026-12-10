@@ -2,15 +2,17 @@ import {lstat,mkdir} from 'node:fs/promises';
 import {basename,dirname,isAbsolute,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
+import {setTimeout as delay} from 'node:timers/promises';
 import {parseEnv} from 'node:util';
-import {privateRead,readReport,requestJson} from './client.mjs';
+import {privateRead,readReport,requestJson,unavailable} from './client.mjs';
 import {grokbotView} from './projection.mjs';
+import {acquireReportingLease,readManagedReporting} from './ownership.mjs';
 
 const pageSize = 100;
 const referencePattern = /^[a-f0-9]{64}$/;
 const feedPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-function outbound(env) {
+export function outbound(env) {
   let url;
   try { url = new URL(env.GROKBOT_OUTBOUND_URL); } catch { throw new Error('Set GROKBOT_OUTBOUND_URL.'); }
   if (!(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) ||
@@ -41,11 +43,12 @@ async function pageFor(directory, checkpoint) {
   return page;
 }
 
-async function deliver(destination, feed, event) {
+async function deliver(destination, feed, event, signal) {
+  signal?.throwIfAborted();
   const {cursor, reference, at, source, status, kind, subject, evidence, context} = event;
   const key = `${feed}:${reference}`;
   const receipt = await requestJson(destination.url, {
-    method:'POST',
+    method:'POST', signal,
     headers:{
       Authorization:`Bearer ${destination.token}`,
       'Content-Type':'application/json',
@@ -59,7 +62,7 @@ async function deliver(destination, feed, event) {
     throw new Error('Grokbot receiver did not acknowledge the delivery key. Reconcile the receiver before resuming.');
 }
 
-async function forwardPage(db, directory, destination) {
+async function forwardPage(db, directory, destination, start, signal) {
   // Serialize competing local consumers and keep the last acknowledged page
   // intact if a request fails, the service restarts, or the process is killed.
   db.exec('BEGIN IMMEDIATE');
@@ -67,48 +70,75 @@ async function forwardPage(db, directory, destination) {
     const checkpoint = db.prepare('SELECT destination,feed,cursor,anchor FROM checkpoint WHERE id=1').get();
     if (checkpoint && checkpoint.destination !== destination.url)
       throw new Error('This Grokbot checkpoint belongs to another receiver.');
-    const page = await pageFor(directory,checkpoint);
+    const page = await pageFor(directory,checkpoint ?? start);
+    signal?.throwIfAborted();
     if (!checkpoint) {
       // Bind this state to the source and receiver before any external action.
-      db.prepare('INSERT INTO checkpoint VALUES (1,?,?,0,NULL)').run(destination.url,page.feed);
+      db.prepare('INSERT INTO checkpoint VALUES (1,?,?,?,?)').run(destination.url,page.feed,
+        start?.cursor ?? 0,start?.anchor ?? null);
     } else if (page.events.length) {
-      for (const event of page.events) await deliver(destination,page.feed,event);
+      for (const event of page.events) await deliver(destination,page.feed,event,signal);
       db.prepare('UPDATE checkpoint SET cursor=?, anchor=? WHERE id=1').run(page.nextCursor,page.nextAnchor);
     }
     db.exec('COMMIT');
-    return checkpoint ? page.more : page.events.length > 0;
+    return {more:checkpoint ? page.more : page.events.length > 0,
+      cursor:checkpoint ? page.nextCursor : start?.cursor ?? 0};
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;
   }
 }
 
-export async function runGrokbot({env=process.env,watch=false,log=console.error}={}) {
+export async function runGrokbot({env=process.env,watch=false,log=console.error,
+  managed=false,start,signal,onCheckpoint}={}) {
   const directory = env.HUB_DATA_DIR;
   const state = env.GROKBOT_STATE_DIR;
   if (!directory || !state || !isAbsolute(directory) || !isAbsolute(state) || resolve(directory) === resolve(state))
     throw new Error('Set separate absolute HUB_DATA_DIR and GROKBOT_STATE_DIR paths.');
   const destination = outbound(env);
-  await mkdir(state,{recursive:true,mode:0o700});
-  const metadata = await lstat(state);
-  if (!metadata.isDirectory() || metadata.uid !== process.getuid() || (metadata.mode & 0o077))
-    throw new Error('GROKBOT_STATE_DIR must be an owner-only directory.');
-  const db = new DatabaseSync(join(state,'grokbot.sqlite'));
+  let release;
+  do {
+    try {
+      const owner = await lstat(directory);
+      if (!owner.isDirectory() || owner.uid !== process.getuid() || (owner.mode & 0o077))
+        throw new Error('HUB_DATA_DIR must be an owner-only directory.');
+      release = acquireReportingLease(directory);
+      if (!release) throw unavailable('Another reporting bridge is running for this Hub.');
+    } catch (error) {
+      if (error.code === 'ENOENT') error = unavailable('The local Hub endpoint is unavailable.');
+      if (!watch || !error.retryable) throw error;
+      log(error.message);
+      await delay(5000,undefined,{signal});
+    }
+  } while (!release);
+  let db;
   try {
+    if (!managed && (await readManagedReporting(directory))?.enabled)
+      throw new Error('Delivery is enabled in the Hub. Disable it before starting a separate bridge.');
+    await mkdir(state,{recursive:true,mode:0o700});
+    const metadata = await lstat(state);
+    if (!metadata.isDirectory() || metadata.uid !== process.getuid() || (metadata.mode & 0o077))
+      throw new Error('GROKBOT_STATE_DIR must be an owner-only directory.');
+    db = new DatabaseSync(join(state,'grokbot.sqlite'));
     db.exec(`CREATE TABLE IF NOT EXISTS checkpoint (
       id INTEGER PRIMARY KEY CHECK (id=1), destination TEXT NOT NULL,
       feed TEXT NOT NULL, cursor INTEGER NOT NULL, anchor TEXT
     )`);
     do {
       try {
-        while (await forwardPage(db,directory,destination)) { /* Drain until caught up. */ }
+        let page;
+        do {
+          signal?.throwIfAborted();
+          page = await forwardPage(db,directory,destination,start,signal);
+          onCheckpoint?.(page.cursor);
+        } while (page.more);
       } catch (error) {
         if (!watch || !error.retryable) throw error;
         log(error.message);
       }
-      if (watch) await new Promise(resolve=>setTimeout(resolve,5000));
+      if (watch) await delay(5000,undefined,{signal});
     } while (watch);
-  } finally { db.close(); }
+  } finally { db?.close(); release(); }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

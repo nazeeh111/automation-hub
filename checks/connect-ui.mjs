@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { createDeploymentRoute, localDeploymentRoute } from '../hub/connect/deployment.mjs';
 import { startHub } from '../hub/service.mjs';
+import { verifyReporting } from './reporting-browser.mjs';
 
 async function openWorkspace(browser, origin, token) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 820 } });
@@ -227,8 +228,7 @@ async function verifyWizard() {
     await deployment.getByText('USD 12.50 / month', { exact: true }).waitFor();
     await deployment.getByText(/no billing data from a provider/).waitFor();
     const reporting = page.getByRole('region', { name: 'Reporting bridge' });
-    await reporting.getByText(/does not observe bridge process or delivery status/).waitFor();
-    await reporting.getByText('Set up or verify the reporting handoff', { exact: true }).click();
+    await reporting.getByText('Separate reporting process', { exact: true }).click();
     await reporting.getByText('systemctl is-active automation-hub-grokbot', { exact: true }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'remote settings fit a 320px viewport');
     console.log('Built visualizer: connection onboarding, diagnostics, recovery, and remote estimate and reporting handoff at 320px passed.');
@@ -239,4 +239,7 @@ async function verifyWizard() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await verifyWizard();
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  await verifyWizard();
+  await verifyReporting();
+}
