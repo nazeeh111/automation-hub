@@ -449,7 +449,8 @@ async function browserAction(db, folder, workers, action, runId, itemId, body, v
   const reconciling = item.status === 'needs_reconciliation';
   const current = exactRevision(item, body.revision);
   if (request?.id !== body.requestId || !request?.browserSession
-      || worker?.kind !== 'browser-session' || worker.version !== item.worker_version) {
+      || worker?.kind !== 'browser-session' || worker.version !== item.worker_version
+      || (reconciling && request.browserSession.receiptFromResponse)) {
     throw conflict('The exact local browser checkpoint is no longer active.');
   }
   if (!current && !reconciling && action === 'browser-resume'
@@ -741,12 +742,15 @@ export async function workerRoute({ method, path, body, directory, query, emit, 
   const currentWorker = id => readPolicy(directory, { remote }).workers?.[id];
   const { db, folder } = openLedger(directory, policy.fixtures);
   const held = item => remote && (workers[item.worker]?.placement === 'local-only' || Boolean(transferFor(db, item)));
-  const viewItem = item => ({
-    ...placementView(item, held),
-    ...(!remote && item.status === 'needs_reconciliation' && isTransfer(item) ? { transferHold: true } : {}),
-    ...(!remote && role === 'ui' && item.status === 'needs_reconciliation' && decode(item.request)?.browserSession
-      ? { browserSession: true } : {}),
-  });
+  const viewItem = item => {
+    const reconciling = !remote && item.status === 'needs_reconciliation';
+    const browser = reconciling && role === 'ui' ? decode(item.request)?.browserSession : null;
+    return {
+      ...placementView(item, held),
+      ...(reconciling && isTransfer(item) ? { transferHold: true } : {}),
+      ...(browser && !browser.receiptFromResponse ? { browserSession: true } : {}),
+    };
+  };
   try {
     recoverClaims(db);
     if (localIdentity) return { id: db.prepare("SELECT value FROM metadata WHERE key = 'outbox_id'").get().value };
@@ -804,7 +808,7 @@ export async function workerRoute({ method, path, body, directory, query, emit, 
     const item = getItem(db, runId, itemId);
     if (!handoff) return { item: viewItem(item) };
     const { id, kind, prompt, screen, browserSession } = decode(item.request) ?? {};
-    const reconciliation = !remote && browserSession && item.status === 'needs_reconciliation';
+    const reconciliation = !remote && browserSession && !browserSession.receiptFromResponse && item.status === 'needs_reconciliation';
     if (item.status !== 'waiting_input' && !reconciliation) throw conflict('This item is not waiting for human input.');
     return {
       runId, itemId, revision: item.revision,

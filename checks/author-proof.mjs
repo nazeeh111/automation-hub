@@ -51,7 +51,8 @@ async function bootstrap() {
   assert.equal(bind.HostIp, '127.0.0.1');
   const origin = `http://127.0.0.1:${bind.HostPort}`;
   let ready;
-  for (let attempt = 0; attempt < 40 && !ready; attempt++) {
+  const readinessDeadline = performance.now() + 90_000;
+  while (!ready && performance.now() < readinessDeadline) {
     ready = await fetch(`${origin}/healthz/readiness`, { signal: AbortSignal.timeout(1_000) })
       .then(response => response.ok, () => false);
     if (!ready) await delay(500);

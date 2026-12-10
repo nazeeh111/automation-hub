@@ -12,6 +12,7 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     private var web: WKWebView?
     private var origin: URL?
     private var connection: Task<Void, Never>?
+    private var workspaceReadiness: Task<Void, Never>?
     private var loadTimeout: Task<Void, Never>?
     private var workspaceNavigation: WKNavigation?
 
@@ -94,7 +95,7 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
 
     private func fill(_ view: NSView, in parent: NSView) {
         view.translatesAutoresizingMaskIntoConstraints = false
-        parent.addSubview(view, positioned: .below, relativeTo: nil)
+        parent.addSubview(view)
         NSLayoutConstraint.activate([
             view.leadingAnchor.constraint(equalTo: parent.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
@@ -177,19 +178,59 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         view.navigationDelegate = self
         view.uiDelegate = self
         web = view
+        // Give WebKit its actual viewport immediately while the native panel remains visible.
+        view.alphaValue = 0
         fill(view, in: content)
+        content.layoutSubtreeIfNeeded()
         status.stringValue = "Opening the workspace…"
         workspaceNavigation = view.load(URLRequest(url: endpoint.workspace, cachePolicy: .reloadIgnoringLocalCacheData))
-        loadTimeout = Task {
-            try? await Task.sleep(for: .seconds(15))
-            if !Task.isCancelled {
-                showFailure("The workspace didn’t load. Check the local service, then retry.")
+        workspaceReadiness = Task { [weak self, weak view] in
+            guard let self, let view else { return }
+            while !Task.isCancelled, self.web === view {
+                if !view.isLoading, let url = view.url, self.isWorkspace(url),
+                   view.bounds.width > 0, view.bounds.height > 0,
+                   (try? await view.evaluateJavaScript(Self.renderedWorkspace)) as? Bool == true {
+                    guard !Task.isCancelled, self.web === view else { return }
+                    self.workspaceNavigation = nil
+                    self.loadTimeout?.cancel()
+                    self.loadTimeout = nil
+                    view.alphaValue = 1
+                    self.connectionPanel.isHidden = true
+                    self.window.makeFirstResponder(view)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(150))
             }
+        }
+        loadTimeout = Task { [weak self, weak view] in
+            try? await Task.sleep(for: .seconds(15))
+            guard !Task.isCancelled, let self, let view, self.web === view else { return }
+            self.showFailure("The workspace didn’t render. Check the local service, then retry.")
         }
     }
 
+    private static let renderedWorkspace = """
+        (() => {
+          if (document.readyState === 'loading' || location.hash.startsWith('#session=')) return false;
+          const workspace = document.querySelector('#root > .hub-book');
+          if (!workspace) return false;
+          return [...workspace.querySelectorAll('.hub-index, #hub-main')].some(pane => {
+            const box = pane.getBoundingClientRect();
+            const style = getComputedStyle(pane);
+            return box.width > 0 && box.height > 0 && style.display !== 'none' &&
+              style.visibility === 'visible' && pane.contains(document.elementFromPoint(
+                Math.min(innerWidth - 1, box.left + box.width / 2),
+                Math.min(innerHeight - 1, box.top + box.height / 2)
+              ));
+          });
+        })()
+        """
+
     private func disconnectWeb() {
+        workspaceReadiness?.cancel()
+        workspaceReadiness = nil
         loadTimeout?.cancel()
+        loadTimeout = nil
         workspaceNavigation = nil
         origin = nil
         web?.navigationDelegate = nil
@@ -230,7 +271,7 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let url = action.request.url else { decisionHandler(.cancel); return }
+        guard webView === web, let url = action.request.url else { decisionHandler(.cancel); return }
         if isWorkspace(url) && action.targetFrame?.isMainFrame == true {
             decisionHandler(.allow)
             return
@@ -241,7 +282,7 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        guard response.isForMainFrame, let url = response.response.url, isWorkspace(url),
+        guard webView === web, response.isForMainFrame, let url = response.response.url, isWorkspace(url),
               let http = response.response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             decisionHandler(.cancel)
             return
@@ -249,16 +290,8 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         decisionHandler(.allow)
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard let navigation, navigation === workspaceNavigation else { return }
-        workspaceNavigation = nil
-        loadTimeout?.cancel()
-        connectionPanel.isHidden = true
-        window.makeFirstResponder(webView)
-    }
-
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if let navigation, navigation === workspaceNavigation {
+        if webView === web, let navigation, navigation === workspaceNavigation {
             showFailure("The workspace didn’t load. Check the local service, then retry.")
         }
     }
@@ -275,7 +308,7 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        openExternalLink(navigationAction)
+        if webView === web { openExternalLink(navigationAction) }
         return nil
     }
 }

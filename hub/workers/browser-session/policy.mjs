@@ -20,6 +20,17 @@ function fields(value, required, optional = []) {
   }
 }
 
+function receiptMapping(value) {
+  fields(value, ['id', 'sha256'], ['account']);
+  for (const path of Object.values(value)) {
+    if (!Array.isArray(path) || path.length < 1 || path.length > 8 || !path.every(segment =>
+      typeof segment === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(segment) &&
+      !['__proto__', 'constructor', 'prototype'].includes(segment))) {
+      throw new Error('Invalid browser response receipt mapping');
+    }
+  }
+}
+
 export function browserSessionPolicy(value, hosts) {
   fields(value, ['origin', 'account', 'login', 'ready', 'accountElement', 'operation'],
     ['mfa', 'loopback', 'scriptRoutes', 'approval']);
@@ -42,11 +53,15 @@ export function browserSessionPolicy(value, hosts) {
   }
   const paths = [login, ...(mfa === undefined ? [] : [mfa]), ready, ...scriptRoutes];
   if (type === 'upload') {
-    fields(operation, ['type', 'filename', 'sha256', 'page', 'post', 'receipt', 'fileElement', 'keyElement', 'submitElement'],
+    const direct = Object.hasOwn(operation, 'responseReceipt');
+    const receiptFields = direct ? ['responseReceipt'] : ['receipt', 'keyElement'];
+    fields(operation, ['type', 'filename', 'sha256', 'page', 'post', 'fileElement', 'submitElement', ...receiptFields],
       ['hiddenElements']);
-    paths.push(operation.page, operation.post, operation.receipt);
+    paths.push(operation.page, operation.post);
+    if (direct) receiptMapping(operation.responseReceipt);
+    else paths.push(operation.receipt);
     if (typeof operation.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(operation.sha256)
-        || ![operation.fileElement, operation.keyElement, operation.submitElement]
+        || ![operation.fileElement, operation.submitElement, ...(!direct ? [operation.keyElement] : [])]
           .every(id => typeof id === 'string' && elementPattern.test(id))) throw new Error('Invalid upload scope');
     if (operation.hiddenElements !== undefined && (!Array.isArray(operation.hiddenElements)
         || operation.hiddenElements.length > 6 || !operation.hiddenElements.every(id => typeof id === 'string' && elementPattern.test(id))

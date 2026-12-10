@@ -294,6 +294,61 @@ function Snapshot({ api, id, item, type, close, onChanged, workflowName,history,
   </div>;
 }
 
+function ProviderAccess({ api, workflowId, instanceId, versionId }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(null);
+  const [message, setMessage] = useState('');
+  const route = '/api/author/provider-grants';
+  const selection = { workflowId, instanceId, versionId };
+  const { data, loading, error, refresh } = useResource(api, open ? `${route}?${new URLSearchParams(selection)}` : null);
+  const state = saved ?? data;
+
+  async function change(provider, granted) {
+    if (!state || busy) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const next = await api(route, { method: 'POST', body: {
+        ...selection, providerId: provider.id, granted, expectedRevision: state.revision,
+      } });
+      setSaved(next);
+      setMessage(granted ? `Granted ${provider.id} access to this version.` : `Revoked ${provider.id} access.`);
+    } catch (failure) {
+      setSaved(null);
+      setMessage(failure.message);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <details className="viz-disclosure" onToggle={event => {
+    setOpen(event.currentTarget.open);
+    if (!event.currentTarget.open) { setSaved(null); setMessage(''); }
+  }}>
+    <summary>Provider access</summary>
+    {open && <div className="hub-detail-stack">
+      <p>Enrolled providers can inspect this version and propose a revision for Studio review.</p>
+      {loading && !state && <Loading>Checking provider access…</Loading>}
+      {error && <Failure error={error} retry={refresh} />}
+      {state?.providers.length === 0 && <p>No author providers are enrolled.</p>}
+      {state?.providers.length > 0 && <ul className="hub-compact-rows">
+        {state.providers.map(provider => <li key={provider.id}>
+          <strong>{provider.id}</strong>
+          {provider.current && <span>Current version</span>}
+          {provider.granted && !provider.current && <span>Needs a grant for this version</span>}
+          {!provider.current && <button type="button" className="hub-button" disabled={busy || Boolean(error)}
+            onClick={() => change(provider, true)}>Grant {provider.id}</button>}
+          {provider.granted && <button type="button" className="hub-button" disabled={busy || Boolean(error)}
+            onClick={() => change(provider, false)}>Revoke {provider.id}</button>}
+        </li>)}
+      </ul>}
+      {message && <p className="hub-notice" role="status">{message}</p>}
+    </div>}
+  </details>;
+}
+
 function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChanged, instanceId,sample }) {
   const route = workflowRoute(id);
   const { data, loading, error, refresh } = useResource(api, route, sample ? 0 : 5_000);
@@ -361,6 +416,10 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
       <section className="hub-evidence hub-graph-section"><div className="viz-snapshot-bar"><h2>Current graph</h2>
         <SnapshotSelector workflowId={id} history={data} value="current"/></div><WorkflowGraph graph={data.graph} versionId={workflow.versionId} snapshotLabel="Current"
           schedules={data.schedules?.versionId===workflow.versionId ? data.schedules : null}/></section>
+      {!sample && instanceId && workflow.versionId && data.observationState === 'observed' &&
+        data.observations?.graph?.observationState !== 'offline' &&
+        <ProviderAccess key={`${instanceId}:${id}:${workflow.versionId}`} api={api} workflowId={id}
+          instanceId={instanceId} versionId={workflow.versionId} />}
       <details className="viz-disclosure"><summary>Triggers &amp; schedule</summary>
         {hasDraft && <p className="hub-muted">Schedule from the published version.</p>}<Schedules schedules={data.schedules} /></details>
       <section className="hub-evidence">

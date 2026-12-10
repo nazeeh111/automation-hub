@@ -2,7 +2,7 @@ import { link, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { canonicalPath, inside, readOwnerFile, readProject, stale, writerStates } from './vault.mjs';
+import { canonicalPath, inside, readOwnerFile, readProject, stale } from './vault.mjs';
 
 const credential = /(?:sk-(?:proj-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/;
 
@@ -21,7 +21,6 @@ function validDate(date) {
 export async function prepareHandoff(directory, id, inputPath, outputPath) {
   const snapshot = await readProject(directory, id);
   const { grant } = snapshot;
-  if (!writerStates.has(snapshot.state)) throw new Error('The installed Stack+ writer does not accept this owning note state. Keep the sourced decision in the project until the writer can accept it.');
   const root = grant.evidenceRoot;
   await checkedProjectPath(root, inputPath);
   await checkedProjectPath(root, outputPath, false);

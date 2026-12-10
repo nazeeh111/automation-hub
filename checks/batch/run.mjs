@@ -52,7 +52,9 @@ async function proof() {
     assert.equal(trigger.parameters.path, triggerPath);
     assert.ok(trigger.webhookId, 'The active trigger retains its registered path');
 
-    const executions = () => n8n(`/api/v1/executions?workflowId=${workflow.id}`);
+    const executions = status => n8n(`/api/v1/executions?${new URLSearchParams({
+      workflowId: workflow.id, ...(status ? { status } : {}),
+    })}`);
     const execution = id => n8n(`/api/v1/executions/${id}?includeData=true`);
     const runData = detail => detail.data.resultData.runData;
     const output = (detail, name, index = 0) =>
@@ -84,8 +86,10 @@ async function proof() {
           return false;
         }
       }, 5_000);
+      const unseen = row => !known.includes(row.id);
+      // The default list omits running executions. Check it second in case the run has already left that state.
       const row = await eventually(`${phase}: n8n admitted webhook execution`, async () =>
-        (await executions()).data.find(row => !known.includes(row.id)));
+        (await executions('running')).data.find(unseen) ?? (await executions()).data.find(unseen));
       return row.id;
     }
     const post = (route, body, role = 'ui', status = 200) => worker(route, { method: 'POST', body, role, status });

@@ -6,7 +6,8 @@ import { boundNativeRevision, credentialPlan, sourceCredentials,
   unboundNativeRevision, verifyCredentialBindings, withoutCredentials } from './credentials.mjs';
 import { fixtureUrlQuery, httpRequestEvidenceVersion } from '../studio/http.mjs';
 import { projectStudioSource } from '../studio/source-context.mjs';
-import { providerDetail, requireProviderFields, workflowIdPattern } from './providers.mjs';
+import { enrolledProviders, providerDetail, providerIdPattern, requireProviderFields,
+  updateWorkflowGrant, workflowGrants, workflowIdPattern } from './providers.mjs';
 import { hasInvocationSensitiveChecks, needsInvocationRetest } from '../studio/invocations.mjs';
 import { cutoverOriginal, inactive, matchesOriginal, pauseOriginal, readOriginal, restoreOriginal } from './cutover.mjs';
 import { authorConfig, isolatedN8n } from './n8n.mjs';
@@ -165,7 +166,7 @@ async function detailWithPublicationLink(record, config, nativeFor) {
   return { ...result, publication: { ...result.publication, instanceId } };
 }
 
-async function library(store, query, provider) {
+async function library(store, query, currentProvider) {
   const limitText = query.get('limit') ?? '30';
   const limit = Number(limitText);
   const search = (query.get('q') ?? '').trim().toLowerCase();
@@ -183,8 +184,14 @@ async function library(store, query, provider) {
         !uuid.test(cursor[1]) || cursor[2] !== search) throw new Error();
     } catch { fail(400, 'invalid_library_cursor', 'Use the cursor from the same library search.'); }
   }
-  const matching = (await store.list()).filter(record => {
-    if (provider && record.provider !== provider.id) return false;
+  let visible = await store.list();
+  if (currentProvider) {
+    const provider = await currentProvider();
+    const records = new Map(visible.map(record => [record.id, record]));
+    const roots = await Promise.all(visible.map(record => providerRequestRoot(record, id => records.get(id))));
+    visible = visible.filter((_, index) => providerRequestGrant(provider, roots[index]));
+  }
+  const matching = visible.filter(record => {
     if (cursor && (record.createdAt > cursor[0] || (record.createdAt === cursor[0] && record.id >= cursor[1]))) return false;
     const title = record.draft?.workflow.name ?? '';
     return !search || title.toLowerCase().includes(search) || record.request.toLowerCase().includes(search);
@@ -957,15 +964,68 @@ async function authorContext(directory, emit) {
     lock: (id, operation) => serial(join(root, id), operation) };
 }
 
-function providerRequest(record, provider) {
-  if (record?.provider !== provider.id) fail(404, 'request_not_found', 'Authoring request was not found.');
-  return record;
+function providerGrant(provider, workflowId, native, versionId) {
+  const binding = Object.hasOwn(provider.bindings, workflowId) ? provider.bindings[workflowId] : null;
+  return workflowIdPattern.test(workflowId) && provider.workflows.has(workflowId) && Boolean(binding) &&
+    (!native || binding.instance === native.identity) && (versionId === undefined || binding.versionId === versionId);
 }
 
-function providerWorkflow(provider, workflowId) {
-  if (!workflowIdPattern.test(workflowId) || !provider.workflows.has(workflowId)) {
-    fail(404, 'workflow_not_granted', 'Workflow was not found in this provider’s grants.');
+function providerWorkflow(provider, workflowId, native, versionId) {
+  if (!providerGrant(provider, workflowId, native, versionId)) {
+    fail(404, 'workflow_not_granted', 'Workflow version was not found in this provider’s grants.');
   }
+}
+
+async function providerRequestRoot(record, findRequest) {
+  const owner = record?.provider;
+  if (!owner) return null;
+  const visited = new Set();
+  while (record?.provider === owner && !visited.has(record.id)) {
+    if (!record.parentId) return record;
+    if (!uuid.test(record.parentId)) return null;
+    visited.add(record.id);
+    record = await findRequest(record.parentId);
+  }
+  return null;
+}
+
+function providerRequestGrant(provider, root) {
+  return root?.provider === provider.id && (!root.workflowId || (typeof root.providerSource?.versionId === 'string' &&
+    providerGrant(provider, root.workflowId, { identity: root.instance }, root.providerSource.versionId)));
+}
+
+async function providerGrantRoute({ method, body, query, directory }, nativeFor) {
+  if (!['GET', 'POST'].includes(method)) fail(405, 'method_not_allowed', 'Use GET or POST for provider access.');
+  const fields = ['workflowId', 'instanceId', 'versionId'];
+  const values = method === 'GET' ? Object.fromEntries(query) : body;
+  requireProviderFields(values, method === 'GET' ? fields : [...fields, 'providerId', 'granted', 'expectedRevision']);
+  const { workflowId, instanceId, versionId, providerId, granted, expectedRevision } = values;
+  if (typeof workflowId !== 'string' || !workflowIdPattern.test(workflowId) ||
+      typeof instanceId !== 'string' || !/^n8n-[a-f0-9]{24}$/.test(instanceId) ||
+      typeof versionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(versionId)) {
+    fail(400, 'invalid_provider_request', 'Select an observed current workflow version.');
+  }
+  const attest = async () => {
+    const config = authorConfig();
+    if (publicationObserver(config)?.instanceId !== instanceId) {
+      conflict('The selected workflow is outside the verified Studio engine.');
+    }
+    const native = await nativeFor({}, config);
+    const target = await native.get(workflowId);
+    if (target?.id !== workflowId || providerVersion(target) !== versionId) {
+      conflict('The current native version changed. Refresh and review the workflow.');
+    }
+    return { instance: native.identity, versionId };
+  };
+  if (method === 'GET') {
+    const { instance } = await attest();
+    return workflowGrants(await enrolledProviders(directory), workflowId, instance, versionId);
+  }
+  if (typeof providerId !== 'string' || !providerIdPattern.test(providerId) ||
+      typeof granted !== 'boolean' || typeof expectedRevision !== 'string' || !/^[a-f0-9]{64}$/.test(expectedRevision)) {
+    fail(400, 'invalid_provider_request', 'Choose an enrolled provider and review current access.');
+  }
+  return updateWorkflowGrant(directory, { workflowId, providerId, granted, expectedRevision, attest });
 }
 
 const providerVersion = target => {
@@ -975,17 +1035,27 @@ const providerVersion = target => {
   return target.versionId;
 };
 
-async function providerRoute({ method, path, body, directory, query, emit, provider },
+async function providerRoute({ method, path, body, directory, query, emit, provider: currentProvider },
   { runner, loadStudio, nativeFor, draftNative, testNative }) {
+  const provider = await currentProvider();
+  const checkGrant = async (workflowId, native, versionId) =>
+    providerWorkflow(await currentProvider(), workflowId, native, versionId);
   const context = await authorContext(directory, emit);
   const { root, store, lock } = context;
   const suffix = path.slice(collection.length);
   const reply = record => providerDetail(detail(record));
+  const verifyAccess = async record => {
+    const source = await providerRequestRoot(record, store.find);
+    if (!providerRequestGrant(await currentProvider(), source)) {
+      fail(404, 'request_not_found', 'Authoring request was not found.');
+    }
+    return record;
+  };
 
   if (method === 'GET' && !suffix) {
     const view = query.get('view') ?? 'library';
-    if (view === 'grants') return { provider: provider.id, workflowIds: [...provider.workflows] };
-    if (view === 'library') return library(store, query, provider);
+    if (view === 'grants') return { provider: provider.id, workflowIds: [...provider.workflows].filter(id => providerGrant(provider, id)) };
+    if (view === 'library') return library(store, query, currentProvider);
     fail(400, 'invalid_author_view', 'Use the provider library or grants view.');
   }
 
@@ -994,10 +1064,13 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
     const workflowId = workflow[1];
     providerWorkflow(provider, workflowId);
     const native = await nativeFor({});
+    await checkGrant(workflowId, native);
     const target = await native.get(workflowId);
+    if (target?.id !== workflowId) conflict('The verified engine did not return the requested workflow.');
     const versionId = providerVersion(target);
     const studio = await (await loadStudio()).studioCapabilities();
     const source = projectStudioSource(target, null, studio.nodeTypes ?? []);
+    await checkGrant(workflowId, native, versionId);
     return { workflowId, versionId, active: target.active === true, source: source.currentWorkflow };
   }
 
@@ -1017,7 +1090,7 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
     return lock(record.id, async () => {
       const current = await store.find(record.id);
       if (current) {
-        providerRequest(current, provider);
+        await verifyAccess(current);
         if (!same([current.request, current.criteria, current.workflowId, current.providerSource?.versionId],
           [record.request, record.criteria, record.workflowId, body.nativeVersionId])) {
           fail(409, 'request_id_conflict', 'This request ID already belongs to different authoring requirements.');
@@ -1026,9 +1099,12 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
       }
       if (record.workflowId) {
         const native = await nativeFor(record);
+        await checkGrant(record.workflowId, native);
         const target = await native.get(record.workflowId);
+        if (target?.id !== record.workflowId) conflict('The verified engine did not return the requested workflow.');
         const versionId = providerVersion(target);
         revision(body.nativeVersionId, versionId);
+        await checkGrant(record.workflowId, native, versionId);
         record.instance = native.identity;
         record.providerSource = { instance: native.identity, versionId, revision: nativeRevision(target) };
       }
@@ -1042,39 +1118,43 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
       (method === 'POST' && ['draft', 'test', 'monitor', 'repair'].includes(action)))) {
     fail(403, 'provider_action_forbidden', 'This operation is outside the author provider role.');
   }
-  if (method === 'GET') return reply(providerRequest(await store.get(id), provider));
+  if (method === 'GET') return reply(await verifyAccess(await store.get(id)));
 
   await runner.open(root, context);
   return lock(id, async () => {
-    const record = providerRequest(await store.get(id), provider);
+    const record = await verifyAccess(await store.get(id));
     if (record.pending || activeOperation(currentOperation(record))) conflict('Resolve the active operation first.');
     if (action === 'monitor' || action === 'repair') {
       requireProviderFields(body, action === 'monitor' ? ['revision'] : ['revision', 'id', 'request', 'criteria']);
       revision(body.revision, record.publication?.revision);
       const native = await nativeFor(record);
-      if (action === 'monitor') return reply(await monitor(record, native, store));
+      if (action === 'monitor') {
+        const monitored = await monitor(record, native, store);
+        return reply(await verifyAccess(monitored));
+      }
       checkId(body.id, 'Repair request ID');
       const child = requestRecord({ ...body, workflowId: record.publication.workflowId }, record.id);
       if (child.id === id) conflict('Use a new request ID for the repair.');
       child.provider = provider.id;
-      const existingChild = current => {
+      const existingChild = async current => {
         if (current) {
-          providerRequest(current, provider);
+          await verifyAccess(current);
           if (!same([current.parentId, current.request, current.criteria], [id, child.request, child.criteria])) {
             fail(409, 'request_id_conflict', 'This request ID already belongs to different authoring requirements.');
           }
           return reply(current);
         }
       };
-      const existing = existingChild(await store.find(child.id));
+      const existing = await existingChild(await store.find(child.id));
       if (existing) return existing;
       return lock(child.id, async () => {
-        const raced = existingChild(await store.find(child.id));
+        const raced = await existingChild(await store.find(child.id));
         if (raced) return raced;
         if (record.rollback) conflict('The publication was rolled back. Inspect the intended workflow.');
         const target = await native.get(child.workflowId);
         child.instance = native.identity;
         child.providerSource = { instance: native.identity, versionId: providerVersion(target), revision: nativeRevision(target) };
+        await verifyAccess(child);
         await store.save(child);
         return reply(child);
       });
@@ -1082,8 +1162,8 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
     if (record.credentialStage || record.publication || record.rollback) {
       conflict('Create a separate repair or revision request for a staged or published workflow.');
     }
-    if (record.workflowId && !record.parentId) providerWorkflow(provider, record.workflowId);
     return runner.diagnostic(async () => {
+      await verifyAccess(record);
       const studio = await loadStudio();
       if (action === 'draft') {
         requireProviderFields(body, ['expectedRevision', 'candidate']);
@@ -1103,6 +1183,7 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
         await store.save(record);
         await test(record, body, native, studio);
       }
+      await verifyAccess(record);
       await store.save(record);
       return reply(record);
     });
@@ -1112,11 +1193,15 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
 async function route({ method, path, body, directory, query = new URLSearchParams(), emit, role, provider },
   { runner, loadStudio, nativeFor, draftNative, testNative, bindTarget, localDraft }) {
   if (path !== collection && !path.startsWith(`${collection}/`)) return undefined;
-  if (provider && role === `provider:${provider.id}`) {
+  if (provider && role?.startsWith('provider:')) {
     return providerRoute({ method, path, body, directory, query, emit, provider },
       { runner, loadStudio, nativeFor, draftNative, testNative });
   }
   if (role && role !== 'ui') fail(403, 'authoring_forbidden', 'Authoring requires a private Hub session.');
+  if (path === `${collection}/provider-grants`) {
+    if (role !== 'ui') fail(403, 'authoring_forbidden', 'Provider access requires the operator UI role.');
+    return providerGrantRoute({ method, body, query, directory }, nativeFor);
+  }
   const suffix = path.slice(collection.length);
   const match = /^\/([^/]+)(?:\/([^/]+))?$/.exec(suffix);
   const [, id, action] = match ?? [];

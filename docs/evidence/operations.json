@@ -8,10 +8,10 @@
       "result": "Restored authenticated Hub state; checked deployment roles and scoped reporter replay after loss of acknowledgement and restart."
     },
     {
-      "command": "node --test checks/backup-n8n.test.mjs",
-      "passed": 3,
-      "result": "Restored layer and mounted-home snapshots, decrypted the synthetic credential, verified mounted bytes and restored an empty instance.",
-      "limits": "No in-place upgrade or live state."
+      "command": "HUB_CHECK_N8N_UPGRADE=1 node --test checks/backup-n8n.test.mjs",
+      "passed": 4,
+      "result": "Restored layer and mounted-home snapshots, decrypted the synthetic credential, verified mounted bytes and restored an empty instance. Restored the 2.49.7 snapshot on its captured image, booted 2.49.8 on the recovered volumes without networking or published ports, and verified readiness, workflow, credential decryption and bytes. Rollback restored the original snapshot on separate volumes. The source remained stopped.",
+      "limits": "Disposable containers and volumes only; no personal installation changed."
     },
     {
       "command": "node checks/remote-rehearsal.mjs",
@@ -27,6 +27,27 @@
       "command": "npm run build && node checks/obsidian-browser.mjs",
       "result": "Built Settings displayed the approved fixture note and source revision and cleared the old view once the note moved out of scope.",
       "limits": "Synthetic vault; canonical capture requires an attested host event and a writer-supported owning note state."
+    },
+    {
+      "command": "node engine/bootstrap-clients.mjs ABSOLUTE_EXISTING_PROJECT_WORKSPACE STAMPED_LOOPBACK_PORT",
+      "result": "Verified existing project-local Codex and OpenCode configurations, pinned official skill and support-file inventory, license, permissions and private Git boundary. Recursive bytes, modification times and inode identities matched before and after.",
+      "limits": "Read-only verification of the existing project workspace; no live MCP token or account/global client settings used."
+    },
+    {
+      "command": "node checks/n8n-live.mjs",
+      "result": "The isolated 2.49.8 observer picked up external workflow creation, version and publication changes, tag assignment and a successful native execution without a refresh call. Native MCP, timer and DST, result/artifact/error projection, redaction, publish/run/retry/stop/unpublish and offline retained evidence with controls withheld passed.",
+      "observationMilliseconds": {
+        "creation": 14449,
+        "versionAndPublication": 14490,
+        "tagAssignment": 14840,
+        "successfulRun": 14361
+      },
+      "limits": "Disposable n8n and Hub; screenshot mode was not enabled."
+    },
+    {
+      "command": "node checks/remote-authoring.mjs",
+      "result": "A disposable remote operator Hub withheld authoring and identity by default. With the opt-in enabled, the existing CLI authenticated on operator loopback, created and inspected a real Studio-validated provider draft, and ran its exact revision as a native isolated test with the expected ready result. The operator could review it. The worker TLS listener rejected authoring and identity paths for every role; the provider could not publish.",
+      "limits": "Isolated loopback and TLS fixture with the pinned Docker runtime. No real SSH host, live model call, native publication, or cloud service provisioned."
     }
   ]
 }

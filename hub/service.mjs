@@ -74,7 +74,7 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
   try {
     lease.exec('BEGIN EXCLUSIVE');
     const tokens = Object.fromEntries(await Promise.all(roles.map(async r=>[r,await privateToken(directory,r)])));
-    const providers = await enrolledProviders(directory);
+    const providers = modules.author?.authorRoute ? await enrolledProviders(directory) : new Map();
     for (const [role, provider] of providers) tokens[role] = provider.token;
     const enabledRoles = Object.keys(tokens);
     if (new Set(Object.values(tokens)).size!==enabledRoles.length)
@@ -134,8 +134,11 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
         if (role==='runtime' && !path.startsWith('/api/workers/')) reject(403,'Worker endpoint required.');
         if (role==='reporter' && (method!=='GET' || !['/api/events','/api/summary'].includes(path)))
           reject(403,'The reporting token grants read-only feed access.');
-        const enrollment = providers.get(role);
-        const provider = enrollment && {id:enrollment.id,workflows:enrollment.workflows};
+        const provider = providers.has(role) ? async () => {
+          const latest = (await enrolledProviders(directory)).get(role);
+          if (!latest || !timingSafeEqual(hash(latest.token), hash(tokens[role]))) reject(401,'Author provider enrollment changed.');
+          return {id:latest.id,workflows:latest.workflows,bindings:latest.bindings};
+        } : undefined;
         if (provider && path!=='/api/author' && !path.startsWith('/api/author/'))
           reject(403,'Author provider endpoint required.');
         if (method==='GET' && path==='/api/health') return json(200,{status:'online',version:'1',workerRecovery});

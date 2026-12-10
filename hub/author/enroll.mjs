@@ -2,9 +2,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { lstat, open, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { enrolledProviders, providerIdPattern, providerRolePrefix, workflowIdPattern } from './providers.mjs';
+import { enrolledProviders, providerIdPattern, providerRolePrefix } from './providers.mjs';
 
-const usage = `Usage: node hub/author/enroll.mjs PROVIDER NEW_TOKEN_FILE [NATIVE_WORKFLOW_ID ...]
+const usage = `Usage: node hub/author/enroll.mjs PROVIDER NEW_TOKEN_FILE
 Set HUB_DATA_DIR if the Hub uses a non-default directory. Operate as the Hub owner.
 After enrollment, restart the Hub to load its revised provider registry.`;
 
@@ -15,10 +15,9 @@ async function privateDirectory(directory) {
   }
 }
 
-async function enroll([id, tokenFile, ...workflows]) {
+async function enroll([id, tokenFile, ...extra]) {
   if (!id || id === '--help') return console.log(usage);
-  if (!providerIdPattern.test(id) || !tokenFile || workflows.length > 100 ||
-      workflows.some(value => !workflowIdPattern.test(value))) throw new Error(usage);
+  if (!providerIdPattern.test(id) || !tokenFile || extra.length) throw new Error(usage);
   const directory = resolve(process.env.HUB_DATA_DIR || join(homedir(), 'Library', 'Application Support', 'Automation Hub Next'));
   const tokenPath = resolve(tokenFile);
   const registry = join(directory, 'author-providers.json');
@@ -37,7 +36,7 @@ async function enroll([id, tokenFile, ...workflows]) {
     if (existing.size >= 64) throw new Error('The provider registry is full.');
     const entries = [...existing.values()].map(item => ({ ...item, workflows: [...item.workflows] }));
     const token = randomBytes(32).toString('hex');
-    entries.push({ id, token, workflows: [...new Set(workflows)] });
+    entries.push({ id, token, workflows: [] });
     const serialized = JSON.stringify(entries, null, 2);
     if (Buffer.byteLength(serialized) > 65_536) throw new Error('The provider registry would exceed its size limit.');
     await writeFile(temporary, serialized, { flag: 'wx', mode: 0o600 });

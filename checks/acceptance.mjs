@@ -41,13 +41,21 @@ const groups = new Map([
     proves: 'Fixture Codex authoring, native publication, drift detection, cutover and rollback',
     commands: [['checks/author-proof.mjs', '--fixture-codex', '--browser']],
   }],
+  ['providers', {
+    proves: 'Provider CLI editing, exact workflow grants in the UI and isolated native tests',
+    commands: [['--test', 'checks/author-provider.test.mjs']],
+  }],
+  ['knowledge', {
+    proves: 'Operator-only note retrieval, review in Settings and stale handoff rejection',
+    commands: [['--test', 'checks/obsidian.test.mjs'], ['checks/obsidian-browser.mjs']],
+  }],
   ['reporting', {
     proves: 'Authenticated, read-only delivery, lost acknowledgements and replay',
     commands: [['--test', 'checks/grokbot.test.mjs', 'checks/reporter-recovery.test.mjs']],
   }],
   ['remote', {
     proves: 'Remote TLS workers, held local items, reconnect and reporting in isolated containers',
-    commands: [['checks/remote-rehearsal.mjs']],
+    commands: [['checks/remote-rehearsal.mjs'], ['checks/remote-authoring.mjs']],
   }],
   ['restore', {
     proves: 'Separate restoration of Hub state and encrypted n8n data, including a compatible upgrade',
@@ -69,6 +77,8 @@ if (!args.length || (args.length === 1 && args[0] === '--list')) {
   for (const key of Object.keys(env)) {
     if (key.startsWith('HUB_') || key.startsWith('GROKBOT_')) delete env[key];
   }
+  env.HUB_CHECK_PROVIDER_BROWSER = '1';
+  env.HUB_CHECK_PROVIDER_NATIVE = '1';
   env.HUB_STUDIO_PROOF = '1';
   env.HUB_STUDIO_CONTEXT_PROOF = '1';
   env.HUB_CHECK_N8N_UPGRADE = '1';

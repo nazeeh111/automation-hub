@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { connect } from 'node:net';
@@ -76,6 +77,7 @@ async function authenticatedRequest(context, options, path, { signal, headers, b
         else chunks.push(chunk);
       });
       response.once('error', () => reject(failure()));
+      response.once('aborted', () => reject(failure()));
       response.once('end', () => resolve(Buffer.concat(chunks)));
     });
     request.once('error', () => reject(failure()));
@@ -96,16 +98,20 @@ export function sendUpload(context, options, form, file, key, { signal, beginEff
   const parts = [];
   const part = (headers, value) => parts.push(Buffer.from(`--${boundary}\r\n${headers}\r\n\r\n`),
     Buffer.from(value), Buffer.from('\r\n'));
-  for (const field of [...form.hidden, { name: form.key, value: key }]) {
+  const fields = form.key ? [...form.hidden, { name: form.key, value: key }] : form.hidden;
+  for (const field of fields) {
     part(`Content-Disposition: form-data; name="${field.name}"`, field.value);
   }
   part(`Content-Disposition: form-data; name="${form.file}"; filename="${file.name}"\r\nContent-Type: ${file.mimeType}`, file.buffer);
   const body = Buffer.concat([...parts, Buffer.from(`--${boundary}--\r\n`)]);
+  const direct = Boolean(options.operation.responseReceipt);
   return authenticatedRequest(context, options, options.operation.post, {
-    signal, body, beforeWrite: beginEffect, limit: 64 * 1024,
+    signal, body, beforeWrite: beginEffect, limit: direct ? 4096 : 64 * 1024,
     headers: { 'content-type': `multipart/form-data; boundary=${boundary}`, 'content-length': body.length,
-      origin: options.origin, referer: options.origin + options.operation.page },
-    acceptable: response => [200, 201, 202, 204, 303].includes(response.statusCode),
+      origin: options.origin, referer: options.origin + options.operation.page,
+      ...(direct && { accept: 'application/json' }) },
+    acceptable: response => direct ? response.statusCode === 201
+      && response.headers['content-type']?.split(';')[0].trim().toLowerCase() === 'application/json'
+      : [200, 201, 202, 204, 303].includes(response.statusCode),
   });
 }
-import { randomUUID } from 'node:crypto';

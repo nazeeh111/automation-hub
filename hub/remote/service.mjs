@@ -65,6 +65,7 @@ export async function startRemoteWorkerHost({
   certFile = process.env.HUB_REMOTE_CERT_FILE,
   keyFile = process.env.HUB_REMOTE_KEY_FILE,
   rehearsal = false,
+  authoring = process.env.HUB_REMOTE_AUTHORING === '1',
 } = {}) {
   if (![directory, certFile, keyFile].every(path => typeof path === 'string' && isAbsolute(path))
       || typeof hostname !== 'string' || hostname.length > 253 || !dnsName.test(hostname) || /^\d+\./.test(hostname)) {
@@ -79,8 +80,9 @@ export async function startRemoteWorkerHost({
     throw new Error('The remote certificate must be valid for the configured DNS name.');
   }
   const server = createServer({ cert, key, minVersion: 'TLSv1.2', headersTimeout: 10_000, requestTimeout: 20_000 });
+  const author = authoring ? await import('../author/service.mjs') : undefined;
   const hub = await startHub({ directory, port: hubPort, modules: {
-    n8n,
+    n8n, author,
     deployment: { deploymentRoute: createDeploymentRoute({
       workerOrigin: () => server.listening ? new URL(`https://${hostname}:${server.address().port}`).origin : null,
       amount: process.env.HUB_REMOTE_MONTHLY_ESTIMATE,

@@ -50,12 +50,12 @@ if (json !== undefined) {
   }));
 })().catch(() => process.exit(1));`;
 
-export async function until(label, operation, timeout = 25_000) {
+export async function until(label, operation, timeout = 25_000, interval = 200) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     const result = await operation();
     if (result) return result;
-    await delay(200);
+    await delay(interval);
   }
   throw new Error(`Timed out waiting for ${label}.`);
 }
@@ -136,7 +136,7 @@ export async function nativeIngressInstance() {
     await docker(['start', id]);
     container = id;
     await until('disposable n8n readiness', async () =>
-      (await request('/healthz/readiness').catch(() => null))?.status === 200, 40_000);
+      (await request('/healthz/readiness').catch(() => null))?.status === 200, 90_000, 750);
     return id;
   }
 

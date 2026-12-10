@@ -94,6 +94,12 @@ test('a sourced handoff binds the reviewed note and evidence and publishes at mo
   const candidate = await readFile(outputPath, 'utf8');
   assert.equal(JSON.parse(candidate).expected_sha256, snapshot.sha256);
   await writeFile(f.notePath, note('note with legacy state', { state: 'in-progress' }));
-  assert.equal((await readProject(f.directory, noteId)).state, 'in-progress');
-  await assert.rejects(prepareHandoff(f.directory, noteId, inputPath, outputPath), /does not accept this owning note state/);
+  const legacy = await readProject(f.directory, noteId);
+  assert.equal(legacy.state, 'in-progress');
+  await assert.rejects(prepareHandoff(f.directory, noteId, inputPath, outputPath), { code: 'KNOWLEDGE_STALE' });
+  await writeFile(inputPath, JSON.stringify({ ...input, expected_sha256: legacy.sha256 }));
+  const pending = outputPath + '.pending';
+  await prepareHandoff(f.directory, noteId, inputPath, pending);
+  assert.equal(JSON.parse(await readFile(pending, 'utf8')).expected_sha256, legacy.sha256);
+  assert.equal(digest(await readFile(f.notePath)), legacy.sha256);
 });

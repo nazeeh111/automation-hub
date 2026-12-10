@@ -18,6 +18,32 @@ The remote entry point adds a TLS listener for `/api/workers/*`, using the same 
 
    Review the workers and input, import it, and bind that dedicated credential on the HTTP Request nodes. To run while the Mac is off, replace the example's manual trigger with the intended native schedule and publish only after the operator approves the exact workflow version and trigger. Verify the execution in that n8n instance and inspect its exact remote run/items. Generating or importing the example alone does not schedule it.
 
+## Studio and author providers on the remote host
+
+Set `HUB_REMOTE_AUTHORING=1` in the private remote service environment and restart the service. Open **Studio** through the operator SSH tunnel. Drafts, test evidence and grants live in the remote Hub data directory. Authoring is disabled by default. When enabled, the worker TLS listener still serves only worker routes and accepts only the runtime credential.
+
+- Install the exact pinned n8n image and make a local Unix Docker socket available to the Hub service user for fixture validation and tests. For **Build and test** from a written brief, install a supported Codex CLI on that host, configure its login under the Hub service account, and set `HUB_AUTHOR_CODEX_BIN` to its absolute path if needed. This uses the service account’s own home and login. Provider-submitted native drafts use the existing CLI protocol and do not require the Hub to run Codex.
+- For publication, run the managed n8n engine on the same host at its verified loopback origin. Supply a separate Studio API key via `HUB_AUTHOR_N8N_API_KEY`, and set `HUB_AUTHOR_N8N_URL` and `HUB_AUTHOR_N8N_CONTAINER` in the private service environment. Keep it separate from the observer and runtime credentials. Use Studio to review the draft, fixture evidence and native change before approving publication. A worker-only deployment can keep its n8n on a separate host; that layout supports local drafting and testing on the Hub host without a publication binding.
+- Enroll clients as the Hub service user on the remote host with `HUB_DATA_DIR` set explicitly. Store `author-providers.json` in that private data directory and each provider’s mode `0600` token in a separate mode `0700` location controlled by its operator. The [provider guide](../author/PROVIDERS.md) covers enrollment and exact workflow grants. Give the client only its own provider token. On Linux, set `HUB_AUTHOR_TOKEN_FILE` and `HUB_AUTHOR_ORIGIN` explicitly instead of using the Mac path defaults.
+
+For a client running on the Hub host, use the remote operator loopback origin directly. For a client connecting from another machine, forward the **same port on both sides** so that the HTTP host and provider identity proof bind to the same origin. Example with the configured remote operator port of `4322`:
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:4322:127.0.0.1:4322 <remote-host>
+```
+
+In a separate shell, with only that remote provider’s private token file:
+
+```sh
+HUB_AUTHOR_ORIGIN=http://127.0.0.1:4322 \
+HUB_AUTHOR_TOKEN_FILE=/absolute/private/remote-provider.token \
+node hub/author-client.mjs PROVIDER list
+```
+
+Keep the editor private. Forward its loopback port separately if an operator needs native n8n review. An authorized schedule on the remote n8n and eligible remote workers can continue after the operator tunnel closes and the Mac disconnects. A provider process running on the Mac needs its tunnel while it is making author requests; run an unattended provider on an always-on host. Mac-only steps still require the local machine.
+
+Verify the opt-in with `node checks/remote-authoring.mjs`. It uses throwaway TLS, a private provider token and the pinned n8n fixture runtime. It checks the default refusal, provider draft, native fixture test, operator review and worker-only TLS boundary without publishing a workflow.
+
 ## Mac-only tasks and operator input
 
 On the remote Hub, an installed Mac-only worker lists `setup: local_only`. A mixed batch retains a Mac-only item as `queued` with `error.code: WORKER_LOCAL_ONLY`; repeated steps return the exact record with unchanged revision and attempt. The same generator used for local workflows continues eligible items, waits for `WORKER_START_RATE` before reading and stepping the affected item, and stops when only holds remain. The remote run can remain `active` after n8n has finished that execution. Worker definition edits do not authorize execution of an already fenced item. An uninstalled worker is rejected at creation.

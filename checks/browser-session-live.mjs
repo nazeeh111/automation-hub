@@ -22,6 +22,8 @@ const downloaded = 'Owner-authorized browser download.\n';
 
 async function portal(t) {
   let submissions = 0;
+  let nativeSubmissions = 0;
+  let nativeMode = 'success';
   let requestsToBlockedPath = 0;
   let receiptMode = 'missing';
   let receipt;
@@ -82,6 +84,32 @@ async function portal(t) {
       <input id="file" name="attachment" type="file"><input id="operation" name="operation" type="hidden">
       <input id="csrf" name="csrf" type="hidden" value="scoped-fixture-csrf">
       <button id="submit">Upload</button></form>`);
+    if (path === '/documents/new') return html(`<p id="account">${account}</p>
+      <form method="POST" enctype="multipart/form-data" action="/documents">
+        <input id="file" name="document" type="file">
+        <input id="csrf" name="csrf" type="hidden" value="document-csrf">
+        <button id="submit">Store document</button>
+      </form>`);
+    if (path === '/documents' && request.method === 'POST') {
+      const multipart = await body();
+      if (!multipart.includes('name="document"; filename="source.txt"') || !multipart.includes(upload)
+          || !multipart.includes('name="csrf"\r\n\r\ndocument-csrf') || multipart.includes('name="operation"')) {
+        return response.writeHead(400).end();
+      }
+      nativeSubmissions++;
+      const result = JSON.stringify({ document: {
+        reference: `doc-${nativeSubmissions}`, metadata: {
+          checksum: nativeMode === 'mismatch' ? sha256('other bytes') : sha256(upload), owner: account,
+        },
+      } });
+      response.writeHead(nativeMode === 'pending' ? 202 : 201, { 'content-type': 'application/json',
+        'content-length': Buffer.byteLength(result) });
+      if (nativeMode === 'interrupted') {
+        response.write(result.slice(0, 20));
+        return setImmediate(() => response.destroy());
+      }
+      return response.end(result);
+    }
     if (path === '/store' && request.method === 'POST') {
       const multipart = await body();
       const operation = /name="operation"\r\n\r\n([a-f0-9]{64})\r\n/.exec(multipart)?.[1];
@@ -112,6 +140,8 @@ async function portal(t) {
     origin: `http://127.0.0.1:${site.address().port}`,
     counts: () => ({ submissions, requestsToBlockedPath, loginCount, mfaCount, scripts, blockedAsset }),
     setReceipt: mode => { receiptMode = mode; },
+    setNativeMode: mode => { nativeMode = mode; },
+    nativeSubmissions: () => nativeSubmissions,
     setLargeDownload: value => { largeDownload = value; },
     setDestination: value => { destination = value; },
   };
@@ -129,12 +159,21 @@ test('installed production policy drives headed login and MFA, exact upload reco
       post: '/store', receipt: '/receipts', fileElement: 'file', keyElement: 'operation', submitElement: 'submit',
       hiddenElements: ['csrf'] },
   };
+  const nativeUpload = {
+    ...session, approval: 'standing', operation: {
+      type: 'upload', filename: 'source.txt', sha256: sha256(upload), page: '/documents/new', post: '/documents',
+      fileElement: 'file', submitElement: 'submit', hiddenElements: ['csrf'],
+      responseReceipt: { id: ['document', 'reference'], sha256: ['document', 'metadata', 'checksum'],
+        account: ['document', 'metadata', 'owner'] },
+    },
+  };
   const downloadOption = { ...session, operation: { type: 'download', filename: 'copy.txt', path: '/export' } };
   const standingDownload = { ...downloadOption, approval: 'standing',
     operation: { ...downloadOption.operation, sha256: sha256(downloaded) } };
   const definitions = [
     { id: 'portal.upload', kind: 'browser-session', description: 'Authorized document upload', session: uploadOption },
     { id: 'portal.download', kind: 'browser-session', description: 'Authorized document download', session: downloadOption },
+    { id: 'portal.native-upload', kind: 'browser-session', description: 'Document upload with a native receipt', session: nativeUpload },
     { id: 'portal.standing-upload', kind: 'browser-session', description: 'Pre-approved same-account upload',
       session: { ...uploadOption, approval: 'standing' } },
     { id: 'portal.standing-download', kind: 'browser-session', description: 'Pre-approved same-account download',
@@ -177,6 +216,8 @@ test('installed production policy drives headed login and MFA, exact upload reco
   await api('/runs', { runId, items: [
     { id: 'upload', worker: 'portal.upload', input: {} },
     { id: 'download', worker: 'portal.download', input: {} },
+    ...['native-success', 'native-mismatch', 'native-pending', 'native-interrupted']
+      .map(id => ({ id, worker: 'portal.native-upload', input: {} })),
     { id: 'oversize', worker: 'portal.download', input: {} },
     { id: 'standing-upload', worker: 'portal.standing-upload', input: {} },
     { id: 'standing-download', worker: 'portal.standing-download', input: {} },
@@ -304,6 +345,34 @@ test('installed production policy drives headed login and MFA, exact upload reco
   site.setReceipt('match');
   assert.equal((await automaticReceipt()).result.account, account);
   assert.deepEqual(site.counts(), { submissions: 2, requestsToBlockedPath: 0, loginCount: 1, mfaCount: 1, scripts: 1, blockedAsset: 0 });
+  const nativeResult = await step('native-success');
+  assert.equal(nativeResult.status, 'completed');
+  assert.equal(nativeResult.result.receiptId, 'doc-1');
+  assert.equal(nativeResult.result.source, 'upload-response');
+  assert.equal(nativeResult.result.sha256, sha256(upload));
+  assert.equal(nativeResult.result.account, account);
+  assert.deepEqual(await step('native-success', nativeResult.revision), nativeResult);
+  assert.equal(site.nativeSubmissions(), 1);
+
+  const uncertain = [];
+  for (const outcome of ['mismatch', 'pending', 'interrupted']) {
+    site.setNativeMode(outcome);
+    const id = `native-${outcome}`;
+    const item = await step(id);
+    assert.equal(item.status, 'needs_reconciliation');
+    assert.equal(item.result, null);
+    uncertain.push(item);
+  }
+  await hub.close();
+  hub = await startHub({ directory, port: 0, modules: { workers } });
+  site.setNativeMode('success');
+  for (const item of uncertain) {
+    assert.deepEqual(await step(item.id, item.revision), item);
+    await api(`${path(item.id)}/retry`, { revision: item.revision }, 'runtime', 409);
+    assert.deepEqual((await api(`${path(item.id)}/reconcile`, { revision: item.revision })).item, item);
+  }
+  assert.deepEqual(await get('native-success'), nativeResult);
+  assert.equal(site.nativeSubmissions(), 4);
   const ledger = await readFile(join(folder, 'ledger.sqlite'));
   assert.ok(!ledger.includes(password) && !ledger.includes(otp));
   t.diagnostic(`Site observed ${site.counts().submissions} authorized multipart POSTs across two items; no POST was replayed. ` +

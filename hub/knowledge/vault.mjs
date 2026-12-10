@@ -5,7 +5,6 @@ import { isAbsolute, join, normalize, relative, sep } from 'node:path';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const owningStates = new Set(['current', 'in-progress', 'draft']);
-export const writerStates = new Set(['draft', 'current', 'historical', 'retired']);
 const provenanceFields = ['source_kind', 'source_revision', 'source_sha256', 'event_date'];
 const noteId = /^[a-z0-9][a-z0-9-]{1,100}$/;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
