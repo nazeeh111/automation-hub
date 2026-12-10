@@ -52,7 +52,7 @@ export default function StudioSetup({ api }) {
     </button>}
     <details className="hub-connect-details">
       <summary>Set up Build and test</summary>
-      <p>Start local Docker and make the exact image pinned in <code>engine/compose.yaml</code> available locally. Install Codex CLI and sign in as the account running the Hub. If the Hub cannot find <code>codex</code>, set <code>HUB_AUTHOR_CODEX_BIN</code> to its absolute path in private <code>service.env</code> and restart the Hub.</p>
+      <p>Start local Docker and make the exact image pinned in <code>engine/compose.yaml</code> available locally. Install Codex CLI and run <code>codex login</code> under the account running the Hub. Choose ChatGPT sign-in. This path needs no OpenAI API key. If the Hub cannot find <code>codex</code>, set <code>HUB_AUTHOR_CODEX_BIN</code> to its absolute path in private <code>service.env</code> and restart the Hub.</p>
       <p>In Studio, create an automation request with acceptance criteria and choose <strong>Build and test</strong>. Review the native graph, fixture results, and any untested criteria before considering publication. See <code>hub/studio/README.md</code>.</p>
       <p>New requests without an existing workflow target can build and test before the publication connection is set up. To publish a local draft later, select <strong>Bind and retest for publication</strong> in its request detail and review the new revision.</p>
       <a className="hub-button" href={automationLink('authoring')}>Open Studio <Icon name="arrow" /></a>

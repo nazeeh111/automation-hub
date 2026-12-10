@@ -480,17 +480,33 @@ export default function Workflows({ api, resource, workflowId, workflowName, exe
       workflowName={workflowName} onChanged={refresh} versionId={versionId} instanceId={connection?.instanceId} sample={sample}/> : <>
       {error && <Failure error={error} retry={refresh} />}
       {loading && !current && <Loading>Reading workflow inventory…</Loading>}
-      {connection && <header className="hub-desk-heading hub-start-heading">
-        <div><h1>{ready ? 'No workflows visible' : connection.state === 'unconfigured' ? 'Connect n8n' : 'n8n unavailable'}</h1>
-          <p>{ready ? 'Create a workflow or check the read permissions for this workspace.' :
-            connection.state === 'unconfigured' ? 'Use a read key from your n8n editor to open your workflow library.' :
-              <>Check the connection settings.{current.observedAt && <> Last observed <Timestamp value={current.observedAt}/>.</>}</>}</p></div>
-        <div className="hub-actions">
-          <a className="hub-button hub-button-primary" href={automationLink('setup',{source:'live'})}>Connection settings</a>
-          {ready && safeLink(connection.baseUrl) && <a className="hub-button" href={safeLink(connection.baseUrl)} target="_blank" rel="noreferrer">Open n8n <Icon name="external"/></a>}
-          <a className="hub-button hub-button-plain" href={automationLink(null,{source:'sample'})}>Explore sample run <Icon name="arrow"/></a>
-        </div>
-      </header>}
+      {connection && (sample ? <header className="hub-desk-heading">
+        <h1>No sample workflows visible</h1>
+      </header> : <div className="viz-library-home">
+        <header className="hub-desk-heading">
+          <h1>{ready ? 'No workflows visible' : 'Create an automation'}</h1>
+          <p>{ready ? 'Start a draft or check the read permissions for this workspace.'
+            : 'Build and test a new draft locally with Codex before connecting an n8n workspace.'}</p>
+          {connection.state==='unavailable' && <p>n8n is unavailable.{current.observedAt &&
+            <> Last observed <Timestamp value={current.observedAt}/>.</>}</p>}
+          <div className="hub-actions">
+            <a className="hub-button hub-button-primary" href={automationLink('authoring',{new:'1'})}>
+              <Icon name="plus"/> Create with Codex
+            </a>
+            <a className="hub-button" href={automationLink('setup',{source:'live'})}>{ready ? 'Connection settings' : 'Connect n8n'}</a>
+            <a className="hub-button hub-button-plain" href={automationLink(null,{source:'sample'})}>Explore sample run <Icon name="arrow"/></a>
+          </div>
+        </header>
+        <section aria-labelledby="creation-setup">
+          <h2 id="creation-setup">Accounts and keys</h2>
+          <dl className="hub-facts">
+            <div><dt>Draft with Codex</dt><dd>Run <code>codex login</code> in Terminal and sign in with ChatGPT. Studio uses that sign-in for local drafts. No OpenAI or n8n API key is needed for this path.</dd></div>
+            <div><dt>Read or publish in n8n</dt><dd>Create an n8n read key to load workflows and runs. Use a separate n8n publication key when you’re ready to publish.</dd></div>
+            <div><dt>Credentials used by a workflow</dt><dd>Add a service credential in n8n only when the workflow calls that service, such as OpenAI.</dd></div>
+          </dl>
+          <p className="hub-muted">Enrolled GrokBot and other CLI authors can submit drafts for review in Studio.</p>
+        </section>
+      </div>)}
     </>}
   </section>;
 }

@@ -41,6 +41,10 @@ const groups = new Map([
     proves: 'Fixture Codex authoring, native publication, drift detection, cutover and rollback',
     commands: [['checks/author-proof.mjs', '--fixture-codex', '--browser']],
   }],
+  ['models', {
+    proves: 'OpenAI-compatible and Anthropic-style HTTP requests with separate credentials, rate limits and native output readback',
+    commands: [['checks/model-endpoints.mjs']],
+  }],
   ['providers', {
     proves: 'Provider CLI editing, exact workflow grants in the UI and isolated native tests',
     commands: [['--test', 'checks/author-provider.test.mjs']],

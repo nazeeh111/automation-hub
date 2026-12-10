@@ -133,15 +133,15 @@ async function verifyWizard() {
     if (await entry.isVisible()) await entry.click();
     const checkAgain = wizard.getByRole('button', { name: 'Check again' });
     await checkAgain.waitFor();
-    assert.equal(await wizard.getByRole('link', { name: 'Open n8n editor' }).count(), 0);
+    assert.equal(await wizard.getByRole('link', { name: 'Open n8n API settings' }).count(), 0);
     await wizard.getByText('Advanced setup', { exact: true }).click();
     await wizard.getByText('docker compose -p automation-hub-engine-local -f engine/compose.yaml up -d --wait').waitFor();
     engineRunning = true;
     await checkAgain.click();
     await wizard.getByText('Local engine verified', { exact: true }).waitFor();
     await page.setViewportSize({ width: 320, height: 740 });
-    assert.equal(await wizard.getByRole('link', { name: 'Open n8n editor' }).getAttribute('href'), editorUrl);
-    const masked = wizard.getByLabel('Read key', { exact: true });
+    assert.equal(await wizard.getByRole('link', { name: 'Open n8n API settings' }).getAttribute('href'), `${editorUrl}/settings/api`);
+    const masked = wizard.getByLabel('n8n API read key', { exact: true });
     assert.equal(await masked.getAttribute('type'), 'password');
     assert.equal(await wizard.locator('input').count(), 1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'wizard fits a 320px viewport');
@@ -184,7 +184,8 @@ async function verifyWizard() {
     await studio.getByText('Configure the dedicated loopback n8n publication engine.', { exact: false }).waitFor();
     await studio.getByText('Set up the publication connection', { exact: true }).click();
     await studio.getByRole('button', { name: 'Check publication connection' }).click();
-    const publicationKey = studio.getByLabel('Studio publication key');
+    const publicationKey = studio.getByLabel('n8n API publication key');
+    assert.equal(await studio.getByRole('link', { name: 'n8n API settings' }).getAttribute('href'), `${editorUrl}/settings/api`);
     assert.equal(await publicationKey.getAttribute('type'), 'password');
     await publicationKey.fill('studio-fixture');
     await studio.getByRole('button', { name: 'Verify and save Studio key' }).click();

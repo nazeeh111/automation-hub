@@ -28,6 +28,8 @@ The installer places **Automation Hub Next** in `~/Applications`. The local obse
 
 ## Give an agent an outcome
 
+In Codex, invoke the [automation-hub skill](.agents/skills/automation-hub/SKILL.md) to submit a draft and run its tests using the current session. In the app, **Create with Codex** opens the same Studio review flow. A model called by a running workflow uses its own n8n credential. [Model endpoints and verification](docs/model-endpoints.md)
+
 [Choose acceptance criteria](docs/automation-acceptance.md) for the steps your workflow actually uses. A [new automation](docs/screenshots/studio-request.png) starts with a blank brief. **Reuse brief** copies a saved request and its criteria without inheriting its destination, credentials or approval. To organize your library, tag the workflow in n8n; those tags become the Hub’s purpose filters.
 
 In **Add automation**, try: “Every weekday at 09:00 America/New_York, check my project tracker for overdue open tasks. Put their links in a review list. Don’t change the tracker.” Add a check such as “One overdue open task and one closed task produce exactly one review item, linked to the open task.” Set the source and bind its credential in n8n. Review the draft’s substitutions and timing before approving the tested revision.

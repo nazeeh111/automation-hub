@@ -29,10 +29,10 @@ export default function PublicationKey({ api }) {
     <summary>Set up the publication connection</summary>
     {error && <p role="alert">{error}</p>}
     {state?.state === 'ready' ? <form className="hub-connect-form" onSubmit={checkOrSave}>
-      <p>In the <a href={state.editorUrl} target="_blank" rel="noopener noreferrer">local n8n editor</a>, open Settings → n8n API. Create a separate Studio key with these scopes.</p>
+      <p>Open <a href={`${state.editorUrl}/settings/api`} target="_blank" rel="noopener noreferrer">n8n API settings</a> and create a separate n8n publication key with these scopes.</p>
       <p><code>workflow:create, workflow:read, workflow:activate, workflow:deactivate, execution:list, execution:read</code></p>
       <p>Add <code>credential:read</code> if Studio needs to verify credential references.</p>
-      <label className="hub-connect-field"><strong>Studio publication key</strong>
+      <label className="hub-connect-field"><strong>n8n API publication key</strong>
         <input name="publicationKey" type="password" required maxLength={8192} autoComplete="new-password" spellCheck={false} />
       </label>
       <footer><button className="hub-button hub-button-primary" disabled={busy}>{busy ? 'Verifying…' : 'Verify and save Studio key'}</button></footer>

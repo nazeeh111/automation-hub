@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Failure, label, Loading, safeLink, Status, Timestamp, useResource } from '../ui/AutomationParts.jsx';
 import Icon from '../ui/Icon.jsx';
+import { automationLink } from '../ui/routes.mjs';
 import ObsidianSetup from '../knowledge/ObsidianSetup.jsx';
 import BackupGuide from './BackupGuide.jsx';
 import ConnectN8n from './ConnectN8n.jsx';
@@ -155,7 +156,8 @@ export default function ConnectionSettings({ api, resource }) {
 
   return <section className="hub-auto-section" aria-label="Connection settings">
     <header className="hub-desk-heading hub-start-heading">
-      <div><h1>Connection settings</h1><p>Connect n8n, check authoring and worker setup, and find local recovery instructions.</p></div>
+      <div><h1>Connection settings</h1><p>n8n API keys let the Hub read workflows and publish approved revisions.</p>
+        {local && unconfigured && <p><a href={automationLink('authoring', { new: '1' })}>Create with Codex</a> to start a local draft using your ChatGPT sign-in. You can connect n8n later.</p>}</div>
     </header>
     <DeploymentDiagnostics resource={deployment} />
     {managedSetup && <ConnectN8n api={api} />}

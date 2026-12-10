@@ -48,6 +48,28 @@
       "command": "node checks/remote-authoring.mjs",
       "result": "A disposable remote operator Hub withheld authoring and identity by default. With the opt-in enabled, the existing CLI authenticated on operator loopback, created and inspected a real Studio-validated provider draft, and ran its exact revision as a native isolated test with the expected ready result. The operator could review it. The worker TLS listener rejected authoring and identity paths for every role; the provider could not publish.",
       "limits": "Isolated loopback and TLS fixture with the pinned Docker runtime. No real SSH host, live model call, native publication, or cloud service provisioned."
+    },
+    {
+      "command": "node checks/model-endpoints.mjs",
+      "result": "Native n8n returned both known outputs through distinct Header Auth credentials and independently validated request shapes. A single 429 halted before the second provider and a swapped credential failed with 401. Both failure paths and the successful run withheld fixture credential values.",
+      "readback": {
+        "chat": "openai-compatible-ready",
+        "messages": "anthropic-compatible-ready"
+      },
+      "requestStatuses": {
+        "success": [
+          200,
+          200
+        ],
+        "rateLimit": [
+          429
+        ],
+        "wrongCredential": [
+          200,
+          401
+        ]
+      },
+      "limits": "Offline pinned Docker container with in-container loopback only. No live model, upstream cancellation, OmniRoute instance or cloud host tested."
     }
   ]
 }

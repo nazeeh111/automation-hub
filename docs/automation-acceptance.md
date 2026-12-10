@@ -6,6 +6,7 @@ To specialize a previous automation, choose **Reuse brief** on its Studio reques
 
 | Boundary | Discriminating test | Passing observation |
 | --- | --- | --- |
+| Model endpoint | Run known inputs through each approved model contract, then return a rate limit and an invalid credential. | The expected output comes from the intended provider. A denied request stops at that step. Compare task quality separately across representative inputs. [Endpoint proof](model-endpoints.md) |
 | Trigger | Deliver one event twice, or schedule across the relevant timezone transition. | One intended operation per source event. For a schedule, compare native start times with the intended local times. A projected start is not an execution. |
 | Source and transformation | Supply a valid record, an empty batch, and a malformed record beside a valid one. Include a second page if the source paginates. | Values and counts match independently calculated expectations. Missing input, an incomplete page and an empty source remain distinguishable. |
 | Permission | Use a different account, expired authorization, or the right account with the wrong destination. | The write is withheld. The hold identifies the required account or scope without putting credentials in the request, graph output or report. |

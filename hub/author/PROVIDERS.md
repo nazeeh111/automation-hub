@@ -27,6 +27,10 @@ node "$HUB_RESOURCES/hub/author/enroll.mjs" --help
 
 The CLI discovers the origin from `HUB_DATA_DIR/endpoint.json`, or uses `HUB_AUTHOR_ORIGIN` when the provider cannot read the Hub directory. Its default data location is `~/Library/Application Support/Automation Hub Next`. Set `HUB_AUTHOR_TOKEN_FILE` to override the conventional token path. The client verifies that the private local service can prove possession of the enrolled credential before sending it as Bearer authorization. Raw HTTP clients can implement the same challenge described below. Configure Codex or Grokbot to call this local CLI from the user's own client environment. Enrollment creates no model login or hosted integration.
 
+## Author from Codex
+
+Open Codex in this checkout and invoke `$automation-hub`. The [project skill](../../.agents/skills/automation-hub/SKILL.md) uses the existing enrolled `codex` author role and your current Codex session. It requires no model API key. For use outside the checkout, install the same skill in your personal Codex skills directory. It discovers the installed Hub CLI or uses the explicitly configured `HUB_AUTHOR_CLI` path.
+
 ## Grant an existing workflow
 
 Open the current workflow in **Automations → Workflows**, expand **Provider access**, and choose **Grant** or **Revoke** for an enrolled client. Connect Studio and the workflow observer to the same managed engine first. A grant records the current native version on that verified engine. To expose a newer version, inspect the current workflow again and grant the new version. Grant changes take effect without restarting the Hub. New enrollments still require the Hub to restart before the client can authenticate.

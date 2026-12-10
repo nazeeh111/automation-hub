@@ -151,3 +151,8 @@
   .viz-return-live {white-space:nowrap}
   .hub-desk-top:has(.viz-sample-label) .hub-desk-label {line-height:1.2}
 }
+
+@media (max-width:600px) {
+  .viz-library-home .hub-facts {gap: 12px}
+  .viz-library-home .hub-facts div {grid-template-columns: minmax(0,1fr)}
+}
