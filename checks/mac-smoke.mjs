@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 assert.equal(process.platform, 'darwin', 'Requires a logged-in macOS desktop');
 const identifier = 'local.automationhub.next';
 const mac = fileURLToPath(new URL('../mac/', import.meta.url));
-const artifacts = join(mac, '.build');
+const artifacts = process.env.HUB_MAC_BUILD_DIR || join(mac, '.build');
 const bundle = join(artifacts, 'Automation Hub Next.app');
 const previousBundle = process.env.HUB_MAC_PREVIOUS_BUNDLE;
 if (previousBundle) assert.ok(isAbsolute(previousBundle), 'Use the absolute path to a signed disposable build');
@@ -175,6 +175,10 @@ ${injectionPoint}`));
     join(mac, 'Endpoint.swift'),
     fileURLToPath(new URL('./mac-acceptance.swift', import.meta.url)), main, '-o', executable,
   ]);
+  // Finder metadata can appear on new app bundles in synced project folders.
+  for (const attribute of ['com.apple.FinderInfo', 'com.apple.ResourceFork']) {
+    output('/usr/bin/xattr', ['-dr', attribute, acceptance]);
+  }
   output('/usr/bin/codesign', ['--force', '--sign', '-', acceptance]);
 }
 

@@ -104,8 +104,14 @@ async function verifyWizard() {
           },
         },
         connect: {
-          connectRoute({ path, body, role }) {
+          connectRoute({ path, body, role, method }) {
             assert.equal(role, 'ui');
+            if (path === '/api/connect/publication') {
+              if (method === 'GET') return { state: 'ready', editorUrl, revision };
+              assert.equal(method, 'POST');
+              assert.deepEqual(body, { revision, publicationKey: 'studio-fixture' });
+              return { state: 'restart_required', restartRequired: true };
+            }
             if (path.endsWith('/status')) {
               return engineRunning ? { state: 'ready', editorUrl, revision } : { state: 'unavailable', revision };
             }
@@ -144,7 +150,7 @@ async function verifyWizard() {
     await wizard.getByText('Settings saved. Restart the Hub to connect.', { exact: true }).waitFor();
     assert.equal(submissions, 1);
     assert.equal(await masked.count(), 0);
-    assert.ok((await wizard.innerText()).includes('bash mac/hub stop'));
+    assert.ok((await wizard.innerText()).includes('Restart Background Service'));
 
     configured = true;
     await page.reload();
@@ -177,7 +183,13 @@ async function verifyWizard() {
     await studio.getByText(/New requests without a workflow target can build and test locally/).waitFor();
     await studio.getByText('Configure the dedicated loopback n8n publication engine.', { exact: false }).waitFor();
     await studio.getByText('Set up the publication connection', { exact: true }).click();
-    await studio.getByText('HUB_AUTHOR_N8N_API_KEY', { exact: true }).waitFor();
+    await studio.getByRole('button', { name: 'Check publication connection' }).click();
+    const publicationKey = studio.getByLabel('Studio publication key');
+    assert.equal(await publicationKey.getAttribute('type'), 'password');
+    await publicationKey.fill('studio-fixture');
+    await studio.getByRole('button', { name: 'Verify and save Studio key' }).click();
+    await studio.getByRole('status').filter({ hasText: 'Studio settings saved' }).waitFor();
+    assert.equal(await publicationKey.count(), 0);
     await studio.getByText('Set up Build and test', { exact: true }).click();
     await studio.getByRole('link', { name: 'Open Studio' }).waitFor();
     const checkAuthor = studio.getByRole('button', { name: 'Check authoring setup again' });

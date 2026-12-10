@@ -20,7 +20,7 @@ const agents = join(home, 'Library', 'LaunchAgents');
 const installedBundle = join(applications, `${name}.app`);
 const installedPlist = join(agents, `${label}.plist`);
 const defaultDataDirectory = join(home, 'Library', 'Application Support', name);
-const buildRoot = join(mac, '.build');
+const buildRoot = resolve(process.env.HUB_MAC_BUILD_DIR || join(mac, '.build'));
 const domain = `gui/${process.getuid?.()}`;
 const target = `${domain}/${label}`;
 
@@ -204,6 +204,10 @@ function stageBundle(bundle, settings) {
     cpSync(join(project, file), join(resources, file));
   }
   run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: resources });
+  // Finder metadata can appear on new app bundles in synced project folders.
+  for (const attribute of ['com.apple.FinderInfo', 'com.apple.ResourceFork']) {
+    run('/usr/bin/xattr', ['-dr', attribute, bundle]);
+  }
   run('/usr/bin/codesign', ['--force', '--sign', '-', bundle]);
   run('/usr/bin/codesign', ['--verify', '--strict', bundle]);
 }

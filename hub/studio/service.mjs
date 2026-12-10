@@ -140,8 +140,11 @@ Use a static HTTP(S) URL and configure dynamic query values with the node's quer
 secrets in URLs or fixture values.
 Check "invocation" is an optional zero-based index (0–${maxInvocationIndex}) in the asserted node's native execution
 order. Omit it only when that node runs exactly once in the case. Each invocation has its own outputs and items.
-For fixed schedule properties use untested criteria rather than asserting a fake output. Acknowledge unresolved
-requirements or unknown node schemas in unsupported; don't silently simplify the request.`;
+Studio preserves the source workflow timezone for revisions and defaults new workflows to UTC when the SDK
+graph does not specify a timezone. Omit fixture checks for fixed schedule properties. Studio automatically
+marks any criterion without checks for manual review. If the native graph implements the brief, return null
+for unsupported even when some criteria need manual review. Use unsupported for requirements that cannot
+be implemented with the available native node schemas; don't silently simplify the request.`;
 
 async function propose(directory, context) {
   const work = await mkdtemp(join(directory, 'studio-'));
@@ -218,7 +221,7 @@ function workflowBoundary(workflow) {
     for (const group of connection.main) {
       valid(group === null || (Array.isArray(group) && group.length <= 12), 'Invalid native main-flow connection.');
       for (const edge of group ?? []) {
-        valid(nodeByName.has(edge.node) && edge.type === 'main' && bounded(edge.index, 0, 8) &&
+        valid(plain(edge) && nodeByName.has(edge.node) && edge.type === 'main' && bounded(edge.index, 0, 8) &&
           edge.node !== start[0].name, 'Invalid native main-flow destination.');
         if (waitNodes.length) {
           valid(group.length === 1 && edge.index === 0 && !incoming.has(edge.node),
@@ -396,6 +399,60 @@ export async function createStudioDraft({ directory, request, criteria, currentW
     summary: proposal.summary.trim(), workflow, ...fixturePlan(plan, workflow, boundaries, criteria), boundaries,
     ...(sourceContext.sourceReview && { sourceReview: sourceContext.sourceReview }),
     validation: { method: 'installed n8n Workflow SDK and node parameter schemas', engineVersion, warnings: compiled.warnings },
+  };
+}
+
+const providerNodeTypes = new Set([...normalSchemas, ...stubTypes]);
+const providerNodeFields = new Set(['id', 'name', 'type', 'typeVersion', 'position', 'parameters']);
+const simpleJsonRead = /^=\{\{\s*\$json(?:\.[A-Za-z_][A-Za-z0-9_]*|\[(?:\d{1,3}|"[A-Za-z0-9_ -]{1,100}")\])*\s*\}\}$/;
+const forbiddenProperty = /\b(?:__proto__|constructor|prototype|__defineGetter__|__defineSetter__|__lookupGetter__|__lookupSetter__)\b/;
+
+function providerParameters(value) {
+  if (typeof value === 'string') {
+    valid(!value.includes('{{') || (simpleJsonRead.test(value) && !forbiddenProperty.test(value)),
+      'Provider expressions may only read fields from the current JSON item.');
+  } else if (value && typeof value === 'object') {
+    for (const child of Object.values(value)) providerParameters(child);
+  }
+}
+
+export async function validateProviderDraft({ candidate, criteria, currentWorkflow }) {
+  valid(plain(candidate) && Object.keys(candidate).every(key => ['summary', 'workflow', 'fixturePlan'].includes(key)) &&
+    text(candidate.summary, 1000), 'Submit a summary, native workflow and fixture plan.');
+  const graph = candidate.workflow;
+  valid(plain(graph) && Object.keys(graph).every(key => ['name', 'nodes', 'connections', 'settings'].includes(key)) &&
+    Array.isArray(graph.nodes) && plain(graph.settings ?? {}) &&
+    Object.keys(graph.settings ?? {}).every(key => key === 'timezone'), 'Use native workflow fields and an optional timezone.');
+  const timezone = currentWorkflow?.settings?.timezone ?? graph.settings?.timezone ?? 'UTC';
+  valid(typeof timezone === 'string' && timezone.length <= 100, 'Workflow timezone is not recognized.');
+  try { new Intl.DateTimeFormat('en', { timeZone: timezone }); } catch {
+    fail(422, 'invalid_studio_plan', 'Workflow timezone is not recognized.');
+  }
+  const workflow = {
+    name: graph.name, nodes: graph.nodes, connections: graph.connections,
+    settings: { executionOrder: 'v1', timezone, saveDataSuccessExecution: 'all' },
+  };
+  for (const node of workflow.nodes) {
+    valid(plain(node) && Object.keys(node).every(key => providerNodeFields.has(key)) && providerNodeTypes.has(node.type),
+      'Provider drafts require supported native nodes without credentials, code or execution overrides.');
+  }
+  const boundaries = workflowBoundary(workflow);
+  for (const outputs of Object.values(workflow.connections)) {
+    for (const edge of outputs.main?.flatMap(group => group ?? []) ?? []) {
+      valid(Object.keys(edge).length === 3, 'Provider connections accept only native main-flow fields.');
+    }
+  }
+  for (const node of workflow.nodes) {
+    providerParameters(node.parameters);
+    valid(node.type !== base + 'merge' || [undefined, 'append', 'combine', 'chooseBranch'].includes(node.parameters.mode),
+      'Provider Merge nodes require a native non-SQL mode.');
+  }
+  const plan = fixturePlan(candidate.fixturePlan, workflow, boundaries, criteria);
+  const { engineVersion } = await engine('validate', { workflow });
+  const { sourceReview } = projectStudioSource(currentWorkflow, null, providerNodeTypes);
+  return {
+    summary: candidate.summary.trim(), workflow, ...plan, boundaries, ...(sourceReview && { sourceReview }),
+    validation: { method: 'native JSON and installed n8n node parameter schemas', engineVersion, warnings: [] },
   };
 }
 

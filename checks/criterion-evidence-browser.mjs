@@ -106,6 +106,7 @@ test('Studio binds each criterion to matching assertions from the exact draft re
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(`${hub.origin}/#session=${token}`);
+    await page.getByRole('main').getByRole('link', { name: 'Workflows', exact: true }).click();
     await page.getByRole('link', { name: 'Studio', exact: true }).click();
 
     const evidence = page.getByRole('region', { name: 'Draft and test evidence' });

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Failure, Loading, Status, useResource } from '../ui/AutomationParts.jsx';
+import PublicationKey from './PublicationKey.jsx';
 import Icon from '../ui/Icon.jsx';
 import { automationLink } from '../ui/routes.mjs';
 
@@ -56,14 +57,6 @@ export default function StudioSetup({ api }) {
       <p>New requests without an existing workflow target can build and test before the publication connection is set up. To publish a local draft later, select <strong>Bind and retest for publication</strong> in its request detail and review the new revision.</p>
       <a className="hub-button" href={automationLink('authoring')}>Open Studio <Icon name="arrow" /></a>
     </details>
-    <details className="hub-connect-details">
-      <summary>Set up the publication connection</summary>
-      <ol className="hub-connect-instructions">
-        <li>Start the dedicated managed engine with the pinned Compose image and its data volume. The Hub must see it in the local Docker context.</li>
-        <li>In private <code>service.env</code>, set <code>HUB_AUTHOR_N8N_URL</code> to the engine’s <code>http://127.0.0.1:&lt;port&gt;</code> address and <code>HUB_AUTHOR_N8N_CONTAINER</code> to <code>automation-hub-engine-local-n8n-1</code>.</li>
-        <li>In that engine’s <strong>Settings → n8n API</strong>, create a separate key for <code>HUB_AUTHOR_N8N_API_KEY</code> with <code>workflow:create</code>, <code>workflow:read</code>, <code>workflow:activate</code>, <code>workflow:deactivate</code>, <code>execution:list</code>, and <code>execution:read</code>.</li>
-        <li>Restart the Hub and check authoring setup again. See <code>hub/author/CONTRACT.md</code> for target requirements.</li>
-      </ol>
-    </details>
+    <PublicationKey api={api} />
   </section>;
 }

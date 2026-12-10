@@ -7,7 +7,9 @@ import {extname,isAbsolute,join,resolve,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {localDeploymentRoute} from './connect/deployment.mjs';
+import {knowledgeRoute} from './knowledge/service.mjs';
 import {openLedger,reject} from './ledger.mjs';
+import {enrolledProviders} from './author/providers.mjs';
 
 const dist = fileURLToPath(new URL('../dist/',import.meta.url));
 const mime = {'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.ico':'image/x-icon'};
@@ -57,6 +59,7 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
       n8n,author,workers,
       connect:{connectRoute:async args=>(await import('./connect/service.mjs')).connectRoute(args)},
       sample:{sampleRoute:async args=>(await import('./sample/service.mjs')).sampleRoute(args)},
+      knowledge:{knowledgeRoute},
     };
   }
   await mkdir(directory,{recursive:true,mode:0o700});
@@ -71,7 +74,10 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
   try {
     lease.exec('BEGIN EXCLUSIVE');
     const tokens = Object.fromEntries(await Promise.all(roles.map(async r=>[r,await privateToken(directory,r)])));
-    if (new Set(Object.values(tokens)).size!==roles.length)
+    const providers = await enrolledProviders(directory);
+    for (const [role, provider] of providers) tokens[role] = provider.token;
+    const enabledRoles = Object.keys(tokens);
+    if (new Set(Object.values(tokens)).size!==enabledRoles.length)
       throw new Error('Hub roles must have distinct private tokens.');
     ledger = openLedger(directory);
     let workerRecovery='ready';
@@ -90,6 +96,7 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
     }
     const routes = {n8n:modules.n8n?.n8nRoute,connect:modules.connect?.connectRoute,sample:modules.sample?.sampleRoute,
       author:modules.author?.authorRoute,workers:modules.workers?.workerRoute,
+      knowledge:modules.knowledge?.knowledgeRoute,
       deployment:modules.deployment?.deploymentRoute ?? localDeploymentRoute};
     server = createServer(async (req,res)=>{
       res.setHeader('Cache-Control','no-store');
@@ -117,19 +124,23 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
         const challenge = url.searchParams.get('challenge');
         if (method==='GET' && path==='/api/identity' && /^[a-f0-9]{64}$/.test(challenge || '')) {
           const role = url.searchParams.get('role') || 'ui';
-          if (!roles.includes(role)) reject(400,'Unknown role.');
+          if (!enabledRoles.includes(role)) reject(400,'Unknown role.');
           return json(200,{proof:createHmac('sha256',tokens[role]).update(`hub-v1:${origin}:${challenge}`).digest('hex')});
         }
         const provided = hash(req.headers.authorization || '');
-        const role = roles.find(r=>timingSafeEqual(provided,hash(`Bearer ${tokens[r]}`)));
+        const role = enabledRoles.find(r=>timingSafeEqual(provided,hash(`Bearer ${tokens[r]}`)));
         if (!role) reject(401,'Reopen Automation Hub to start a private session.');
         if (dockerWorker && role!=='runtime') reject(403,'A Docker worker needs its runtime token.');
         if (role==='runtime' && !path.startsWith('/api/workers/')) reject(403,'Worker endpoint required.');
         if (role==='reporter' && (method!=='GET' || !['/api/events','/api/summary'].includes(path)))
           reject(403,'The reporting token grants read-only feed access.');
+        const enrollment = providers.get(role);
+        const provider = enrollment && {id:enrollment.id,workflows:enrollment.workflows};
+        if (provider && path!=='/api/author' && !path.startsWith('/api/author/'))
+          reject(403,'Author provider endpoint required.');
         if (method==='GET' && path==='/api/health') return json(200,{status:'online',version:'1',workerRecovery});
         const source = path.split('/')[2];
-        const args = {method,path,role,directory,workerRecovery,query:url.searchParams,body:await readBody(req),
+        const args = {method,path,role,provider,directory,workerRecovery,query:url.searchParams,body:await readBody(req),
           emit:event=>ledger.emit(source,event)};
         const result = ledger.route(args) ?? (Object.hasOwn(routes,source) ? await routes[source]?.(args) : undefined);
         if (result===undefined) reject(404,'Unknown operation.');

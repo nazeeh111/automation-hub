@@ -46,3 +46,5 @@ npm run acceptance -- studio http artifacts reporting
 ```
 
 Use `npm run acceptance -- --all` on a logged-in Mac for the complete set of listed rehearsals. Install the locked project dependencies and Chromium first. Docker checks require the cached image pinned in `engine/compose.yaml`; the `restore` group also needs the prior image listed in the [upgrade rehearsal](../maintenance/README.md). The authoring and mixed-batch proofs use the installed Codex CLI with a local response fixture. Each group stops on failure. The runner clears live `HUB_*` and `GROKBOT_*` settings. It neither installs workflows in your personal n8n nor sends reports to a production receiver.
+
+To check the configured ChatGPT login and live model generation, run `npm run build` followed by `node checks/author-proof.mjs --first-use --live-codex`. This sends a synthetic heartbeat brief through the real Codex CLI, checks independently specified outputs in disposable n8n containers, and keeps the draft local.

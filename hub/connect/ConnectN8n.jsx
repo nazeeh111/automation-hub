@@ -31,8 +31,8 @@ function ReadKeyField() {
 function Restart() {
   return <div className="hub-connect-note" role="status">
     <h4>Settings saved. Restart the Hub to connect.</h4>
-    <p>Quit Automation Hub. From your Hub checkout, stop and reopen it with the commands below. Then return to Automations to see your workflows.</p>
-    <pre><code>{'bash mac/hub stop\nbash mac/hub open'}</code></pre>
+    <p>In the Automation Hub Next menu choose <strong>Restart Background Service</strong>. Return to Automations to see your workflows.</p>
+    <details><summary>Restart from a checkout</summary><pre><code>{'bash mac/hub stop\nbash mac/hub open'}</code></pre></details>
   </div>;
 }
 

@@ -249,7 +249,7 @@ async function main({ operation, selected, code, workflow, fixtureCase, boundari
   }
   if (operation === 'validate') {
     validate(workflow, nodes);
-    return {};
+    return { engineVersion: fromN8n(`${root}/package.json`).version };
   }
   if (operation === 'compile') {
     const { stripImportStatements } = await import(fromN8n.resolve('@n8n/ai-workflow-builder'));

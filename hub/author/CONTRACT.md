@@ -214,6 +214,10 @@ runtime. For target-bound drafts those runtimes must also be separate from the
 attested publication container. See [the Studio contract](../studio/CONTRACT.md).
 Monitor loads recent executions of the published workflow on demand.
 
+## External author providers
+
+[Provider enrollment and CLI](PROVIDERS.md) document scoped access for Grokbot, Codex and other clients. The operator uses the same Studio review, binding and publication routes for provider-authored drafts.
+
 ## Host configuration
 
 - `HUB_AUTHOR_N8N_URL`: the new dedicated engine's `http://127.0.0.1:<port>` address.

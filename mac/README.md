@@ -7,7 +7,9 @@ bash mac/hub install
 bash mac/hub open
 ```
 
-Or double-click **Start Hub.command** to install on first use and open the native window. After installation, **Automation Hub Next** in `~/Applications` also opens it. The locally signed bundle opens on the n8n workflow canvas and includes the local service for the secondary authoring and worker views. It ships the locked production npm dependencies and uses the Node executable found at install time; reinstall if that executable moves.
+Or double-click **Start Hub.command** to install on first use and open the native window. After saving connection settings, choose **Automation Hub Next → Restart Background Service** in the Mac menu. Wait for active Studio and worker steps to finish before confirming.
+
+After installation, **Automation Hub Next** in `~/Applications` also opens it. The locally signed bundle opens on the n8n workflow canvas and includes the local service for the secondary authoring and worker views. It ships the locked production npm dependencies and uses the Node executable found at install time; reinstall if that executable moves.
 
 | Command | Result |
 | --- | --- |
@@ -33,6 +35,8 @@ Before an upgrade, [back up the stopped service](../maintenance/README.md#automa
 The native window checks the private service’s signed identity challenge and authenticated health response before it opens the n8n workflow visualizer. User-clicked links to the configured local n8n editor and approved n8n support sites open in the default browser.
 
 ## Disposable native check
+
+In a Finder-synced checkout, set `HUB_MAC_BUILD_DIR` to the same absolute, unsynced project build directory for both commands. macOS can attach Finder metadata to an app in a synced directory during signing.
 
 Run `bash mac/hub build` and `node checks/mac-smoke.mjs` from a logged-in Mac desktop. The check gives the bundled service a fresh data directory, ephemeral port, and separate LaunchAgent. It exercises workflow selection, graph and run evidence, the inspector, light and dark appearance, and editor browser handoff in WKWebView. It closes and reopens the AppKit window and checks that the service PID and authenticated health are unchanged. The clean screenshots are in `mac/.build/`. If macOS denies screen capture, the screenshots contain the visible WKWebView rather than the window frame. No system-wide Accessibility permission is required.
 

@@ -70,6 +70,7 @@ if (!args.length || (args.length === 1 && args[0] === '--list')) {
     if (key.startsWith('HUB_') || key.startsWith('GROKBOT_')) delete env[key];
   }
   env.HUB_STUDIO_PROOF = '1';
+  env.HUB_STUDIO_CONTEXT_PROOF = '1';
   env.HUB_CHECK_N8N_UPGRADE = '1';
   function run(command, argv) {
     const result = spawnSync(command, argv, {cwd:root, env, stdio:'inherit'});

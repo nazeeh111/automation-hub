@@ -33,7 +33,7 @@ Native screenshots and graph captures use a synthetic workflow or an explicitly 
 
 The [sample capture and provenance](../hub/sample/README.md) include four actual n8n executions, two versions of the dispatch workflow, a held outcome and a failed ledger audit. [Light](screenshots/dispatch-light.png) · [Dark](screenshots/dispatch-dark.png). Regenerate these screenshots with `HUB_UI_SCREENSHOTS=docs/screenshots node --test checks/ui-repro.mjs` after building.
 
-The live Codex CLI attempt used the existing ChatGPT login and stopped in drafting with `codex_quota` (“The configured Codex login has reached its usage limit.”). It produced no draft or publication. The successful proof used the real CLI with deterministic local responses and native n8n execution; it establishes the fixture lifecycle.
+The live first-use check on December 10, 2026 used the existing ChatGPT login to generate a local heartbeat draft. Two separate n8n 2.49.8 executions verified the ready and missing cases and numeric code 42. Chromium displayed passing evidence and the Hub rejected a publication attempt because the draft had no publication binding. The publication lifecycle check uses deterministic local model responses and a disposable n8n publisher. [Redacted live receipt](evidence/studio-live-first-use.json)
 
 ### Observed on the development Mac
 

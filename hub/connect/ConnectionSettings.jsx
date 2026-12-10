@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { Failure, label, Loading, safeLink, Status, Timestamp, useResource } from '../ui/AutomationParts.jsx';
 import Icon from '../ui/Icon.jsx';
+import ObsidianSetup from '../knowledge/ObsidianSetup.jsx';
 import BackupGuide from './BackupGuide.jsx';
 import ConnectN8n from './ConnectN8n.jsx';
 import DeploymentDiagnostics from './DeploymentDiagnostics.jsx';
@@ -192,6 +193,7 @@ export default function ConnectionSettings({ api, resource }) {
       </details>
     </section>
     {(local || remote) && <ReportingSetup remote={remote} />}
+    {local && <ObsidianSetup api={api} />}
     <BackupGuide remote={remote} />
   </section>;
 }

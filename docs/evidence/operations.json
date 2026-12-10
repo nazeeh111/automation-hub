@@ -1,0 +1,32 @@
+{
+  "verificationDate": "2026-12-10",
+  "environment": "Disposable local Hub data, n8n containers, Chromium and loopback receivers",
+  "checks": [
+    {
+      "command": "node --test checks/backup-hub.test.mjs checks/reporter-recovery.test.mjs checks/grokbot.test.mjs checks/deployment.test.mjs",
+      "passed": 9,
+      "result": "Restored authenticated Hub state; checked deployment roles and scoped reporter replay after loss of acknowledgement and restart."
+    },
+    {
+      "command": "node --test checks/backup-n8n.test.mjs",
+      "passed": 3,
+      "result": "Restored layer and mounted-home snapshots, decrypted the synthetic credential, verified mounted bytes and restored an empty instance.",
+      "limits": "No in-place upgrade or live state."
+    },
+    {
+      "command": "node checks/remote-rehearsal.mjs",
+      "result": "Passed isolated TLS and role checks, remote n8n schedule with the simulated Mac Hub stopped, Mac-only holds, replay of the exact local continuation, linked receipt and delivery to the synthetic receiver.",
+      "limits": "No separate physical host or production receiver."
+    },
+    {
+      "command": "node --test checks/obsidian.test.mjs",
+      "passed": 2,
+      "result": "Checked operator-only note access, revoked scope, symlink rejection, byte-identical review bindings and private no-overwrite handoff under concurrent preparation."
+    },
+    {
+      "command": "npm run build && node checks/obsidian-browser.mjs",
+      "result": "Built Settings displayed the approved fixture note and source revision and cleared the old view once the note moved out of scope.",
+      "limits": "Synthetic vault; canonical capture requires an attested host event and a writer-supported owning note state."
+    }
+  ]
+}

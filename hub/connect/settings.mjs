@@ -45,8 +45,20 @@ export function connectionState({ values }, env, engine) {
   return 'ready';
 }
 
+export function publicationState({ values }, env, engine) {
+  if (env.HUB_AUTHOR_N8N_API_KEY) return 'configured';
+  if (values.HUB_AUTHOR_N8N_API_KEY) return 'restart_required';
+  if (!engine?.scheduleVersion) return 'unavailable';
+  for (const source of [values, env]) {
+    const url = source.HUB_AUTHOR_N8N_URL;
+    if (url && url !== engine.origin && url !== engine.origin + '/') return 'configured';
+    if (source.HUB_AUTHOR_N8N_CONTAINER && source.HUB_AUTHOR_N8N_CONTAINER !== 'automation-hub-engine-local-n8n-1') return 'configured';
+  }
+  return 'ready';
+}
+
 export function saveSettings(directory, previous, env, engine, readKey) {
-  const { path, text, values, stamp } = previous;
+  const { values } = previous;
   const scheduleSetting = 'HUB_N8N_SCHEDULE_VERSION';
   const setSchedule = engine.scheduleVersion && !Object.hasOwn(env, scheduleSetting) && !Object.hasOwn(values, scheduleSetting);
   const next = {
@@ -55,6 +67,19 @@ export function saveSettings(directory, previous, env, engine, readKey) {
     HUB_N8N_API_KEY: readKey,
     ...(setSchedule && { [scheduleSetting]: engine.scheduleVersion }),
   };
+  appendSettings(directory, previous, env, engine, next, connectionState);
+}
+
+export function savePublication(directory, previous, env, engine, key) {
+  appendSettings(directory, previous, env, engine, {
+    HUB_AUTHOR_N8N_URL: engine.origin,
+    HUB_AUTHOR_N8N_CONTAINER: 'automation-hub-engine-local-n8n-1',
+    HUB_AUTHOR_N8N_API_KEY: key,
+  }, publicationState);
+}
+
+function appendSettings(directory, previous, env, engine, next, stateOf) {
+  const { path, text, values, stamp } = previous;
   const entries = Object.entries(next).filter(([name]) => !env[name] && !values[name]);
   const separator = text && !text.endsWith('\n') ? '\n' : '';
   const content = `${text}${separator}${entries.map(([name, value]) => `${name}=${value}\n`).join('')}`;
@@ -79,7 +104,7 @@ export function saveSettings(directory, previous, env, engine, readKey) {
       closeSync(fd);
     }
     const current = readSettings(directory);
-    if (current.stamp !== stamp || current.text !== text || connectionState(current, env, engine) !== 'ready') throw stale();
+    if (current.stamp !== stamp || current.text !== text || stateOf(current, env, engine) !== 'ready') throw stale();
     if (stamp === 'absent') {
       // Unlike rename, link cannot replace an operator's newly created file.
       linkSync(temporary, path);

@@ -58,3 +58,96 @@
 }
 @media(max-width:959px){.viz-collapse{display:none}.viz-star{opacity:1}.viz-run-list a{gap:8px;flex-wrap:wrap}.hub-index-footer a{min-height:44px}}
 @media(prefers-reduced-motion:reduce){.hub-index-item{transition:none}}
+
+.viz-library-home {
+  display: grid;
+  gap: 24px;
+  max-width: 760px;
+}
+.viz-library-home > section {
+  border-top: 1px solid var(--hub-line);
+  padding-top: 16px;
+}
+.viz-library-home h2,
+.viz-blocked h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.viz-library-home .viz-run-list {
+  margin: 4px 0 0;
+}
+.viz-run-list a > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.viz-run-list a small {
+  display: block;
+}
+.viz-run-brief {
+  padding-block: 16px;
+}
+.viz-run-facts {
+  gap: 0;
+}
+.viz-run-facts > div + div {
+  padding-inline-start: 16px;
+  border-inline-start: 1px solid var(--hub-line);
+}
+.viz-trigger-value {
+  display: grid;
+  gap: 4px;
+  font-weight: 550;
+}
+.viz-trigger-value small {
+  font-weight: 400;
+}
+.viz-run-facts .hub-status {font-size: inherit}
+.viz-blocked a {gap: 6px}
+.viz-run-facts .hub-status[data-tone="neutral"] {color: var(--hub-text)}
+.viz-blocked {
+  display: grid;
+  gap: 4px;
+  margin-block: 4px 12px;
+  padding: 8px 12px;
+  border-inline-start: 2px solid var(--hub-warn);
+  background: var(--hub-raised);
+}
+.viz-blocked a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+.viz-batch-counts {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+}
+.viz-group-title[aria-disabled="true"] {
+  cursor: default;
+}
+.hub-add:hover {
+  background: var(--hub-secondary);
+}
+@media(max-width:600px) {
+  .viz-run-facts > div:first-child {
+    border-bottom: 1px solid var(--hub-line);
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+  }
+  .viz-run-facts > div:nth-child(2) {
+    padding-inline-start: 0;
+    border: 0;
+  }
+}
+@media(max-width:959px) {
+  .viz-index-row {grid-template-columns:minmax(0,1fr) 44px}
+  .viz-star, .viz-blocked a {min-width:44px;min-height:44px}
+}
+
+@media(max-width:959px) {
+  .hub-desk-top:has(.viz-sample-label) .hub-desk-back .hub-icon {display:none}
+  .viz-return-live {white-space:nowrap}
+  .hub-desk-top:has(.viz-sample-label) .hub-desk-label {line-height:1.2}
+}

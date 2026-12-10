@@ -23,12 +23,13 @@ const makeRun = (id, workflow, status, resultData, extra) => ({
 
 function fixtures() {
   const schedule = makeNode('Every weekday', 'scheduleTrigger', 0, 90, {
-    parameters: { rule: { interval: [{ field: 'weeks', triggerAtDay: [1, 2, 3, 4, 5], triggerAtHour: 9 }] } },
+    parameters: { rule: { interval: [{ field: 'cronExpression', expression: '0 9 * * 1-5' }] } },
   });
   const summary = makeNode('Queue summary', 'set', 264, 90);
   const prior = makeWorkflow('queue', graphName, [schedule, summary], { [schedule.name]: links([routeTo(summary.name)]) });
   const current = makeWorkflow('queue', graphName, [schedule, makeNode('Current draft summary', 'set', 264, 90)],
     { [schedule.name]: links([routeTo('Current draft summary')]) }, 'v2');
+  current.activeVersionId = 'v1';
 
   const branchName = 'Route incoming tickets';
   const branch = makeWorkflow('tickets', branchName, [
@@ -156,6 +157,8 @@ test('the production graph preserves execution topology, safe node evidence, and
     process.env.HUB_N8N_URL = `http://127.0.0.1:${engine.address().port}`;
     process.env.HUB_N8N_API_KEY = 'browser-fixture-key';
     process.env.HUB_N8N_ARTIFACT_PREVIEWS = '1';
+    process.env.HUB_WORKER_FIXTURES = '1';
+    process.env.HUB_N8N_INSTANCE_ID = 'graph-fixture';
     const { startHub } = await import('../hub/service.mjs');
     hub = await startHub();
     const token = (await readFile(join(directory, 'ui.token'), 'utf8')).trim();
@@ -168,7 +171,32 @@ test('the production graph preserves execution topology, safe node evidence, and
     page.on('pageerror', error => pageErrors.push(error.message));
     page.setDefaultTimeout(5000);
     await page.goto(`${hub.origin}/#session=${encodeURIComponent(token)}`);
-    await exact(page, graphName).first().waitFor();
+    const rail = page.getByRole('complementary', { name: 'Automation index' });
+    const graphWorkflow = rail.getByRole('link', { name: graphName, exact: true });
+    await graphWorkflow.waitFor();
+    await page.getByRole('heading', { name: 'Workflow library' }).waitFor();
+    await rail.getByRole('button', { name: `Favorite ${graphName}` }).click();
+    await rail.getByRole('button', { name: `Unfavorite ${graphName}` }).waitFor();
+    await page.reload();
+    await rail.getByRole('button', { name: `Unfavorite ${graphName}` }).waitFor();
+
+    const runtime = (await readFile(join(directory, 'runtime.token'), 'utf8')).trim();
+    async function report(path, body) {
+      const result = await fetch(`${hub.origin}/api/workers${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${runtime}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.ok(result.ok, await result.text());
+    }
+    await report('/runs', {
+      runId: 'queue-fixture',
+      provider: { workflowId: 'queue', executionId: '42' },
+      items: ['first', 'second'].map(id => ({
+        id, worker: 'script.normalize', input: { text: `Review queue digest, batch item ${id}`, review: true },
+      })),
+    });
+    await report('/runs/queue-fixture/items/second/step', { revision: 0 });
 
     await page.goto(route('queue', '42'));
     await exact(inspector(page), 'Queue checked').waitFor();
@@ -177,6 +205,20 @@ test('the production graph preserves execution topology, safe node evidence, and
     assert.equal(await page.getByRole('group', { name: 'Recorded execution trace' }).count(), 0);
     assert.equal(await viewport(page).getByText('Current draft summary').count(), 0);
     assert.equal(await viewport(page).locator('svg.hub-graph-edges > path[data-incident="true"]').count(), 1);
+
+    const progress = page.getByRole('region', { name: 'Related worker batches' });
+    await progress.getByRole('heading', { name: 'Needs you' }).waitFor();
+    await exact(page.getByRole('region', { name: 'Automation summary' }), 'Projected from n8n schedule').waitFor();
+    await rail.getByRole('link', { name: 'Needs you 1', exact: true }).waitFor();
+    const action = progress.getByRole('link', { name: /queue-fixture \/ second/ });
+    assert.equal(await action.getAttribute('href'), '#automations?view=workers&run=queue-fixture&item=second');
+    await setTheme(page, 'light');
+    await capture(page, 'automation-hub-needs-you');
+    await action.click();
+    await page.getByRole('heading', { name: 'Review requested input' }).waitFor();
+    assert.match(page.url(), /run=queue-fixture&item=second$/);
+    await page.goto(route('queue', '42'));
+    await exact(inspector(page), 'Queue checked').waitFor();
 
     for (const theme of ['light', 'dark']) {
       await setTheme(page, theme);
@@ -201,6 +243,10 @@ test('the production graph preserves execution topology, safe node evidence, and
     await page.goto(route('queue'));
     await nodeButton(page, 'Current draft summary').waitFor();
     assert.equal(await inspector(page).getByText('Queue checked').count(), 0);
+    await page.getByLabel('Snapshot', { exact: true }).selectOption('version:v1');
+    await exact(page, 'Published version').waitFor();
+    await nodeButton(page, 'Queue summary').waitFor();
+    assert.equal(await viewport(page).getByText('Current draft summary').count(), 0);
 
     await page.goto(route('tickets', '43'));
     await exact(inspector(page), 'Review field is required').waitFor();

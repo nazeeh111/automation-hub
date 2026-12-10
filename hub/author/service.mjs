@@ -5,6 +5,8 @@ import { configuration as observerConfig } from '../n8n/client.mjs';
 import { boundNativeRevision, credentialPlan, sourceCredentials,
   unboundNativeRevision, verifyCredentialBindings, withoutCredentials } from './credentials.mjs';
 import { fixtureUrlQuery, httpRequestEvidenceVersion } from '../studio/http.mjs';
+import { projectStudioSource } from '../studio/source-context.mjs';
+import { providerDetail, requireProviderFields, workflowIdPattern } from './providers.mjs';
 import { hasInvocationSensitiveChecks, needsInvocationRetest } from '../studio/invocations.mjs';
 import { cutoverOriginal, inactive, matchesOriginal, pauseOriginal, readOriginal, restoreOriginal } from './cutover.mjs';
 import { authorConfig, isolatedN8n } from './n8n.mjs';
@@ -114,6 +116,8 @@ function detail(record, operation = currentOperation(record)) {
       message: 'A native authoring write is pending or could not be verified. Inspect the n8n publication engine before making further changes.',
     };
   }
+  delete result.providerSource;
+  if (record.providerSource) result.sourceNativeVersionId = record.providerSource.versionId;
   return result;
 }
 
@@ -161,7 +165,7 @@ async function detailWithPublicationLink(record, config, nativeFor) {
   return { ...result, publication: { ...result.publication, instanceId } };
 }
 
-async function library(store, query) {
+async function library(store, query, provider) {
   const limitText = query.get('limit') ?? '30';
   const limit = Number(limitText);
   const search = (query.get('q') ?? '').trim().toLowerCase();
@@ -180,6 +184,7 @@ async function library(store, query) {
     } catch { fail(400, 'invalid_library_cursor', 'Use the cursor from the same library search.'); }
   }
   const matching = (await store.list()).filter(record => {
+    if (provider && record.provider !== provider.id) return false;
     if (cursor && (record.createdAt > cursor[0] || (record.createdAt === cursor[0] && record.id >= cursor[1]))) return false;
     const title = record.draft?.workflow.name ?? '';
     return !search || title.toLowerCase().includes(search) || record.request.toLowerCase().includes(search);
@@ -190,6 +195,7 @@ async function library(store, query) {
     const operation = currentOperation(record);
     return {
       id: record.id, request: record.request, title: record.draft?.workflow.name ?? null,
+      ...(record.provider && { provider: record.provider }),
       status: record.pending ? 'recovery_required' : record.status, createdAt: record.createdAt,
       checkedAt: record.monitor?.checkedAt ?? record.test?.testedAt ?? null,
       publishedWorkflowId: record.publication?.workflowId ?? null,
@@ -269,7 +275,7 @@ function requireCutoverEngine(native) {
   }
 }
 
-async function generate(record, native, directory, studio, evidence) {
+async function generate(record, native, directory, studio, evidence, candidate) {
   if (record.publication) conflict('Create a repair request to revise a published workflow.');
   if (record.rollback) conflict('Create a fresh request after rolling back cutover.');
   const source = record.observedWorkflow;
@@ -280,9 +286,16 @@ async function generate(record, native, directory, studio, evidence) {
   if (source && (target?.id !== record.workflowId || target.versionId !== source.versionId)) {
     conflict('The observed workflow version changed. Reopen the workflow and propose a revision from the current version.');
   }
+  if (record.providerSource && (native?.identity !== record.providerSource.instance ||
+      target?.versionId !== record.providerSource.versionId ||
+      nativeRevision(target) !== record.providerSource.revision)) {
+    conflict('The granted workflow or its native version changed. Inspect it again and open a new request.');
+  }
   if (target?.isArchived) fail(422, 'archived_workflow', 'An archived workflow cannot be the basis of a new publication.');
   const previous = target ? { ...workflowBody(target), nodes: target.nodes.map(withoutCredentials) } : null;
-  const proposal = await studio.createStudioDraft({
+  const proposal = candidate ? await studio.validateProviderDraft({
+    candidate, criteria: record.criteria, currentWorkflow: target,
+  }) : await studio.createStudioDraft({
     directory, request: record.request, criteria: record.criteria,
     currentWorkflow: previous, monitorEvidence: evidence ?? null,
   });
@@ -301,7 +314,8 @@ async function generate(record, native, directory, studio, evidence) {
   record.draft = {
     ...proposal, publicationMode, baselineActive,
     ...(original && { cutover: { workflowId: original.workflowId, name: original.name, versionId: original.versionId } }),
-    revision: fingerprint({ request: record.id, instance: record.instance, baseRevision, proposal, publicationMode, baselineActive }),
+    revision: fingerprint({ request: record.id, instance: record.instance, baseRevision, proposal, publicationMode, baselineActive,
+      ...(candidate && { precedingRevision: record.draft?.revision ?? null }) }),
     createdAt: now(),
   };
   record.credentialSource = sourceCredentials(target?.nodes ?? []);
@@ -943,9 +957,165 @@ async function authorContext(directory, emit) {
     lock: (id, operation) => serial(join(root, id), operation) };
 }
 
-async function route({ method, path, body, directory, query = new URLSearchParams(), emit, role },
+function providerRequest(record, provider) {
+  if (record?.provider !== provider.id) fail(404, 'request_not_found', 'Authoring request was not found.');
+  return record;
+}
+
+function providerWorkflow(provider, workflowId) {
+  if (!workflowIdPattern.test(workflowId) || !provider.workflows.has(workflowId)) {
+    fail(404, 'workflow_not_granted', 'Workflow was not found in this provider’s grants.');
+  }
+}
+
+const providerVersion = target => {
+  if (typeof target?.versionId !== 'string' || !target.versionId || target.isArchived) {
+    fail(409, 'provider_source_unavailable', 'An unarchived workflow with a native version is required.');
+  }
+  return target.versionId;
+};
+
+async function providerRoute({ method, path, body, directory, query, emit, provider },
+  { runner, loadStudio, nativeFor, draftNative, testNative }) {
+  const context = await authorContext(directory, emit);
+  const { root, store, lock } = context;
+  const suffix = path.slice(collection.length);
+  const reply = record => providerDetail(detail(record));
+
+  if (method === 'GET' && !suffix) {
+    const view = query.get('view') ?? 'library';
+    if (view === 'grants') return { provider: provider.id, workflowIds: [...provider.workflows] };
+    if (view === 'library') return library(store, query, provider);
+    fail(400, 'invalid_author_view', 'Use the provider library or grants view.');
+  }
+
+  const workflow = /^[/]workflows[/]([^/]+)$/.exec(suffix);
+  if (workflow && method === 'GET') {
+    const workflowId = workflow[1];
+    providerWorkflow(provider, workflowId);
+    const native = await nativeFor({});
+    const target = await native.get(workflowId);
+    const versionId = providerVersion(target);
+    const studio = await (await loadStudio()).studioCapabilities();
+    const source = projectStudioSource(target, null, studio.nodeTypes ?? []);
+    return { workflowId, versionId, active: target.active === true, source: source.currentWorkflow };
+  }
+
+  if (method === 'POST' && !suffix) {
+    requireProviderFields(body, ['id', 'request', 'criteria', 'workflowId', 'nativeVersionId']);
+    checkId(body.id, 'Request ID');
+    const record = requestRecord(body);
+    record.provider = provider.id;
+    if (record.workflowId) {
+      providerWorkflow(provider, record.workflowId);
+      if (typeof body.nativeVersionId !== 'string' || !body.nativeVersionId) {
+        fail(400, 'invalid_provider_request', 'Inspect the granted workflow before creating a revision request.');
+      }
+    } else if (body.nativeVersionId !== undefined) {
+      fail(400, 'invalid_provider_request', 'A native version requires a granted workflow ID.');
+    }
+    return lock(record.id, async () => {
+      const current = await store.find(record.id);
+      if (current) {
+        providerRequest(current, provider);
+        if (!same([current.request, current.criteria, current.workflowId, current.providerSource?.versionId],
+          [record.request, record.criteria, record.workflowId, body.nativeVersionId])) {
+          fail(409, 'request_id_conflict', 'This request ID already belongs to different authoring requirements.');
+        }
+        return reply(current);
+      }
+      if (record.workflowId) {
+        const native = await nativeFor(record);
+        const target = await native.get(record.workflowId);
+        const versionId = providerVersion(target);
+        revision(body.nativeVersionId, versionId);
+        record.instance = native.identity;
+        record.providerSource = { instance: native.identity, versionId, revision: nativeRevision(target) };
+      }
+      await store.save(record);
+      return reply(record);
+    });
+  }
+
+  const [, id, action] = /^[/]([^/]+)(?:[/]([^/]+))?$/.exec(suffix) ?? [];
+  if (!uuid.test(id ?? '') || !((method === 'GET' && !action) ||
+      (method === 'POST' && ['draft', 'test', 'monitor', 'repair'].includes(action)))) {
+    fail(403, 'provider_action_forbidden', 'This operation is outside the author provider role.');
+  }
+  if (method === 'GET') return reply(providerRequest(await store.get(id), provider));
+
+  await runner.open(root, context);
+  return lock(id, async () => {
+    const record = providerRequest(await store.get(id), provider);
+    if (record.pending || activeOperation(currentOperation(record))) conflict('Resolve the active operation first.');
+    if (action === 'monitor' || action === 'repair') {
+      requireProviderFields(body, action === 'monitor' ? ['revision'] : ['revision', 'id', 'request', 'criteria']);
+      revision(body.revision, record.publication?.revision);
+      const native = await nativeFor(record);
+      if (action === 'monitor') return reply(await monitor(record, native, store));
+      checkId(body.id, 'Repair request ID');
+      const child = requestRecord({ ...body, workflowId: record.publication.workflowId }, record.id);
+      if (child.id === id) conflict('Use a new request ID for the repair.');
+      child.provider = provider.id;
+      const existingChild = current => {
+        if (current) {
+          providerRequest(current, provider);
+          if (!same([current.parentId, current.request, current.criteria], [id, child.request, child.criteria])) {
+            fail(409, 'request_id_conflict', 'This request ID already belongs to different authoring requirements.');
+          }
+          return reply(current);
+        }
+      };
+      const existing = existingChild(await store.find(child.id));
+      if (existing) return existing;
+      return lock(child.id, async () => {
+        const raced = existingChild(await store.find(child.id));
+        if (raced) return raced;
+        if (record.rollback) conflict('The publication was rolled back. Inspect the intended workflow.');
+        const target = await native.get(child.workflowId);
+        child.instance = native.identity;
+        child.providerSource = { instance: native.identity, versionId: providerVersion(target), revision: nativeRevision(target) };
+        await store.save(child);
+        return reply(child);
+      });
+    }
+    if (record.credentialStage || record.publication || record.rollback) {
+      conflict('Create a separate repair or revision request for a staged or published workflow.');
+    }
+    if (record.workflowId && !record.parentId) providerWorkflow(provider, record.workflowId);
+    return runner.diagnostic(async () => {
+      const studio = await loadStudio();
+      if (action === 'draft') {
+        requireProviderFields(body, ['expectedRevision', 'candidate']);
+        if (body.expectedRevision !== (record.draft?.revision ?? null)) {
+          conflict('The requested revision is stale or missing. Refresh and review the current revision.');
+        }
+        if (!body.candidate || typeof body.candidate !== 'object' || Array.isArray(body.candidate)) {
+          fail(400, 'invalid_provider_request', 'Submit a native workflow candidate and its fixture plan.');
+        }
+        await generate(record, await draftNative(record), root, studio, null, body.candidate);
+      } else {
+        requireProviderFields(body, ['revision']);
+        revision(body.revision, record.draft?.revision);
+        const native = await testNative(record);
+        record.test = null;
+        record.status = 'drafted';
+        await store.save(record);
+        await test(record, body, native, studio);
+      }
+      await store.save(record);
+      return reply(record);
+    });
+  });
+}
+
+async function route({ method, path, body, directory, query = new URLSearchParams(), emit, role, provider },
   { runner, loadStudio, nativeFor, draftNative, testNative, bindTarget, localDraft }) {
   if (path !== collection && !path.startsWith(`${collection}/`)) return undefined;
+  if (provider && role === `provider:${provider.id}`) {
+    return providerRoute({ method, path, body, directory, query, emit, provider },
+      { runner, loadStudio, nativeFor, draftNative, testNative });
+  }
   if (role && role !== 'ui') fail(403, 'authoring_forbidden', 'Authoring requires a private Hub session.');
   const suffix = path.slice(collection.length);
   const match = /^\/([^/]+)(?:\/([^/]+))?$/.exec(suffix);
@@ -1013,6 +1183,7 @@ async function route({ method, path, body, directory, query = new URLSearchParam
   if (action === 'build') {
     const result = await lock(id, async () => {
       const record = await store.get(id);
+      if (record.provider && !body?.bindRevision) conflict('The provider submits revisions for this request.');
       return detail(record, await queueBuild(record, body, store, queueLock, bindTarget));
     });
     runner.kick();
@@ -1021,6 +1192,7 @@ async function route({ method, path, body, directory, query = new URLSearchParam
   return lock(id, async () => {
     const record = await store.get(id);
     if (action === 'cancel') return detail(record, await cancelBuild(record, body, store));
+    if (action === 'draft' && record.provider) conflict('The provider submits revisions for this request.');
     if (activeOperation(currentOperation(record))) {
       conflict('Build and test is still active for this request.');
     }

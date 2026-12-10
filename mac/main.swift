@@ -8,6 +8,7 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     private let status = NSTextField(wrappingLabelWithString: "Connecting to the local service…")
     private let connectionPanel = NSView()
     private var retry: NSButton!
+    private var repairService: NSMenuItem!
     private var web: WKWebView?
     private var origin: URL?
     private var connection: Task<Void, Never>?
@@ -47,6 +48,8 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         appItem.submenu = app
         let reconnect = app.addItem(withTitle: "Reconnect", action: #selector(reconnect), keyEquivalent: "r")
         reconnect.target = self
+        repairService = app.addItem(withTitle: "Restart Background Service…", action: #selector(confirmServiceRestart), keyEquivalent: "")
+        repairService.target = self
         app.addItem(.separator())
         app.addItem(withTitle: "Hide Automation Hub Next", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Automation Hub Next", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -100,7 +103,38 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         ])
     }
 
-    @objc private func reconnect() {
+    @objc private func confirmServiceRestart() {
+        guard window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Restart the Hub background service?"
+        alert.informativeText = "This loads saved connection settings. Wait for active Studio tests and local worker steps to finish first. Your workflows continue running in n8n."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Restart Service")
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            if answer == .alertSecondButtonReturn { self?.restartService() }
+        }
+    }
+
+    private func restartService() {
+        guard let directory = Bundle.main.object(forInfoDictionaryKey: "HubDataDirectory") as? String else { return }
+        let endpoint = URL(fileURLWithPath: directory).appendingPathComponent("endpoint.json")
+        let before = try? endpointStamp(endpoint)
+        do {
+            try InstalledService.restart()
+            connect(after: before, endpointFile: endpoint)
+        } catch {
+            showFailure("The installed background service could not restart. Open Start Hub.command to restore the managed installation.")
+        }
+    }
+
+    private func endpointStamp(_ file: URL) throws -> String {
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        return "\(attributes[.systemFileNumber] ?? "")/\(attributes[.creationDate] ?? "")"
+    }
+
+    @objc private func reconnect() { connect(after: nil, endpointFile: nil) }
+
+    private func connect(after previous: String?, endpointFile: URL?) {
         connection?.cancel()
         disconnectWeb()
         connectionPanel.isHidden = false
@@ -116,6 +150,10 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             let deadline = ContinuousClock.now + .seconds(20)
             repeat {
                 do {
+                    if let previous, let file = endpointFile, (try? endpointStamp(file)) == previous {
+                        try await Task.sleep(for: .milliseconds(200))
+                        continue
+                    }
                     let endpoint = try await HubEndpoint.verify(directory: dataDirectory)
                     guard !Task.isCancelled else { return }
                     load(endpoint)
@@ -125,7 +163,7 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
                 }
             } while !Task.isCancelled && ContinuousClock.now < deadline
             if !Task.isCancelled {
-                showFailure("Couldn’t verify the local service. Open Start Hub.command or check the service logs, then retry.")
+                showFailure("Couldn’t verify the local service. Use Restart Background Service in the app menu, then retry.")
             }
         }
     }

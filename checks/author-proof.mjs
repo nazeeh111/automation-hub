@@ -11,7 +11,10 @@ import { guardStudioContainers } from './author-docker.mjs';
 import { installResponsesFixture } from './author-responses.mjs';
 
 const firstUse = process.argv.includes('--first-use');
-const fixtureCodex = firstUse || process.argv.includes('--fixture-codex');
+const liveCodex = process.argv.includes('--live-codex');
+assert(!liveCodex || (firstUse && !process.argv.includes('--fixture-codex')),
+  '--live-codex requires --first-use and cannot be combined with --fixture-codex.');
+const fixtureCodex = (firstUse && !liveCodex) || process.argv.includes('--fixture-codex');
 const renderBrowser = firstUse || process.argv.includes('--browser');
 const proofId = randomUUID();
 const proofRoot = resolve('.data/author-fixture');
@@ -483,8 +486,32 @@ async function verifyFirstUse(verified) {
   assert.equal(verified.draft.publicationBound, false);
   assert.equal(verified.publication, null);
   assert.equal(verified.test.revision, verified.draft.revision);
-  assert.equal(verified.test.cases.length, 2);
-  assert.equal(verified.test.checks.length, 3);
+  if (liveCodex) {
+    const { nodes, settings } = verified.draft.workflow;
+    const trigger = nodes.find(node => node.name === verified.draft.boundaries.trigger);
+    assert.equal(trigger.type, 'n8n-nodes-base.scheduleTrigger');
+    assert.equal(settings.timezone, 'UTC');
+    const [interval, ...others] = trigger.parameters.rule.interval;
+    assert.equal(others.length, 0);
+    assert(interval.field === 'seconds' && interval.secondsInterval === 5 ||
+      interval.field === 'cronExpression' && interval.expression === '*/5 * * * * *',
+    'Live proposal must configure a single five-second schedule.');
+    const outputs = new Map(verified.draft.cases.map(({ name, input }) =>
+      [name, typeof input[0]?.timestamp === 'string' ? 'ready' : 'missing']));
+    const { checks } = verified.test;
+    const value = (check, key) => check.field.length === 1 && check.field[0] === key ? check.actual :
+      check.field.length === 0 ? check.actual?.[key] : undefined;
+    for (const expected of ['ready', 'missing']) {
+      assert(checks.some(check => check.criterion === 1 && check.item === 0 &&
+        outputs.get(check.case) === expected && value(check, 'status') === expected),
+      `Live proposal must demonstrate ${expected} from the corresponding native fixture input.`);
+    }
+    assert(checks.some(check => check.criterion === 2 && value(check, 'code') === 42),
+      'Live proposal must demonstrate the native numeric code.');
+  } else {
+    assert.equal(verified.test.cases.length, 2);
+    assert.equal(verified.test.checks.length, 3);
+  }
   const page = await browserPage();
   await page.goto(`${hub.origin}/#automations?view=authoring&request=${verified.id}`);
   await page.getByText('Isolated run passed', { exact: true }).waitFor();

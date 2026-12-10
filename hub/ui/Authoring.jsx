@@ -336,6 +336,7 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
       <button type="button" className="hub-button hub-button-plain" onClick={back}>All requests</button>
       <h1 className="hub-detail-title" tabIndex={-1} ref={heading}>{title || 'Automation request'}</h1>
       {detail && <div className="hub-evidence-meta"><Status value={detail.status} /><Timestamp value={detail.updatedAt} />
+        {detail.provider && <span>Submitted by {detail.provider}</span>}
         <a href={automationLink('authoring',{new:'1',from:id})}>Reuse brief</a></div>}
       {detail && title !== detail.request && <details className="hub-disclosure"><summary>Original request</summary>
         <p className="hub-request-text">{detail.request}</p></details>}
@@ -442,11 +443,15 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
         {!building && ((canEdit && (evidenceRetest || (staged && !testedDraft))) || recovery?.canRetest) &&
           <button className="hub-button" disabled={buildDisabled || Boolean(confirmation)}
             onClick={() => action('test', { revision: detail.draft.revision })}>Retest reviewed draft</button>}
-        {canEdit && !staged && <button className={`hub-button${testedDraft ? '' : ' hub-button-primary'}`}
+        {canEdit && !staged && !detail.provider && <button className={`hub-button${testedDraft ? '' : ' hub-button-primary'}`}
            disabled={rebuilding || (!capabilities?.configured && !canBuildLocally) || Boolean(confirmation)}
           onClick={() => enqueue('build', retryable ? { retryOf: detail.operation.id } : undefined)}>
            {retryable ? 'Retry build' : testedDraft ? 'Rebuild and test' : 'Build and test'}
          </button>}
+        {canEdit && detail.provider && detail.draft && !staged && !evidenceRetest && !testedDraft &&
+          <button className="hub-button hub-button-primary"
+            disabled={rebuilding || !capabilities?.studioReady || Boolean(confirmation)}
+            onClick={() => action('test', { revision: detail.draft.revision })}>Test submitted draft</button>}
         {localDraft && canEdit && capabilities?.publicationReady && <button className="hub-button hub-button-primary"
           type="button" disabled={buildDisabled || Boolean(confirmation)}
           onClick={() => enqueue('build', { bindRevision: detail.draft.revision })}>Bind and retest for publication</button>}

@@ -137,3 +137,44 @@ enum BrowserDestination {
         host.map { ["localhost", "127.0.0.1", "[::1]"].contains($0.lowercased()) } ?? false
     }
 }
+
+enum InstalledService {
+    private enum Failure: Error { case installation, launchctl }
+
+    static func restart() throws {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let bundle = home.appendingPathComponent("Applications/Automation Hub Next.app")
+        guard Bundle.main.bundleURL.standardizedFileURL.path == bundle.standardizedFileURL.path else {
+            throw Failure.installation
+        }
+        let label = "local.automationhub.next.service"
+        let agent = home.appendingPathComponent("Library/LaunchAgents/\(label).plist")
+        let values = try FileManager.default.attributesOfItem(atPath: agent.path)
+        guard values[.type] as? FileAttributeType == .typeRegular,
+              (values[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
+              let mode = values[.posixPermissions] as? NSNumber, mode.intValue & 0o022 == 0,
+              let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: agent), format: nil) as? [String: Any],
+              plist["Label"] as? String == label, let args = plist["ProgramArguments"] as? [String],
+              args.count == 4, args[3] == bundle.appendingPathComponent("Contents/Resources/hub/service.mjs").path else {
+            throw Failure.installation
+        }
+        let domain = "gui/\(getuid())"
+        let target = "\(domain)/\(label)"
+        func launchctl(_ arguments: [String]) throws -> Bool {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            process.arguments = arguments
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus == 0
+        }
+        if try launchctl(["print", target]) {
+            // The KeepAlive LaunchAgent restarts after Hub's graceful SIGTERM handler.
+            guard try launchctl(["kill", "SIGTERM", target]) else { throw Failure.launchctl }
+        } else {
+            guard try launchctl(["bootstrap", domain, agent.path]) else { throw Failure.launchctl }
+        }
+    }
+}
