@@ -59,3 +59,5 @@ A `candidate` has `summary`, `workflow` and `fixturePlan`. Use a native graph `{
 An edited draft clears the prior test. A stale draft or changed native baseline returns `409`; inspect again and review before resubmitting. Drafting a new workflow can run locally with Studio configured and no publication target. The operator binds the exact draft to the production target and retests in Studio. The provider role cannot stage or bind credentials, publish, activate, roll back, or reconcile native operations.
 
 Run `node --test checks/provider-enrollment.test.mjs checks/author-provider.test.mjs` for the fresh loopback CLI exercise with a synthetic native API. Add `HUB_CHECK_PROVIDER_NATIVE=1` to send the edited Grokbot draft through the pinned Docker-backed Studio schema and a real isolated n8n fixture run. Both modes keep native publication mocked and use synthetic workflow data. Add `HUB_CHECK_PROVIDER_BROWSER=1` after building to verify the grant and revoke controls in Chromium. They do not call a hosted provider or a live workflow.
+
+[View a local author enrollment in the synthetic onboarding fixture](../../docs/screenshots/author-client-setup.png).
