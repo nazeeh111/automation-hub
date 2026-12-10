@@ -30,6 +30,10 @@ Open `http://127.0.0.1:5678` and complete owner setup. Connect using the Hub's m
 
 The engine binds only to loopback and stays running after you close the Hub, editor, or shell. Docker Desktop must remain running. `automation-hub-engine-local_data` retains workflows, records, and n8n's encryption key. Use `docker compose -p automation-hub-engine-local -f engine/compose.yaml stop` to pause it. Keep the same volume when replacing the container and avoid `down --volumes`.
 
+Docker console logs rotate at `10m` per file and retain three files. This bounds diagnostic log growth; it does not prune n8n execution records or the data volume. The setting applies when a container is created or recreated, not on a simple restart. Existing containers retain their previous logging configuration. See [Docker's logging options](https://docs.docker.com/engine/logging/drivers/json-file/).
+
+Before applying this Compose revision to an existing engine, compare its current nonsecret settings with `docker compose -p automation-hub-engine-local -f engine/compose.yaml config`. Preserve the selected port, timezone and publication/scheduler mode. Recreating from the current file can apply other configuration changes, including the explicit publication and scheduler defaults below. Quiesce active work, retain a verified backup and use an approved maintenance window for that change; do not recreate a personal engine merely to enable log rotation. The Hub's separate private `service.out.log` and `service.err.log` are not controlled by this Docker setting.
+
 Studio's **Review cutover** requires synchronous trigger teardown. To opt in, set `HUB_ENGINE_PUBLICATION_OUTBOX=false` in the managed engine's persistent Compose environment and apply the configuration during an approved maintenance window. Keep using that environment for future Compose runs. This selects n8n's in-memory Schedule Trigger instead of its default durable scheduler. The default engine continues to support ordinary Studio publication and observation.
 
 ## Optional: enable supported native controls

@@ -3,6 +3,7 @@ import { Failure, label, Loading, safeLink, Status, Timestamp, useResource } fro
 import Icon from '../ui/Icon.jsx';
 import { automationLink } from '../ui/routes.mjs';
 import ObsidianSetup from '../knowledge/ObsidianSetup.jsx';
+import AuthorProviders from './AuthorProviders.jsx';
 import BackupGuide from './BackupGuide.jsx';
 import ConnectN8n from './ConnectN8n.jsx';
 import DeploymentDiagnostics from './DeploymentDiagnostics.jsx';
@@ -179,6 +180,8 @@ export default function ConnectionSettings({ api, resource }) {
       {(local || remote) && <ExistingWorkspace baseUrl={connection?.baseUrl} remote={remote} />}
     </section>
     {local && <StudioSetup api={api} />}
+    {local && <AuthorProviders api={api} instanceId={connection?.instanceId}
+      workflows={(data?.workflows ?? []).filter(workflow => !workflow.archived)} />}
     <section className="hub-connect" aria-label="Worker setup">
       <div className="hub-connect-heading">
         <span className="hub-connect-mark"><Icon name="settings" /></span>
@@ -194,7 +197,7 @@ export default function ConnectionSettings({ api, resource }) {
           : <p>Use <code>http://host.docker.internal:&lt;Hub port&gt;</code> for Docker Desktop or <code>http://127.0.0.1:&lt;Hub port&gt;</code> for host n8n. See <code>hub/workers/CONTRACT.md</code> for the policy schema and workflow import steps.</p>}
       </details>
     </section>
-    {(local || remote) && <ReportingSetup remote={remote} />}
+    {(local || remote) && <ReportingSetup api={api} remote={remote} />}
     {local && <ObsidianSetup api={api} />}
     <BackupGuide remote={remote} />
   </section>;

@@ -50,7 +50,11 @@ Context is captured when a new event is recorded. Enabling a grant does not back
 
 ## Outbound consumer
 
-The bridge runs as a separate process on the Hub host. It requires this configuration from a private environment source:
+In **Connection settings → Reporting bridge**, open **Preview reporting data** to see the same read-only summary used by the local command, or select **Outbound events** to inspect the redacted projection delivered to a receiver. **Read reports locally** shows the summary command for this Hub.
+
+To run the bridge through the Hub, open **Configure outbound delivery**. Save the exact receiver URL and a token issued by that receiver. Saving leaves delivery disabled. Stop any separately installed reporting process, check the approval beside the saved URL, then choose **Enable delivery**. New URLs and replacement tokens start at the current feed position. Disabling and re-enabling an unchanged receiver preserves its checkpoint and receipt keys. The Hub keeps the token in its private state and never returns it to the settings screen. The Hub must be running to deliver updates. **Disable delivery** stops further sends and preserves the checkpoint. Reconcile the saved receiver before resuming a held delivery.
+
+For deployments that manage a separate process on the Hub host, use the following private configuration instead:
 
 | Setting | Meaning |
 | --- | --- |
@@ -59,7 +63,9 @@ The bridge runs as a separate process on the Hub host. It requires this configur
 | `GROKBOT_OUTBOUND_URL` | Exact operator-approved receiver URL. Use HTTPS, or HTTP on `127.0.0.1` for a local receiver. Redirects are rejected. |
 | `GROKBOT_OUTBOUND_TOKEN` | Separate bearer secret for that receiver. |
 
-Run `node hub/reporting/grokbot.mjs once` to replay to the current tail, or `node hub/reporting/grokbot.mjs watch` to poll every five seconds when caught up. Either command accepts an absolute path to an owner-only `0600` environment file as its last argument. When supplied, the file is the bridge's configuration source. A new state directory starts from the beginning of the retained feed. The bridge forwards all projected records, including anonymous ones. Configure the receiving side to decide which records are worth surfacing and to render aliases as text and links as links.
+Run `node hub/reporting/grokbot.mjs once` to replay to the current tail, or `node hub/reporting/grokbot.mjs watch` to poll every five seconds when caught up. Either command accepts an absolute path to an owner-only `0600` environment file as its last argument. When supplied, the file is the bridge's configuration source. A new CLI state directory starts from the beginning of the retained feed. Review that backlog before switching recipients. The bridge forwards all projected records, including anonymous ones. Configure the receiving side to decide which records are worth surfacing and to render aliases as text and links as links.
+
+Use one delivery process per Hub. The supported CLI and the Hub-managed bridge share an exclusive lease, and the CLI refuses to deliver while the Hub configuration is enabled. To migrate from an older bridge, unload it before enabling Hub-managed delivery.
 
 The receiver contract is a JSON `POST` with `{schema: "grokbot-v1", key, feed, event}`. The `Idempotency-Key` header and body `key` are both `<feed>:<event.reference>`. The receiver must durably deduplicate that key **before** acknowledging with a 2xx JSON body `{key, status: "accepted"}`. A repeated committed key returns `{key, status: "duplicate"}` without producing another effect, even if the feed has since redacted its context. Acknowledgment means receipt at this boundary; it is not evidence of message delivery to a person.
 
@@ -80,3 +86,5 @@ launchctl bootstrap "gui/$(id -u)" "$agent"
 Use `launchctl bootout "gui/$(id -u)/local.automationhub.grokbot"` to unload it before changing its configuration. After reconciling a fatal error in an already loaded job, use `launchctl kickstart "gui/$(id -u)/local.automationhub.grokbot"` to resume. Preserve `GROKBOT_STATE_DIR` throughout.
 
 The bridge requires a receiver or adapter implementing the receipt contract. The loopback proof (`node --test checks/grokbot.test.mjs`) covers the real observer, worker ledgers, scoped exact item routes, pagination, committed-but-lost receipts, and replay across a Hub restart. It does not verify a deployed Grokbot receiver or personal accounts.
+
+After building the UI, `node checks/connect-ui.mjs` verifies the settings flow with a disposable loopback receiver. It checks the redacted previews, exact receiver approval, restart after a lost acknowledgement, disable, and a receiver change that starts at the current feed position.

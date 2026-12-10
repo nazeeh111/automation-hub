@@ -9,7 +9,9 @@ import {DatabaseSync} from 'node:sqlite';
 import {localDeploymentRoute} from './connect/deployment.mjs';
 import {knowledgeRoute} from './knowledge/service.mjs';
 import {openLedger,reject} from './ledger.mjs';
-import {enrolledProviders} from './author/providers.mjs';
+import {managedReporting} from './reporting/settings.mjs';
+import {enrolledProviders,providerRolePrefix} from './author/providers.mjs';
+import {authorEnrollmentRoute,conventionalAuthorDirectory} from './author/enrollment.mjs';
 
 const dist = fileURLToPath(new URL('../dist/',import.meta.url));
 const mime = {'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.ico':'image/x-icon'};
@@ -51,7 +53,7 @@ async function readBody(request) {
 }
 
 export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
-  port=Number(process.env.HUB_PORT ?? 4321),modules}={}) {
+  port=Number(process.env.HUB_PORT ?? 4321),modules,providerTokenDirectory=conventionalAuthorDirectory()}={}) {
   if (!isAbsolute(directory)) throw new Error('HUB_DATA_DIR must be absolute.');
   if (!modules) {
     const [n8n,author,workers]=await Promise.all([import('./n8n/service.mjs'),import('./author/service.mjs'),import('./workers/service.mjs')]);
@@ -74,11 +76,13 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
   try {
     lease.exec('BEGIN EXCLUSIVE');
     const tokens = Object.fromEntries(await Promise.all(roles.map(async r=>[r,await privateToken(directory,r)])));
-    const providers = modules.author?.authorRoute ? await enrolledProviders(directory) : new Map();
-    for (const [role, provider] of providers) tokens[role] = provider.token;
-    const enabledRoles = Object.keys(tokens);
-    if (new Set(Object.values(tokens)).size!==enabledRoles.length)
-      throw new Error('Hub roles must have distinct private tokens.');
+    const providerRegistry = async () => {
+      const providers = modules.author?.authorRoute ? await enrolledProviders(directory) : new Map();
+      const values = [...Object.values(tokens), ...[...providers.values()].map(provider=>provider.token)];
+      if (new Set(values).size!==values.length) throw new Error('Hub roles must have distinct private tokens.');
+      return providers;
+    };
+    await providerRegistry();
     ledger = openLedger(directory);
     let workerRecovery='ready';
     if (modules.workers?.startWorkers) {
@@ -94,7 +98,10 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
       timer.unref();
       stops.push(async()=>{clearInterval(timer);await running;await modules.workers.stopWorkers?.({directory});});
     }
-    const routes = {n8n:modules.n8n?.n8nRoute,connect:modules.connect?.connectRoute,sample:modules.sample?.sampleRoute,
+    const reporting = await managedReporting(directory, async token => [
+      ...Object.values(tokens), process.env.HUB_N8N_API_KEY, process.env.HUB_AUTHOR_N8N_API_KEY, process.env.HUB_N8N_MCP_TOKEN,
+    ].includes(token) || [...(await providerRegistry()).values()].some(provider=>provider.token===token));
+    const routes = {reporting:reporting.route,n8n:modules.n8n?.n8nRoute,connect:modules.connect?.connectRoute,sample:modules.sample?.sampleRoute,
       author:modules.author?.authorRoute,workers:modules.workers?.workerRoute,
       knowledge:modules.knowledge?.knowledgeRoute,
       deployment:modules.deployment?.deploymentRoute ?? localDeploymentRoute};
@@ -124,19 +131,30 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
         const challenge = url.searchParams.get('challenge');
         if (method==='GET' && path==='/api/identity' && /^[a-f0-9]{64}$/.test(challenge || '')) {
           const role = url.searchParams.get('role') || 'ui';
-          if (!enabledRoles.includes(role)) reject(400,'Unknown role.');
-          return json(200,{proof:createHmac('sha256',tokens[role]).update(`hub-v1:${origin}:${challenge}`).digest('hex')});
+          const token = roles.includes(role) ? tokens[role] : role.startsWith(providerRolePrefix)
+            ? (await providerRegistry()).get(role)?.token : null;
+          if (!token) reject(400,'Unknown role.');
+          return json(200,{proof:createHmac('sha256',token).update(`hub-v1:${origin}:${challenge}`).digest('hex')});
         }
         const provided = hash(req.headers.authorization || '');
-        const role = enabledRoles.find(r=>timingSafeEqual(provided,hash(`Bearer ${tokens[r]}`)));
+        let role = roles.find(r=>timingSafeEqual(provided,hash(`Bearer ${tokens[r]}`)));
+        let authorToken;
+        if (!role && /^Bearer [a-f0-9]{64}$/.test(req.headers.authorization ?? '')) {
+          for (const [candidate, member] of await providerRegistry()) {
+            if (timingSafeEqual(provided,hash(`Bearer ${member.token}`))) {
+              role = candidate;
+              authorToken = member.token;
+            }
+          }
+        }
         if (!role) reject(401,'Reopen Automation Hub to start a private session.');
         if (dockerWorker && role!=='runtime') reject(403,'A Docker worker needs its runtime token.');
         if (role==='runtime' && !path.startsWith('/api/workers/')) reject(403,'Worker endpoint required.');
         if (role==='reporter' && (method!=='GET' || !['/api/events','/api/summary'].includes(path)))
           reject(403,'The reporting token grants read-only feed access.');
-        const provider = providers.has(role) ? async () => {
-          const latest = (await enrolledProviders(directory)).get(role);
-          if (!latest || !timingSafeEqual(hash(latest.token), hash(tokens[role]))) reject(401,'Author provider enrollment changed.');
+        const provider = authorToken ? async () => {
+          const latest = (await providerRegistry()).get(role);
+          if (!latest || !timingSafeEqual(hash(latest.token), hash(authorToken))) reject(401,'Author provider enrollment changed.');
           return {id:latest.id,workflows:latest.workflows,bindings:latest.bindings};
         } : undefined;
         if (provider && path!=='/api/author' && !path.startsWith('/api/author/'))
@@ -145,7 +163,11 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
         const source = path.split('/')[2];
         const args = {method,path,role,provider,directory,workerRecovery,query:url.searchParams,body:await readBody(req),
           emit:event=>ledger.emit(source,event)};
-        const result = ledger.route(args) ?? (Object.hasOwn(routes,source) ? await routes[source]?.(args) : undefined);
+        const enrollment = path==='/api/connect/author-providers';
+        const result = enrollment
+          ? (providerTokenDirectory && modules.author?.authorRoute ? await authorEnrollmentRoute({ ...args,
+            tokenDirectory:providerTokenDirectory,origin }) : undefined)
+          : ledger.route(args) ?? (Object.hasOwn(routes,source) ? await routes[source]?.(args) : undefined);
         if (result===undefined) reject(404,'Unknown operation.');
         json(200,result);
       } catch (error) {
@@ -166,7 +188,9 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
       stops.push(await modules.author.startAuthor({directory,emit:e=>ledger.emit('author',e)}));
     await writeFile(join(directory,'endpoint.tmp'),JSON.stringify({origin}),{mode:0o600});
     await rename(join(directory,'endpoint.tmp'),join(directory,'endpoint.json'));
+    reporting.start();
     return {origin,close:async()=>{
+      await reporting.close();
       await rm(join(directory,'endpoint.json'),{force:true});
       await new Promise(ok=>server.close(ok));
       for (const stop of stops) await stop?.();

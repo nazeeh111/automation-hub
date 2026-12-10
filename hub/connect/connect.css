@@ -54,7 +54,7 @@
 }
 .hub-connect .hub-button { justify-self: start; width: fit-content; text-decoration: none; }
 .hub-connect-field { display: grid; gap: 4px; min-width: 0; max-width: 36rem; }
-.hub-connect-field input {
+.hub-connect-field :is(input, select, textarea) {
   width: 100%;
   min-width: 0;
   min-height: 40px;
@@ -65,6 +65,8 @@
   color: var(--hub-text);
   font: inherit;
 }
+.hub-author-command { max-width: 52rem; }
+.hub-author-command textarea { font-family: ui-monospace, monospace; }
 .hub-connect :is(code, pre) { overflow-wrap: anywhere; white-space: pre-wrap; }
 .hub-connect-field > span, .hub-connect-form footer > span { font-size: 13px; }
 .hub-connect-details { border-top: 1px solid var(--hub-line); padding-top: 8px; }

@@ -294,8 +294,15 @@ function Snapshot({ api, id, item, type, close, onChanged, workflowName,history,
   </div>;
 }
 
-function ProviderAccess({ api, workflowId, instanceId, versionId }) {
-  const [open, setOpen] = useState(false);
+function ProviderAccess({ api, workflowId, instanceId, versionId, openByDefault }) {
+  const [open, setOpen] = useState(openByDefault);
+  const disclosure = useRef(null);
+  useEffect(() => {
+    if (openByDefault) {
+      setOpen(true);
+      disclosure.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [openByDefault]);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(null);
   const [message, setMessage] = useState('');
@@ -323,7 +330,7 @@ function ProviderAccess({ api, workflowId, instanceId, versionId }) {
     }
   }
 
-  return <details className="viz-disclosure" onToggle={event => {
+  return <details ref={disclosure} className="viz-disclosure" open={open} onToggle={event => {
     setOpen(event.currentTarget.open);
     if (!event.currentTarget.open) { setSaved(null); setMessage(''); }
   }}>
@@ -349,7 +356,7 @@ function ProviderAccess({ api, workflowId, instanceId, versionId }) {
   </details>;
 }
 
-function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChanged, instanceId,sample }) {
+function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChanged, instanceId,sample,openProviderAccess }) {
   const route = workflowRoute(id);
   const { data, loading, error, refresh } = useResource(api, route, sample ? 0 : 5_000);
   const snapshot = executionId ? { type: 'execution', item: { id: executionId } } :
@@ -419,7 +426,7 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
       {!sample && instanceId && workflow.versionId && data.observationState === 'observed' &&
         data.observations?.graph?.observationState !== 'offline' &&
         <ProviderAccess key={`${instanceId}:${id}:${workflow.versionId}`} api={api} workflowId={id}
-          instanceId={instanceId} versionId={workflow.versionId} />}
+          instanceId={instanceId} versionId={workflow.versionId} openByDefault={openProviderAccess} />}
       <details className="viz-disclosure"><summary>Triggers &amp; schedule</summary>
         {hasDraft && <p className="hub-muted">Schedule from the published version.</p>}<Schedules schedules={data.schedules} /></details>
       <section className="hub-evidence">
@@ -469,7 +476,7 @@ function LatestRunBrief({api, history, sample, instanceId}) {
   </RunBrief>;
 }
 
-export default function Workflows({ api, resource, workflowId, workflowName, executionId,versionId,sample }) {
+export default function Workflows({ api, resource, workflowId, workflowName, executionId,versionId,sample,openProviderAccess }) {
   const { data, loading, error, refresh } = resource;
   const current = data;
   const connection = current?.connection;
@@ -477,7 +484,7 @@ export default function Workflows({ api, resource, workflowId, workflowName, exe
 
   return <section className="hub-auto-section" aria-label="n8n workflows">
     {workflowId ? <WorkflowDetail key={`${connection?.instanceId ?? ''}:${workflowId}`} id={workflowId} executionId={executionId} api={api}
-      workflowName={workflowName} onChanged={refresh} versionId={versionId} instanceId={connection?.instanceId} sample={sample}/> : <>
+      workflowName={workflowName} onChanged={refresh} versionId={versionId} instanceId={connection?.instanceId} sample={sample} openProviderAccess={openProviderAccess}/> : <>
       {error && <Failure error={error} retry={refresh} />}
       {loading && !current && <Loading>Reading workflow inventory…</Loading>}
       {connection && (sample ? <header className="hub-desk-heading">

@@ -22,7 +22,9 @@ export async function privateRead(directory, name, maxBytes) {
 export async function requestJson(url, options, label, maxBytes) {
   let response;
   try {
-    response = await fetch(url, {...options, redirect:'manual', signal:AbortSignal.timeout(5000)});
+    const timeout = AbortSignal.timeout(5000);
+    const signal = options.signal ? AbortSignal.any([options.signal,timeout]) : timeout;
+    response = await fetch(url, {...options, redirect:'manual', signal});
   } catch { throw unavailable(`${label} is temporarily unreachable.`); }
   if (!response.ok) {
     await response.body?.cancel();
