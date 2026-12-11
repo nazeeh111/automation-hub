@@ -40,19 +40,72 @@ case "$action" in
   open)
     [[ $# == 2 ]] || usage
     echo 'Opening the cloud Hub. Keep this terminal open. The n8n editor is at http://127.0.0.1:15678.'
-    "${ssh_cmd[@]}" -o ExitOnForwardFailure=yes -L 127.0.0.1:4322:127.0.0.1:4322 -L 127.0.0.1:15678:127.0.0.1:15678 "$host" \
-      'sudo -n -u automation-hub cat /var/lib/automation-hub-remote/ui.token && echo && exec sleep infinity' | \
-      node --input-type=module -e '
-        import { createInterface } from "node:readline";
-        import { spawnSync } from "node:child_process";
-        for await (const token of createInterface({input: process.stdin})) {
-          if (!/^[0-9a-f]{64}$/.test(token)) process.exit(1);
-          const url = "http://127.0.0.1:4322/#session=" + token;
-          const result = process.platform === "darwin"
-            ? spawnSync("/usr/bin/osascript", {input: "open location " + JSON.stringify(url), stdio: ["pipe","ignore","ignore"]})
-            : spawnSync("xdg-open", [url], {stdio: "ignore"});
-          if (result.status !== 0) process.exit(1);
-        }'
+    exec node --input-type=module - "${ssh_cmd[@]}" -T -o ExitOnForwardFailure=yes \
+      -L 127.0.0.1:4322:127.0.0.1:4322 -L 127.0.0.1:15678:127.0.0.1:15678 "$host" \
+      'sudo -n -u automation-hub cat /var/lib/automation-hub-remote/ui.token && echo && exec cat >/dev/null' <<'NODE'
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const [command, ...args] = process.argv.slice(2);
+// Keep stdin open while forwarding. Closing SSH also releases the remote cat.
+const ssh = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"] });
+let received = false;
+let browser;
+let directory;
+let stopping = false;
+function stop(status, message) {
+  if (stopping) return;
+  stopping = true;
+  process.exitCode = status;
+  if (message) console.error(message);
+  ssh.kill();
+  browser?.kill();
+}
+for (const [signal, status] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]]) {
+  process.on(signal, () => stop(status));
+}
+ssh.on("error", () => stop(1, "Could not start SSH for the cloud Hub."));
+ssh.on("close", (status) => {
+  if (!stopping) {
+    if (!received && !status) stop(1, "SSH closed before returning a cloud Hub session.");
+    else stop(status ?? 1);
+  }
+});
+process.on("exit", () => {
+  if (directory) rmSync(directory, { recursive: true, force: true });
+});
+createInterface({ input: ssh.stdout }).once("line", (token) => {
+  if (stopping) return;
+  if (!/^[0-9a-f]{64}$/.test(token)) {
+    stop(1, "The cloud Hub returned an invalid session. Verify the remote installation.");
+    return;
+  }
+  received = true;
+  const url = "http://127.0.0.1:4322/#session=" + token;
+  const browserFailed = () => stop(1, "Could not open the cloud Hub in your browser. Check the default browser and try again.");
+  try {
+    if (process.platform === "darwin") {
+      browser = spawn("/usr/bin/osascript", { stdio: ["pipe", "ignore", "ignore"] });
+      browser.stdin.on("error", browserFailed);
+      browser.stdin.end("open location " + JSON.stringify(url));
+    } else {
+      // Desktop launchers pass their arguments to other processes. Give them
+      // a private local redirect file so the session stays out of arguments.
+      directory = mkdtempSync(join(tmpdir(), "automation-hub-open-"));
+      const path = join(directory, "open.html");
+      writeFileSync(path, '<meta http-equiv="refresh" content="0; url=' + url + '">', { mode: 0o600 });
+      browser = spawn("xdg-open", [path], { stdio: "ignore" });
+    }
+    browser.on("error", browserFailed);
+    browser.on("exit", (code) => { if (code !== 0) browserFailed(); });
+  } catch {
+    browserFailed();
+  }
+});
+NODE
     ;;
   *) usage ;;
 esac
