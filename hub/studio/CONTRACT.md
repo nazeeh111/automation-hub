@@ -7,14 +7,14 @@ await studioCapabilities()
 // { configured, isolated: true, nodeTypes, engineVersion?, reason? }
 
 await createStudioDraft({ directory, request, criteria, currentWorkflow, monitorEvidence })
-// { summary, workflow, checks, untestedCriteria, cases, validation, boundaries, sourceReview? }
+// { summary, workflow, checks, untestedCriteria, cases, validation, boundaries, sourceReview?, proposedCriteria? }
 
 await testStudioDraft(draft)
 // { passed, executionId, instanceId, checks, cases, method, diagnostic, httpRequestEvidenceVersion?, invocationEvidenceVersion? }
 ```
 
 `directory` is the caller's private authoring data directory for transient
-files. `criteria` is the original ordered string array. Both other context
+files. `criteria` is the saved ordered string array. For an empty array, the same Codex response supplies `proposedCriteria` and the fixture plan. Each proposed criterion must contain 1–600 characters and the list must contain 1–12 items. Both other context
 fields can be omitted. Errors carry `status`, `code`, and `message`.
 
 `currentWorkflow` and `monitorEvidence` are local inputs. Before calling Codex,

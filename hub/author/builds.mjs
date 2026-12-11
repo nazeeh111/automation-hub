@@ -151,7 +151,7 @@ export function buildRunner({ draft, test }) {
       } else if (error) {
         finish(receipt, 'failed', publicError(error));
       } else if (operation.phase === 'draft') {
-        for (const key of ['instance', 'base', 'draft', 'diff', 'status', 'test']) current[key] = result[key];
+        for (const key of ['instance', 'base', 'draft', 'diff', 'status', 'test', 'criteria', 'codexCriteriaCount']) current[key] = result[key];
         receipt.phase = 'test';
         receipt.draftRevision = result.draft.revision;
       } else {
