@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { safeLink } from '../ui/AutomationParts.jsx';
 
-export default function AgentConnection({ baseUrl }) {
+export default function AgentConnection({ baseUrl, managedRemote = false }) {
   const [client, setClient] = useState('generic');
   const [notice, setNotice] = useState('');
   const [hostedUrl, setHostedUrl] = useState('');
@@ -47,6 +47,7 @@ export default function AgentConnection({ baseUrl }) {
       </label>
       {client === 'codex'
         ? <p>Add this entry to your workspace’s <code>.codex/config.toml</code>. Set <code>HUB_N8N_MCP_TOKEN</code> privately in the client environment and reopen the workspace.</p>
+        : managedRemote ? <p>Choose Streamable HTTP and store your n8n MCP access token in the client’s secret store. Send it as an Authorization bearer token. For a hosted agent, enable the optional public MCP route and use your public HTTPS hostname with the same path. The supplied gateway exposes the token-authenticated endpoint only.</p>
         : <p>Choose Streamable HTTP in a compatible client. Use OAuth if supported, or store the n8n MCP access token in the client’s secret store and send it as an Authorization bearer token.</p>}
       <label className="hub-connect-field hub-author-command">{client === 'codex' ? 'Codex configuration' : 'Server URL for this workspace'}
         <textarea ref={field} rows={client === 'codex' ? 4 : 2} readOnly value={value} />

@@ -180,14 +180,14 @@ export default function ConnectionSettings({ api, resource }) {
         <Icon name="refresh" /> {observing ? 'Refreshing n8n…' : 'Refresh n8n'}
       </button>}
       {local && <CloudSetup />}
-      <AgentConnection baseUrl={connection?.baseUrl} />
-      {local && <McpConnection api={api} onConfigured={refresh} />}
+      <AgentConnection baseUrl={connection?.baseUrl} managedRemote={managedRemote} />
+      {(local || managedRemote) && <McpConnection remote={managedRemote} api={api} onConfigured={refresh} />}
       <p>Required observer scopes: {readScopes.map((scope, index) => <React.Fragment key={scope}>
         {index > 0 && ', '}<code>{scope}</code>
       </React.Fragment>)}.</p>
       {(local || remote) && <ExistingWorkspace baseUrl={connection?.baseUrl} remote={remote} managedRemote={managedRemote} />}
     </section>
-    {local && <StudioSetup api={api} />}
+    {(local || managedRemote) && <StudioSetup remote={managedRemote} api={api} />}
     {local && <AuthorProviders api={api} instanceId={connection?.instanceId}
       workflows={(data?.workflows ?? []).filter(workflow => !workflow.archived)} />}
     <section className="hub-connect" aria-label="Worker setup">
