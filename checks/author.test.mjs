@@ -355,6 +355,15 @@ test('repair deduplicates queued work and drafts from execution metadata', async
 });
 
 test('cutover recovery can abandon the replacement and restore exactly the original after restart', async t => {
+  const origin = 'http://127.0.0.1:15972';
+  for (const [key, value] of Object.entries({
+    HUB_AUTHOR_N8N_URL: origin, HUB_AUTHOR_N8N_CONTAINER: 'automation-hub-author-handoff',
+    HUB_AUTHOR_N8N_API_KEY: 'fixture-handoff-key',
+  })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
   const { open } = await setup(t);
   const target = {
     ...makeDraft().workflow, id: 'original', active: true,
@@ -391,6 +400,9 @@ test('cutover recovery can abandon the replacement and restore exactly the origi
   const { revision } = drafted.draft;
   await command(first.call, id, 'test', { revision });
   native.cutoverReady = false;
+  assert.equal((await first.call('GET', `/${id}`)).sourceEditorUrl, `${origin}/workflow/${target.id}`);
+  const differentEngine = open(studio, { ...native, identity: 'another-engine' });
+  assert.equal((await differentEngine.call('GET', `/${id}`)).sourceEditorUrl, undefined);
   await assert.rejects(command(first.call, id, 'publish', { revision, approved: true, strategy: 'cutover' }),
     { status: 409, code: 'cutover_engine_required' });
   assert.equal(workflows.size, 1);

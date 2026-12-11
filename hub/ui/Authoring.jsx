@@ -434,7 +434,14 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
       </section>}
       {failure && <Failure error={failure} />}
       {(recoveringCutover || (canPublish && cutover)) && !capabilities?.cutoverReady &&
-        <p className="hub-evidence-meta">Cutover requires the pinned managed n8n engine with synchronous trigger teardown.</p>}
+        <div className="hub-evidence-meta">
+          <p>Studio cutover requires synchronous trigger teardown.</p>
+          {canPublish && cutover && detail.sourceEditorUrl && <p>
+            <a href={detail.sourceEditorUrl} target="_blank" rel="noreferrer">Edit the original workflow in n8n</a>.
+            {' '}Check the current version against <code>{cutover.versionId}</code>, then apply the reviewed change,
+            test it and publish the updated version in n8n. This keeps workflow ID <code>{detail.workflowId}</code>.
+          </p>}
+        </div>}
       {canPublish && dualRun && !cutover &&
         <p className="hub-evidence-meta">Cutover needs a fresh review against an original whose current and published versions match.</p>}
       {pending && <Loading>Waiting for {pending} to finish…</Loading>}

@@ -132,7 +132,7 @@ async function detailWithPublicationLink(record, config, nativeFor) {
   const result = detail(record);
   let attestation;
   const attest = () => attestation ??= nativeFor(record);
-  if (config && record.instance && record.workflowId && record.draft?.sourceReview) {
+  if (config && record.instance && record.workflowId && (record.draft?.sourceReview || record.draft?.cutover)) {
     try {
       await attest();
       result.sourceEditorUrl = `${config.origin}/workflow/${encodeURIComponent(record.workflowId)}`;
