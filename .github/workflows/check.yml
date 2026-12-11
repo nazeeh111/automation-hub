@@ -41,3 +41,23 @@ jobs:
           package-manager-cache: false
       - run: bash mac/hub build
       - run: codesign --verify --deep --strict "mac/.build/Automation Hub Next.app"
+  cloud-profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Cache pinned cloud images
+        env:
+          HUB_PUBLIC_HOST: localhost
+          HUB_RUNNER_SECRET: compose-validation-only
+        run: |
+          docker compose -f engine/compose.yaml -f cloud/compose.yaml -f cloud/ingress.yaml pull
+      - name: Verify native execution, runners, TLS ingress and restart recovery
+        run: node checks/engine-live.mjs --cloud
