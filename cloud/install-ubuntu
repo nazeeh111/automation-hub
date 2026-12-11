@@ -50,28 +50,40 @@ case "$(dpkg --print-architecture)" in
   arm64) arch=arm64; sha=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31 ;;
   *) fail 'Use an amd64 or arm64 VPS.' ;;
 esac
-if [[ ! -f $node_home/.complete ]]; then
+scratch=$(mktemp -d /opt/.automation-hub-bootstrap.XXXXXXXX)
+trap 'rm -rf -- "$scratch"' EXIT
+chmod 0711 "$scratch"
+# A cached runtime is trusted only when installed by this verified extractor.
+if [[ ! -f $node_home/.complete || $(cat "$node_home/.complete") != "$sha" ]] ||
+   [[ -n $(find "$node_home" \( ! -uid 0 -o ! -gid 0 -o \( ! -type l -a -perm /022 \) \) -print -quit) ]]; then
   curl -fsSL --retry 3 "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-$arch.tar.xz" -o "$src/node.tar.xz"
   echo "$sha  $src/node.tar.xz" | sha256sum --check --status
-  install -d -m 755 "$node_home"
-  (umask 022; tar -xJf "$src/node.tar.xz" -C "$node_home" --strip-components=1)
+  install -d -m 755 "$scratch/node"
+  (umask 022; tar --no-same-owner -xJf "$src/node.tar.xz" -C "$scratch/node" --strip-components=1)
+  echo "$sha" > "$scratch/node/.complete"
+  if [[ -d $node_home ]]; then mv -T "$node_home" "$scratch/previous-node"; fi
+  mv -T "$scratch/node" "$node_home"
   rm -- "$src/node.tar.xz"
-  touch "$node_home/.complete"
 fi
 export PATH="$node_home/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 id automation-hub >/dev/null 2>&1 || useradd --system --user-group --create-home --home-dir /var/lib/automation-hub-account --shell /usr/sbin/nologin automation-hub
 usermod -aG docker automation-hub
 install -d -m 700 -o automation-hub -g automation-hub "$state"
-install -d -m 755 "$app"
-cp -a "$src/." "$app/"
-chmod -R go+rX "$app"
+install -d -m 755 "$scratch/app"
+cp -a "$src/." "$scratch/app/"
+chmod -R go+rX "$scratch/app"
 as_hub() { runuser -u automation-hub -- env HOME=/var/lib/automation-hub-account PATH="$PATH" "$@"; }
-cd "$app"
+cd "$scratch/app"
 (umask 022; npm ci --ignore-scripts)
 install -d -m 755 -o automation-hub -g automation-hub dist node_modules/.vite-temp
 as_hub npm run build
 node node_modules/playwright/cli.js install-deps chromium
 as_hub node node_modules/playwright/cli.js install chromium
+# Install a fresh tree on every unfinished retry. Durable settings and data
+# live outside this checkout. A completed installation only runs verification.
+if [[ -d $app ]]; then mv -T "$app" "$scratch/previous-app"; fi
+mv -T "$scratch/app" "$app"
+cd "$app"
 bridge=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
 [[ $bridge =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Expected an IPv4 Docker host gateway.'
 if [[ ! -e $config/engine.env ]]; then
@@ -122,6 +134,7 @@ sed -e "s|EnvironmentFile=.*|EnvironmentFile=$state/service.env|" \
     -e 's|After=network-online.target|After=network-online.target docker.service|' \
     hub/remote/automation-hub-remote.service > /etc/systemd/system/automation-hub-remote.service
 systemctl daemon-reload
-systemctl enable --now automation-hub-remote
+systemctl enable automation-hub-remote
+systemctl restart automation-hub-remote
 "$app/cloud/verify"
 touch "$config/installed"
