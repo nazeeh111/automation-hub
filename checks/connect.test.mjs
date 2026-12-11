@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { attestEngine } from '../hub/connect/engine.mjs';
 import { readScopes } from '../hub/connect/scopes.mjs';
 import { createConnectRoute } from '../hub/connect/service.mjs';
 import { hasVerifiedScheduleVersion, n8nRelease, n8nRepository, previousN8nRelease, releaseImage } from '../hub/n8n/release.mjs';
@@ -96,6 +97,19 @@ test('rejects unverified targets before any network request or role credential',
   }
   assert.equal(inspectedRemote, false);
   assert.equal(hits, 0);
+});
+
+test('recovering a managed engine requires its specific labeled home volume', async () => {
+  const { config, docker } = fakeDocker(5678);
+  const name = '2'.repeat(64);
+  config.container.Mounts[0].Name = config.volume.Name = name;
+  config.volume.Labels = { 'io.automationhub.restored': 'n8n-home' };
+  const env = { HUB_RECOVERED_VOLUME: name };
+  assert.ok(await attestEngine(project, env, docker));
+  assert.equal(await attestEngine(project, {}, docker), null);
+  assert.equal(await attestEngine(project, { HUB_RECOVERED_VOLUME: '3'.repeat(64) }, docker), null);
+  config.volume.Labels = {};
+  assert.equal(await attestEngine(project, env, docker), null);
 });
 
 test('does not follow a credential-bearing Public API redirect', async t => {

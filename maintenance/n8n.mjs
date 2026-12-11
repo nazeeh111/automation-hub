@@ -228,7 +228,8 @@ export async function restoreN8n(snapshot, { portable = false } = {}) {
     const mounts = [];
     for (const [index, mount] of manifest.mounts.entries()) {
       // Anonymous fresh local volumes cannot accidentally reuse a live volume.
-      const volume = docker(['volume', 'create']);
+      const labels = mount.target === n8nHome ? ['--label', 'io.automationhub.restored=n8n-home'] : [];
+      const volume = docker(['volume', 'create', ...labels]);
       volumes.push(volume);
       readArchive(join(data, `mount-${index}.tar`), ['run', '--rm', '-i', ...safeRun, '--user=0',
         '--entrypoint=/bin/sh', '--mount', mountSpec('volume', volume, '/restored-data', ',volume-nocopy'),

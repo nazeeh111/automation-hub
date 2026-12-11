@@ -224,7 +224,7 @@ Monitor loads recent executions of the published workflow on demand.
 - `HUB_AUTHOR_N8N_CONTAINER=automation-hub-engine-local-n8n-1`: the exact
   container from the [engine setup](../../engine/README.md). Author checks
    the local Docker context, Compose project/service, pinned image digest,
-   exclusive loopback port, and Compose-bound `automation-hub-engine-local_data` volume. The data
+   exclusive loopback port, and Compose-bound `automation-hub-engine-local_data` volume or an explicitly selected, labeled [restored home volume](../../maintenance/README.md). The data
   binding survives a normal container replacement using the same volume.
   A fixture container instead needs an `automation-hub-author-*` name and
   the label `com.automation-hub.author.isolated=true`.
