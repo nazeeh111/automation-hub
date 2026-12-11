@@ -108,12 +108,16 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
       author:modules.author?.authorRoute,workers:modules.workers?.workerRoute,
       knowledge:modules.knowledge?.knowledgeRoute,
       deployment:modules.deployment?.deploymentRoute ?? localDeploymentRoute};
+    const preconnections = new Set();
+    let draining = false;
     server = createServer(async (req,res)=>{
+      preconnections.delete(req.socket);
       res.setHeader('Cache-Control','no-store');
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('X-Content-Type-Options','nosniff');
       res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'");
-      const json = (status,value)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
+      const sendHeaders = (status,headers) => res.writeHead(status,draining ? {...headers,Connection:'close'} : headers);
+      const json = (status,value)=>{sendHeaders(status,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
       try {
         const dockerWorker = origin && !req.headers.origin &&
           req.headers.host === `host.docker.internal:${new URL(origin).port}` && req.url?.startsWith('/api/workers/');
@@ -129,7 +133,7 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
           if (!file.startsWith(resolve(dist)+sep) || !mime[extname(file)]) reject(404,'File not found.');
           let bytes;
           try { bytes = await readFile(file); } catch { reject(404,'Build the interface with npm run build.'); }
-          res.writeHead(200,{'Content-Type':mime[extname(file)]});res.end(method==='HEAD'?undefined:bytes);return;
+          sendHeaders(200,{'Content-Type':mime[extname(file)]});res.end(method==='HEAD'?undefined:bytes);return;
         }
         const challenge = url.searchParams.get('challenge');
         if (method==='GET' && path==='/api/identity' && /^[a-f0-9]{64}$/.test(challenge || '')) {
@@ -193,6 +197,14 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
           ...(startRate ? {retryAt:error.retryAt,retryAfterSeconds:error.retryAfterSeconds} : {})});
       }
     });
+    server.on('connection', socket=>{
+      if (draining) {
+        socket.destroy();
+        return;
+      }
+      preconnections.add(socket);
+      socket.once('close',()=>preconnections.delete(socket));
+    });
     await new Promise((ok,fail)=>server.once('error',fail).listen(port,'127.0.0.1',ok));
     origin = `http://127.0.0.1:${server.address().port}`;
     if (modules.n8n?.startObserver)
@@ -205,7 +217,13 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
     return {origin,close:async()=>{
       await reporting.close();
       await rm(join(directory,'endpoint.json'),{force:true});
-      await new Promise(ok=>server.close(ok));
+      await new Promise(ok=>{
+        draining = true;
+        server.close(ok);
+        // WebKit can preconnect without making a request. Node does not
+        // reliably consider those sockets idle when closing an HTTP server.
+        for (const socket of preconnections) socket.destroy();
+      });
       for (const stop of stops) await stop?.();
       ledger.close();lease.close();
     }};

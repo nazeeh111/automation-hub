@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {createHmac,randomBytes} from 'node:crypto';
+import {once} from 'node:events';
 import {chmod,copyFile,mkdtemp,readFile,rm,stat} from 'node:fs/promises';
+import {connect} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -56,6 +58,56 @@ test('local service authenticates each role, rejects a second owner and proves e
   const expected = createHmac('sha256',await readFile(tokenPath)).update(`hub-v1:${f.origin()}:${challenge}`).digest('hex');
   assert.equal((await (await f.request(null,`/api/identity?challenge=${challenge}`)).json()).proof,expected);
   assert.equal((await stat(tokenPath)).mode & 0o777,0o600);
+});
+
+test('service shutdown releases idle preconnections and lets accepted work finish', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'hub-shutdown-check-'));
+  const began = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const modules = { n8n: { async n8nRoute() {
+    began.resolve();
+    await finish.promise;
+    return { completed: true };
+  } } };
+  let hub = await startHub({ directory, modules, port: 0 });
+  let closing;
+  const port = Number(new URL(hub.origin).port);
+  const spare = connect({ host: '127.0.0.1', port });
+  t.after(async () => {
+    finish.resolve();
+    spare.destroy();
+    await (closing ?? hub.close());
+    await rm(directory, { recursive: true, force: true });
+  });
+  await once(spare, 'connect', { signal: AbortSignal.timeout(2000) });
+  const token = (await readFile(join(directory, 'ui.token'), 'utf8')).trim();
+  const authorization = { Authorization: `Bearer ${token}` };
+  const health = await fetch(hub.origin + '/api/health', { headers: authorization });
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get('connection'), 'keep-alive');
+  await health.json();
+  const started = fetch(hub.origin + '/api/n8n', { headers: authorization, signal: AbortSignal.timeout(8000) });
+  await Promise.race([began.promise, started.then(() => assert.fail('The held operation returned early'))]);
+
+  const idleClosed = once(spare, 'close', { signal: AbortSignal.timeout(2000) });
+  closing = hub.close();
+  await idleClosed;
+  await assert.rejects(readFile(join(directory, 'endpoint.json')), { code: 'ENOENT' });
+  const arriving = connect({ host: '127.0.0.1', port });
+  try {
+    await assert.rejects(once(arriving, 'connect', { signal: AbortSignal.timeout(2000) }), { code: 'ECONNREFUSED' });
+  } finally {
+    arriving.destroy();
+  }
+  finish.resolve();
+  const completed = await started;
+  assert.equal(completed.headers.get('connection'), 'close');
+  assert.deepEqual(await completed.json(), { completed: true });
+  await closing;
+
+  hub = await startHub({ directory, modules, port });
+  closing = null;
+  assert.equal((await fetch(hub.origin + '/api/health', { headers: authorization })).status, 200);
 });
 
 test('misconfigured token files fail closed before binding the listener',async t=>{
