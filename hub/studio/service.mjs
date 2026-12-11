@@ -44,6 +44,7 @@ function run(command, args, options, input) {
 async function engine(operation, fields = {}) {
   const name = `automation-hub-studio-${randomUUID()}`;
   let response;
+  let finished = false;
   let instanceId;
   let docker;
   try {
@@ -51,7 +52,7 @@ async function engine(operation, fields = {}) {
     const { DOCKER_CONTEXT, DOCKER_HOST, ...env } = process.env;
     docker = (args, options, input) => run('docker', ['--host', socket, ...args], { ...options, env }, input);
     const created = await docker([
-      'create', '--interactive', '--name', name, '--pull', 'never', '--network', 'none',
+      'create', '--rm', '--interactive', '--name', name, '--pull', 'never', '--network', 'none',
       '--read-only', '--tmpfs', '/tmp:rw,size=256m,mode=1777', '--user', '1000:1000',
       '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '160',
       '--memory', '768m', '--cpus', '2',
@@ -69,13 +70,15 @@ async function engine(operation, fields = {}) {
     if (!/^[a-f0-9]{64}$/.test(instanceId)) throw new Error('Unexpected Docker container identity.');
     const stdout = await docker(['start', '--attach', '--interactive', instanceId],
       { timeout: operation === 'run' ? 110_000 : 30_000 }, JSON.stringify({ operation, ...fields }));
+    finished = true;
     response = JSON.parse(stdout);
   } catch (error) {
     if (error.killed) fail(503, 'studio_timeout', 'The isolated n8n engine exceeded its operation time limit.');
     fail(503, 'studio_unavailable', 'Studio needs the pinned local n8n image and a working Docker engine.');
   } finally {
-    // Killing the Docker client does not guarantee the container stopped.
-    await docker?.(['rm', '-f', instanceId ?? name], { timeout: 8000 }).catch(() => {});
+    // Docker removes finished containers, even if the Hub exits. A timeout
+    // can kill the Docker client while its container is still running.
+    if (!finished) await docker?.(['rm', '-f', instanceId ?? name], { timeout: 8000 }).catch(() => {});
   }
   if (response.error) fail(422, 'native_validation_failed', response.error);
   return { ...response.result, instanceId };

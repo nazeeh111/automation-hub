@@ -43,6 +43,7 @@ if (args[0] === 'create') {
     assert.equal(container.Config.Labels['com.automation-hub.disposable'], 'true');
     assert.equal(container.HostConfig.NetworkMode, 'none');
     assert.equal(container.HostConfig.Privileged, false);
+    assert.equal(container.HostConfig.AutoRemove, true);
     assert.equal(container.HostConfig.ReadonlyRootfs, true);
     assert.equal(container.Mounts.length, 0);
     appendFileSync(${JSON.stringify(receipts)}, JSON.stringify({ id, proofId }) + '\\n', { mode: 0o600 });
