@@ -180,7 +180,7 @@ export default function ConnectionSettings({ api, resource }) {
         <Icon name="refresh" /> {observing ? 'Refreshing n8n…' : 'Refresh n8n'}
       </button>}
       {local && <CloudSetup />}
-      <AgentConnection baseUrl={connection?.baseUrl} managedRemote={managedRemote} />
+      <AgentConnection baseUrl={connection?.baseUrl} managedRemote={managedRemote} gatewayUrl={deployment.data?.hostedMcpUrl} />
       {(local || managedRemote) && <McpConnection remote={managedRemote} api={api} onConfigured={refresh} />}
       <p>Required observer scopes: {readScopes.map((scope, index) => <React.Fragment key={scope}>
         {index > 0 && ', '}<code>{scope}</code>

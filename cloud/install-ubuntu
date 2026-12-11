@@ -112,7 +112,6 @@ HUB_AUTHOR_N8N_URL=http://127.0.0.1:15678
 HUB_AUTHOR_N8N_CONTAINER=automation-hub-engine-local-n8n-1
 HUB_N8N_INSTANCE_ID=cloud-$(cat /proc/sys/kernel/random/uuid)
 HUB_N8N_TIMEZONE=$zone
-HUB_N8N_SCHEDULE_VERSION=2.50.9
 HUB_WORKER_ALLOW_LIVE_CODEX=0
 ENV
   chown automation-hub:automation-hub "$state/service.env.tmp"

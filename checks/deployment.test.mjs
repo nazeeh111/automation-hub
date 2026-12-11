@@ -3,22 +3,22 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { createDeploymentRoute } from '../hub/connect/deployment.mjs';
+import { createDeploymentRoute, discoverGatewayMcp } from '../hub/connect/deployment.mjs';
 import { startHub } from '../hub/service.mjs';
 
 const path = '/api/deployment';
 const origin = 'https://workers.example.test:8443';
 
-test('deployment estimates require an explicit valid amount and currency', () => {
+test('deployment estimates require an explicit valid amount and currency', async () => {
   const request = { path, method: 'GET', role: 'ui', workerRecovery: 'unavailable' };
   for (const [amount, currency] of [[undefined, 'USD'], ['1', undefined], ['1', 'ZZZ'], ['-1', 'USD'], ['1e2', 'USD']]) {
     const deploy = createDeploymentRoute({ workerOrigin: () => null, amount, currency });
-    const result = deploy(request);
+    const result = await deploy(request);
     assert.equal(result.monthlyEstimate, null);
     assert.deepEqual(result.runtime, { listener: 'unavailable', origin: null, workerRecovery: 'unavailable' });
   }
   const deploy = createDeploymentRoute({ workerOrigin: () => origin, amount: '0', currency: 'EUR' });
-  assert.deepEqual(deploy(request).monthlyEstimate, { amount: '0', currency: 'EUR' });
+  assert.deepEqual((await deploy(request)).monthlyEstimate, { amount: '0', currency: 'EUR' });
 });
 
 test('only the authenticated operator Hub can read deployment diagnostics', async t => {
@@ -55,4 +55,15 @@ test('only the authenticated operator Hub can read deployment diagnostics', asyn
     runtime: { listener: 'listening', origin, workerRecovery: 'unavailable' },
     monthlyEstimate: { amount: '18.25', currency: 'USD' },
   });
+});
+
+test('managed MCP discovery accepts only an enabled gateway with a DNS hostname', async () => {
+  const discover = (...lines) => discoverGatewayMcp(async () => ({ stdout: lines.map(line => JSON.stringify(line)).join('\n') }));
+  assert.equal(await discover('HUB_PUBLIC_MCP=1', 'HUB_PUBLIC_HOST=Cloud.example.test'), 'https://cloud.example.test/mcp-server/http');
+  for (const host of ['127.0.0.1', 'with:password@example.test', 'example.test/path', 'localhost', 'bad..host']) {
+    assert.equal(await discover('HUB_PUBLIC_HOST=' + host, 'HUB_PUBLIC_MCP=1'), null);
+  }
+  assert.equal(await discover('HUB_PUBLIC_HOST=example.test', 'HUB_PUBLIC_MCP=0'), null);
+  assert.equal(await discover(), null);
+  assert.equal(await discoverGatewayMcp(async () => { throw new Error('Docker offline'); }), null);
 });
