@@ -1056,12 +1056,17 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
 
   if (method === 'GET' && !suffix) {
     const view = query.get('view') ?? 'library';
+    if (view === 'catalog') {
+      const result = await (await loadStudio()).providerCatalog(query.get('type'), query.get('part'));
+      await currentProvider();
+      return result;
+    }
     if (view === 'grants') {
       const current = await currentProvider();
       return { provider: current.id, workflowIds: [...current.workflows].filter(id => providerGrant(current, id)) };
     }
     if (view === 'library') return library(store, query, currentProvider);
-    fail(400, 'invalid_author_view', 'Use the provider library or grants view.');
+    fail(400, 'invalid_author_view', 'Use the provider library, grants or catalog view.');
   }
 
   const workflow = /^[/]workflows[/]([^/]+)$/.exec(suffix);

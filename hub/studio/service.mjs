@@ -403,6 +403,29 @@ export async function createStudioDraft({ directory, request, criteria, currentW
 }
 
 const providerNodeTypes = new Set([...normalSchemas, ...stubTypes]);
+// The digest-pinned image is immutable for the lifetime of this Hub process.
+let catalogPromise;
+export async function providerCatalog(type = null, part = null) {
+  if ((type !== null && !providerNodeTypes.has(type)) || (part !== null && type === null)) {
+    fail(400, 'unknown_provider_node', 'Select a node type from the provider catalog.');
+  }
+  catalogPromise ??= engine('providerCatalog', { selected: [...providerNodeTypes] }).catch(error => {
+    catalogPromise = undefined;
+    throw error;
+  });
+  const { engineVersion, entries } = await catalogPromise;
+  if (type === null) {
+    return { engineVersion, nodes: Object.entries(entries).map(([type, entry]) => ({ type, version: entry.version })) };
+  }
+  const entry = entries[type];
+  if (!entry) fail(404, 'provider_schema_unavailable', 'The pinned engine has no schema for this node.');
+  const selected = part ?? 'index.ts';
+  if (!Object.hasOwn(entry.definitions, selected)) {
+    fail(404, 'unknown_schema_part', 'Select a definition listed in parts for this node.');
+  }
+  return { engineVersion, type, version: entry.version, parts: Object.keys(entry.definitions),
+    part: selected, definition: entry.definitions[selected] };
+}
 const providerNodeFields = new Set(['id', 'name', 'type', 'typeVersion', 'position', 'parameters']);
 const simpleJsonRead = /^=\{\{\s*\$json(?:\.[A-Za-z_][A-Za-z0-9_]*|\[(?:\d{1,3}|"[A-Za-z0-9_ -]{1,100}")\])*\s*\}\}$/;
 const forbiddenProperty = /\b(?:__proto__|constructor|prototype|__defineGetter__|__defineSetter__|__lookupGetter__|__lookupSetter__)\b/;
