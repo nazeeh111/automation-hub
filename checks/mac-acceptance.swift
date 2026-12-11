@@ -299,7 +299,7 @@ final class NativeAcceptance {
     }
 
     private func cloudSetup(in view: WKWebView, window: NSWindow) async throws {
-        try await click(view, window: window, element: #"document.querySelector('aside a[title="Connection settings"]')"#)
+        try await click(view, window: window, element: #"Array.from(document.querySelectorAll('aside a[title="Connection settings"]')).find(a => a.getBoundingClientRect().width > 0)"#)
         let selector = #"Array.from(document.querySelectorAll('summary')).find(s => s.textContent === 'Set up continuous cloud execution')"#
         _ = try await wait("cloud setup in settings") {
             try await self.text(view, "(\(selector)) ? 'ready' : ''") == "ready" ? true : nil

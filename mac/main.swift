@@ -323,7 +323,7 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
             try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
             NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: .init()) { _, error in
                 if let error {
-                    try? files.removeItem(at: directory)
+                    try? FileManager.default.removeItem(at: directory)
                     DispatchQueue.main.async { NSAlert(error: error).runModal() }
                 }
             }
