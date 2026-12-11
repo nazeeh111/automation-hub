@@ -4,6 +4,7 @@ services:
   n8n:
     image: docker.n8n.io/n8nio/n8n:2.50.9@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573
     restart: unless-stopped
+    stop_grace_period: ${HUB_ENGINE_STOP_GRACE_PERIOD:-45s}
     logging:
       driver: json-file
       options:
