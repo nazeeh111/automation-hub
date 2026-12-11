@@ -42,7 +42,7 @@ const proposal = {
     response: { result: 'offline-only' } }] }],
 };
 const author = createAuthor({ createStudioDraft: () => structuredClone(proposal), testStudioDraft,
-  studioCapabilities: () => ({ configured: true, engineVersion: '2.49.8' }) });
+  studioCapabilities: () => ({ configured: true, engineVersion: '2.50.9' }) });
 let container, hub, browser;
 
 try {

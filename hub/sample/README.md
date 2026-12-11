@@ -21,7 +21,7 @@ node checks/sample-capture.mjs
 node --test checks/sample.test.mjs
 ```
 
-If the image is missing, pull `docker.n8n.io/n8nio/n8n:2.49.8`. The capture requires no running Hub or n8n instance, no private configuration, and no external account. It uses a randomly named container with `--network none`, no published ports or host mounts, and a private tmpfs for n8n data. n8n's local CLI imports the stable definitions, native MCP starts the manual runs, and the Public API provides the captured graph/version/execution responses. The container and its state are removed on exit. By default the command compares the fresh graphs, statuses, node outputs, branch traces and artifact metadata against the checked-in capture. Use `node checks/sample-capture.mjs --write-evidence` to replace the checked-in projections. Fresh timestamps, native version IDs, and response hashes are expected.
+If the image is missing, pull `docker.n8n.io/n8nio/n8n:2.50.9`. The capture requires no running Hub or n8n instance, no private configuration, and no external account. It uses a randomly named container with `--network none`, no published ports or host mounts, and a private tmpfs for n8n data. n8n's local CLI imports the stable definitions, native MCP starts the manual runs, and the Public API provides the captured graph/version/execution responses. The container and its state are removed on exit. By default the command compares the fresh graphs, statuses, node outputs, branch traces and artifact metadata against the checked-in capture. Use `node checks/sample-capture.mjs --write-evidence` to replace the checked-in projections. Fresh timestamps, native version IDs, and response hashes are expected.
 
 ## Hub routes
 

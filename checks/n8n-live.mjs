@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { configuration, installedAPI, mcpTool, mcpTools, withMCP } from '../hub/n8n/client.mjs';
 import { n8nRoute, startObserver } from '../hub/n8n/service.mjs';
-import { cronFields, occurrences } from '../hub/n8n/schedule.mjs';
+import { cronFields, occurrences, upcoming } from '../hub/n8n/schedule.mjs';
 import { startHub } from '../hub/service.mjs';
 
-const image = 'docker.n8n.io/n8nio/n8n:2.49.8';
+const image = 'docker.n8n.io/n8nio/n8n:2.50.9@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
 const name = `hub-n8n-fixture-${randomBytes(5).toString('hex')}`;
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
 const secret = () => randomBytes(24).toString('hex');
@@ -79,26 +79,49 @@ try {
     ['30 2 * * *', '2026-03-07T00:00:00Z', 3],
     ['30 1 * * *', '2026-11-01T00:00:00Z', 2],
   ];
-  const nativeDST = JSON.parse(docker('exec', name, 'node', '-e', `
+  const intervalCases = [
+    { field: 'minutes', minutesInterval: 5 },
+    { field: 'hours' },
+    { field: 'days' },
+    { field: 'weeks', triggerAtDay: [2, 4] },
+    { field: 'months' },
+  ];
+  const workflow = { id: 'ScheduleFixture01', name: 'Schedule comparison fixture' };
+  const trigger = { nodeId: 'FixtureSchedule', name: 'Schedule', type: 'n8n-nodes-base.scheduleTrigger' };
+  const horizon = Date.parse('2026-01-01T00:00:00Z');
+  const timezone = 'America/New_York';
+  const [nativeDST, nativeIntervals] = JSON.parse(docker('exec', name, 'node', '-e', `
     const { createRequire } = require('node:module');
+    const { dirname, join } = require('node:path');
     const origin = '/usr/local/lib/node_modules/n8n';
     const modulePath = require.resolve('n8n-nodes-base/package.json', { paths: [origin] });
     const { CronTime } = createRequire(modulePath)('cron');
-    const zone = 'America/New_York';
-    const cases = JSON.parse(process.argv[1]);
-    console.log(JSON.stringify(cases.map(([expression, start, count]) => {
+    const { toCronExpression, withIntervalDefaults } =
+      require(join(dirname(modulePath), 'dist/nodes/Schedule/GenericFunctions.js'));
+    const { dstCases, intervalCases, key, start, zone } = JSON.parse(process.argv[1]);
+    const nextDates = (expression, start, count) => {
       const schedule = new CronTime(expression, zone);
       let next = new Date(start);
       return Array.from({ length: count }, () => {
         next = schedule.getNextDateFrom(next, zone).toJSDate();
         return next.toISOString();
       });
-    })));
-  `, JSON.stringify(dstCases)));
+    };
+    console.log(JSON.stringify([
+      dstCases.map(([expression, start, count]) => nextDates(expression, start, count)),
+      intervalCases.map(rule => nextDates(toCronExpression(withIntervalDefaults(rule), key), start, 3))
+    ]));
+  `, JSON.stringify({ dstCases, intervalCases, key: `${workflow.id}:${trigger.nodeId}`, start: horizon, zone: timezone })));
   dstCases.forEach(([expression, start, count], index) => {
     const from = Date.parse(start);
-    const ours = occurrences(cronFields(expression), 'America/New_York', from, from + 7 * 86400000, count);
+    const ours = occurrences(cronFields(expression), timezone, from, from + 7 * 86400000, count);
     assert.deepEqual(ours.map(instant => new Date(instant).toISOString()), nativeDST[index]);
+  });
+  intervalCases.forEach((rule, index) => {
+    const schedule = { state: 'active', timezone, triggers: [{ ...trigger, rules: [rule] }] };
+    const projected = upcoming(schedule, workflow, { from: horizon, limit: 3, stableJitter: true });
+    assert.equal(projected.state, 'projected', rule.field);
+    assert.deepEqual(projected.entries.map(({ start }) => start), nativeIntervals[index], rule.field);
   });
   let cookie;
   let apiKey;
@@ -160,7 +183,7 @@ try {
     assert.ok(tools.get('execute_workflow').properties.executionMode);
   });
   Object.assign(process.env, { HUB_N8N_URL: base, HUB_N8N_API_KEY: apiKey, HUB_N8N_MCP_TOKEN: mcpToken,
-    HUB_N8N_CONTROLS: '1', HUB_N8N_SCHEDULE_VERSION: '2.49.8' });
+    HUB_N8N_CONTROLS: '1', HUB_N8N_SCHEDULE_VERSION: '2.50.9' });
   const directory = await mkdtemp(join(tmpdir(), 'hub-n8n-live-'));
   const events = [];
   const emit = event => events.push(event);
@@ -489,7 +512,7 @@ try {
     await stop();
     await rm(directory, { recursive: true, force: true });
   }
-  console.log('Isolated n8n 2.49.8: API discovery, native MCP, version history, DST, native timer, authenticated result/artifact/error projection, redacted events, publish, run, retry, stop, and unpublish verified.');
+  console.log('Isolated n8n 2.50.9: API discovery, native MCP, version history, DST, native timer, authenticated result/artifact/error projection, redacted events, publish, run, retry, stop, and unpublish verified.');
 } finally {
   if (runningContainer) try { docker('stop', name); } catch { /* The disposable container may already be gone. */ }
 }

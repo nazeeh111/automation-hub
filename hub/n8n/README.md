@@ -12,7 +12,7 @@ Automation Hub observes the configured n8n instance automatically, even when the
 | `HUB_N8N_MCP_TOKEN` | Optional separate access token from **Settings → Instance-level MCP → Connect → API key**. Enable MCP access for a workflow in n8n to make it available for manual/production runs. |
 | `HUB_N8N_CONTROLS=1` | Opt in to confirmed controls. For Publish/Unpublish and Stop/Retry, supply the corresponding Public API scopes; the Hub checks key capabilities against n8n before dispatch. |
 | `HUB_N8N_TIMEZONE` | Supply the configured n8n instance timezone when workflows inherit it. The Hub otherwise requires a known timezone from the workflow. |
-| `HUB_N8N_SCHEDULE_VERSION=2.49.8` | Set when the instance runs the verified schedule implementation. This enables projecting native fixed interval rules whose second/minute fields n8n derives from workflow and node IDs. Static cron and seconds rules do not depend on this setting. |
+| `HUB_N8N_SCHEDULE_VERSION=2.50.9` | Set when the instance runs the verified schedule implementation. This enables projecting native fixed interval rules whose second/minute fields n8n derives from workflow and node IDs. Static cron and seconds rules do not depend on this setting. |
 
 Inject credentials through a private process environment. Tokens are not read from browser requests, written to the Hub database, or sent back to the UI. The trusted process configuration selects the destination; redirects are rejected. Runtime checks use `GET /api/v1/discover` for available operations and scopes. On older instances the installed Swagger schema identifies route support only; the Hub doesn't infer write authority from schema availability. Native MCP uses Streamable HTTP and `tools/list` at `/mcp-server/http`; it doesn't use an editor session or workflow webhook as a fallback.
 
@@ -33,7 +33,7 @@ node --test checks/n8n.test.mjs checks/telemetry.test.mjs checks/telemetry-revie
 node checks/n8n-live.mjs
 ```
 
-The live check requires Docker and the official `docker.n8n.io/n8nio/n8n:2.49.8` image. It creates an isolated n8n instance on a dynamic loopback port, sets up an owner and ephemeral credentials in memory, runs its own workflow fixtures, and removes only its own container. No production editor endpoints are used: the check uses the disposable editor only to create fixture credentials and enable MCP. There are no extra project dependencies.
+The live check requires Docker and the official `docker.n8n.io/n8nio/n8n:2.50.9` image. It creates an isolated n8n instance on a dynamic loopback port, sets up an owner and ephemeral credentials in memory, runs its own workflow fixtures, and removes only its own container. No production editor endpoints are used: the check uses the disposable editor only to create fixture credentials and enable MCP. There are no extra project dependencies.
 
 The check records how long the automatic observer takes to discover an externally created workflow, version change and native execution, without calling the Hub refresh endpoint. To include the rendered production UI and regenerate `docs/screenshots/n8n-workflow-live.png` and `docs/screenshots/n8n-execution-live.png`, build first and run `node checks/n8n-live.mjs --screenshots` with the project's Playwright browser installed. This mode checks inventory/detail auto-refresh, graph nodes and edges, published/executed versions, status, output count and artifact metadata before writing the synthetic screenshots.
 
@@ -45,5 +45,5 @@ On the pinned image, a verification run observed external creation, publication/
 - [n8n Public API idempotency](https://docs.n8n.io/connect/n8n-api/idempotency/)
 - [n8n native MCP configuration](https://docs.n8n.io/connect/connect-to-n8n-mcp-server/) and [tools reference](https://docs.n8n.io/connect/connect-to-n8n-mcp-server/mcp-server-tools-reference/)
 - [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
-- [n8n Schedule Trigger](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.scheduletrigger/) and [the verified rule implementation](https://github.com/n8n-io/n8n/blob/n8n%402.49.8/packages/nodes-base/nodes/Schedule/GenericFunctions.ts)
+- [n8n Schedule Trigger](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.scheduletrigger/) and [the verified rule implementation](https://github.com/n8n-io/n8n/blob/n8n%402.50.9/packages/nodes-base/nodes/Schedule/GenericFunctions.ts)
 - [Self-host n8n in Docker](https://docs.n8n.io/hosting/installation/docker/)

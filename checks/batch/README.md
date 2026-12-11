@@ -1,7 +1,7 @@
 # Mixed worker batch on macOS
 
 Run from the repository root with Docker Desktop running, the cached
-`docker.n8n.io/n8nio/n8n:2.49.8` image, the built Hub UI, and the repository's
+`docker.n8n.io/n8nio/n8n:2.50.9` image, the built Hub UI, and the repository's
 Chromium installed:
 
 ```sh

@@ -1,9 +1,9 @@
 import { fail, fingerprint, run, workflowBody } from './support.mjs';
 import { attestEngine, managedProject } from '../connect/engine.mjs';
+import { hasVerifiedScheduleVersion, n8nRelease, releaseImage } from '../n8n/release.mjs';
 
 const engineContainer = `${managedProject}-n8n-1`;
-const verifiedVersion = '2.49.8';
-export const verifiedImage = `docker.n8n.io/n8nio/n8n:${verifiedVersion}@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33`;
+export const verifiedImage = releaseImage(n8nRelease);
 
 export function authorConfig(env = process.env) {
   let url;
@@ -43,7 +43,7 @@ function synchronousTriggers(inspection) {
 async function attestPublication(config) {
   if (config.target === 'production') {
     const manifest = await attestEngine(managedProject, process.env);
-    if (!manifest || manifest.origin !== config.origin || manifest.scheduleVersion !== verifiedVersion) return null;
+    if (!manifest || manifest.origin !== config.origin || !hasVerifiedScheduleVersion(manifest.scheduleVersion)) return null;
     const [socket, instance, volumeCreatedAt] = manifest.identity;
     const inspection = await inspectContainer(socket, config.container).catch(() => null);
     return {

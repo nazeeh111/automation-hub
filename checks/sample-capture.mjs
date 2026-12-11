@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { initial } from '../hub/sample/workflows.mjs';
 
-const image = 'docker.n8n.io/n8nio/n8n:2.49.8';
+const image = 'docker.n8n.io/n8nio/n8n:2.50.9@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
 const name = `hub-sample-${randomUUID().slice(0, 12)}`;
 const root = new URL('../', import.meta.url);
 const docker = (args, options = {}) => execFileSync('docker', args, {
@@ -44,7 +44,7 @@ try {
   inside('n8n', 'import:workflow', '--input=/tmp/showcase/workflows.json');
   docker(['exec', '-d', name, 'n8n', 'start']);
   const version = inside('n8n', '--version').split('\n').at(-1);
-  assert.equal(version, '2.49.8');
+  assert.equal(version, '2.50.9');
   const source = {
     instanceId: 'sample:warehouse-operations',
     image, version, imageId: metadata.Id, repositoryDigests: metadata.RepoDigests,

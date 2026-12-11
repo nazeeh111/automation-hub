@@ -8,7 +8,7 @@ import { workerFailure } from './network.mjs';
 import { digest, scriptSource } from './policy.mjs';
 
 const exec = promisify(execFile);
-const image = 'docker.n8n.io/n8nio/n8n@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
+const image = 'docker.n8n.io/n8nio/n8n@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
 const label = 'org.automation-hub.worker-token';
 const container = claim => `hub-script-worker-${claim}`;
 const snapshot = (directory, claim) => join(directory, `${container(claim)}.mjs`);

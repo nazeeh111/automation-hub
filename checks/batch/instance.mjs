@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
-export const image = 'docker.n8n.io/n8nio/n8n:2.49.8';
+export const image = 'docker.n8n.io/n8nio/n8n:2.50.9@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
 const hubEntry = fileURLToPath(new URL('../../hub/service.mjs', import.meta.url));
 
 export async function eventually(label, operation, timeout = 30_000, interval = 150) {
@@ -156,7 +156,7 @@ export async function startInstance() {
       return response?.ok;
     }, 90_000, 500);
     const actualVersion = await docker('exec', name, 'n8n', '--version');
-    assert.equal(actualVersion, '2.49.8', 'The isolated n8n executable must match the pinned image');
+    assert.equal(actualVersion, '2.50.9', 'The isolated n8n executable must match the pinned image');
     await n8n('/rest/owner/setup', { method: 'POST', body: {
       email: 'mixed-batch@example.invalid', firstName: 'Fixture', lastName: 'Operator',
       password: `A1!${randomBytes(24).toString('hex')}`,

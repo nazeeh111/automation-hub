@@ -1,17 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { api } from '../n8n/client.mjs';
+import { n8nRepository, releaseImage, scheduleReleases } from '../n8n/release.mjs';
 import { readScopes } from './scopes.mjs';
 
 export const managedProject = 'automation-hub-engine-local';
-// When the Compose image changes, only add a new mapping after checking the
-// scheduler projection against that release. Installed bundles omit Compose.
-const scheduleRelease = {
-  version: '2.49.8',
-  repository: 'docker.n8n.io/n8nio/n8n',
-  digest: 'sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33',
-};
-
 export function problem(status, code, message) {
   return Object.assign(new Error(message), { status, code });
 }
@@ -60,11 +53,13 @@ export async function attestEngine(project, env, docker = runDocker) {
         !volume.CreatedAt || !volume.Mountpoint || mount.Source !== volume.Mountpoint ||
         volume.Labels?.['com.docker.compose.project'] !== project ||
         volume.Labels?.['com.docker.compose.volume'] !== 'data' || Object.keys(volume.Options ?? {}).length) return null;
-    const { repository, version, digest } = scheduleRelease;
+    const release = scheduleReleases.find(candidate => inspection.Config.Image === releaseImage(candidate));
     let scheduleVersion;
-    if (inspection.Config.Image === `${repository}:${version}@${digest}` && inspection.Image) {
+    if (release && inspection.Image) {
       const image = await inspect('image', inspection.Image).catch(() => null);
-      if (image?.Id === inspection.Image && image.RepoDigests?.includes(`${repository}@${digest}`)) scheduleVersion = version;
+      if (image?.Id === inspection.Image && image.RepoDigests?.includes(`${n8nRepository}@${release.digest}`)) {
+        scheduleVersion = release.version;
+      }
     }
     return { origin, timezone, scheduleVersion,
       identity: [socket, inspection.Id, volume.CreatedAt, origin, timezone, inspection.Image, scheduleVersion] };

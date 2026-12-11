@@ -5,6 +5,7 @@ import { openObservationCache } from './cache.mjs';
 import { CommandBook, commandIntent } from './commands.mjs';
 import { activeRunStatuses, execution, executionGraph, graph, id, redact, result, schedules, version, workflow } from './projection.mjs';
 import { upcoming } from './schedule.mjs';
+import { hasVerifiedScheduleVersion } from './release.mjs';
 
 const POLL_MS = 15_000;
 const MAX_BACKOFF_MS = 120_000;
@@ -549,8 +550,8 @@ class Provider {
       // current saved graph is the one supplying live triggers.
       definition = null;
     }
-    if (definition && definition !== raw && this.config.scheduleVersion === '2.49.8') {
-      // n8n 2.49.8 applies workflow timezone changes to the active graph without publishing draft nodes.
+    if (definition && definition !== raw && hasVerifiedScheduleVersion(this.config.scheduleVersion)) {
+      // These verified n8n releases apply workflow timezone changes to the active graph without publishing draft nodes.
       definition = { ...definition, settings: raw.settings };
       return schedules(definition, { active, versionId, timezoneFallback: this.config.timezone });
     }
@@ -626,7 +627,7 @@ class Provider {
   }
 
   projectSchedule(schedule, value, horizon) {
-    return upcoming(schedule, value, { ...horizon, stableJitter: this.config.scheduleVersion === '2.49.8' });
+    return upcoming(schedule, value, { ...horizon, stableJitter: hasVerifiedScheduleVersion(this.config.scheduleVersion) });
   }
 
   async upcoming(query = new URLSearchParams()) {

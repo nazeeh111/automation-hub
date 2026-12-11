@@ -37,7 +37,7 @@ function fakeDocker(port) {
       HostConfig: { NetworkMode: `${project}_default` },
       NetworkSettings: { Ports: { '5678/tcp': [{ HostIp: '127.0.0.1', HostPort: String(port) }] } },
       Config: {
-        Image: `docker.n8n.io/n8nio/n8n:2.49.8@sha256:${'0'.repeat(64)}`,
+        Image: `docker.n8n.io/n8nio/n8n:2.50.9@sha256:${'0'.repeat(64)}`,
         Env: [`N8N_EDITOR_BASE_URL=${origin}`, 'GENERIC_TIMEZONE=Etc/UTC'],
         Labels: { 'com.docker.compose.project': project, 'com.docker.compose.service': 'n8n' },
       },
@@ -155,13 +155,13 @@ test('attests the exact schedule digest and preserves operator schedule settings
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
   });
   const fixture = fakeDocker(port);
-  const digest = 'sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
-  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.49.8@${digest}`;
+  const digest = 'sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
+  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.50.9@${digest}`;
   fixture.config.container.Image = 'disposable-image-id';
   fixture.config.image = { Id: 'disposable-image-id', RepoDigests: [`docker.n8n.io/n8nio/n8n@${digest}`] };
   const schedule = 'HUB_N8N_SCHEDULE_VERSION';
   for (const [settings, env, expected] of [
-    ['', {}, `${schedule}=2.49.8\n`],
+    ['', {}, `${schedule}=2.50.9\n`],
     [`${schedule}=operator-set\n`, {}, `${schedule}=operator-set\n`],
     [`${schedule}=\n`, {}, `${schedule}=\n`],
     ['', { [schedule]: 'operator-env' }, undefined],
@@ -185,8 +185,8 @@ test('attests the exact schedule digest and preserves operator schedule settings
 
 test('first publication setup verifies the managed engine, preserves the read key, and fences stale form writes', async t => {
   const fixture = fakeDocker(5678);
-  const digest = 'sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
-  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.49.8@${digest}`;
+  const digest = 'sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
+  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.50.9@${digest}`;
   fixture.config.container.Image = 'verified-image';
   fixture.config.image = { Id: 'verified-image', RepoDigests: [`docker.n8n.io/n8nio/n8n@${digest}`] };
   const directory = await scratch(t);
@@ -267,8 +267,8 @@ test('native MCP setup attests the observer and uses discovery only before savin
       .end(JSON.stringify({ jsonrpc: '2.0', id, result }));
   });
   fixture = fakeDocker(port);
-  const digest = 'sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
-  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.49.8@${digest}`;
+  const digest = 'sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
+  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.50.9@${digest}`;
   fixture.config.container.Image = 'disposable-image-id';
   fixture.config.image = { Id: 'disposable-image-id', RepoDigests: [`docker.n8n.io/n8nio/n8n@${digest}`] };
   const directory = await scratch(t);

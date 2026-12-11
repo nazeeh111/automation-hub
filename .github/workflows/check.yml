@@ -24,7 +24,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: sudo apt-get update && sudo apt-get install -y lsof
       - run: npx --no-install playwright install --with-deps chromium
-      - run: docker pull docker.n8n.io/n8nio/n8n:2.49.8
+      - run: docker pull docker.n8n.io/n8nio/n8n:2.50.9@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573
       - run: npm test
       - run: npm run test:e2e
   macos-bundle:

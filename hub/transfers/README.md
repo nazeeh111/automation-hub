@@ -2,7 +2,7 @@
 
 The owner-installed `resumable-transfer` worker sends one approved staged file through the [scoped worker API](../workers/CONTRACT.md). It uses the destination profile below. Each approval grants one exact run/item, source fingerprint, operation, destination account, object and receipt. The workflow supplies only the worker ID, run ID, item ID and `{}`. Install it on the local Hub with a dedicated, operation-scoped destination credential.
 
-The pinned n8n 2.49.8 HTTP Request node can make the individual protocol requests but sends the whole selected binary item or stream and does not maintain an offset checkpoint. The [async artifact pipeline](../pipelines/README.md) uses a single POST and a separate receipt read. The transfer worker uses the normal worker runtime credential, with no extra n8n scopes or node permissions.
+The pinned n8n 2.50.9 HTTP Request node can make the individual protocol requests but sends the whole selected binary item or stream and does not maintain an offset checkpoint. The [async artifact pipeline](../pipelines/README.md) uses a single POST and a separate receipt read. The transfer worker uses the normal worker runtime credential, with no extra n8n scopes or node permissions.
 
 ## Install one approval on the host
 
