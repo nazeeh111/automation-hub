@@ -10,6 +10,10 @@ For schedules that must fire with a laptop off, run the workflow's production tr
 | Managed container | A service with an always-on process and persistent database can host native n8n. Northflank Sandbox is a conditional candidate. | Verify the selected plan's storage, sleep, metering and hard limits. Deploying an image does not establish access to the underlying Docker daemon for Hub workers. [Northflank pricing](https://northflank.com/pricing) |
 | Time-limited VM | Railway's anonymous VM is useful for a rehearsal. A synthetic n8n 2.50.9 Schedule Trigger produced three successful native executions while the SSH client was disconnected. | Trial time and retention expire; this provides no continuous-host guarantee. The separate Railway Free plan has usage and sleep limits. [Trial](https://railway.com/free-vm) · [Free plan](https://docs.railway.com/pricing/free-plan) |
 
+### Deploy on a dedicated VPS
+
+[Connect Ubuntu or OVHcloud VPS-3](../cloud/README.md) from a release checkout to install and verify the remote Hub, n8n, external code runners and browser support over SSH.
+
 ### Oracle Always Free
 
 A single home-region Ampere A1 VM can host n8n, the Hub and Docker workers. Oracle currently includes 1,500 OCPU-hours and 9,000 GB-hours of A1 memory per month. Two OCPUs and 12 GB running for a 31-day month consume 1,488 OCPU-hours and 8,928 GB-hours. Check the tenancy-wide allocation and combined boot/block storage before creating a VM. If the largest configuration has no capacity, check smaller A1 configurations or the eligible AMD Micro availability domain. Allocation limits and physical availability are separate checks. [Oracle Always Free resource terms](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
