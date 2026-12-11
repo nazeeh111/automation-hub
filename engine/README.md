@@ -2,6 +2,8 @@
 
 Automation Hub visualizes workflows, versions, executions, and projected schedules from the n8n instance you connect. n8n owns execution and scheduling. The default connection is read-only.
 
+For continuous execution on another host, see [hosting options and deployment checks](../docs/hosting.md).
+
 ## If a key was saved in n8n and Hub still asks for it
 
 The n8n editor creates the key. **Automation Hub Next → Connection settings** verifies and saves its value for the background service. The library accepts exactly `workflow:list`, `workflow:read`, `execution:list` and `execution:read`. A valid key with extra permissions is rejected before it is written.
