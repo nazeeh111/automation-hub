@@ -98,13 +98,13 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
     <nav className="viz-compact-rail" aria-label="Sidebar shortcuts">
       <button aria-label="Search workflows" title="Search workflows" onClick={()=>{focusAfterExpand.current=true;change({sidebarCollapsed:false});}}><Icon name="search"/></button>
       <a aria-label="Run monitor" title="Run monitor" href={automationLink('runs')}><Icon name="clock"/></a>
-      {!sample && <><a aria-label="New automation" title="Add automation" href={automationLink('authoring',{new:'1'})}><Icon name="plus"/></a>
+      {!sample && <><a aria-label="Add automation" title="Add automation" href={automationLink('authoring',{new:'1'})}><Icon name="plus"/></a>
         <a aria-label="Needs you" title="Needs you" href={automationLink('attention')}><Icon name="inbox"/></a></>}
       {editor && <a href={editor} target="_blank" rel="noreferrer" aria-label="Open n8n editor" title="Open n8n editor"><Icon name="external"/></a>}
       <a aria-label="Connection settings" title="Connection settings" href={automationLink('setup',{source:'live'})}><Icon name="settings"/></a>
     </nav>
     <div className="hub-index-filter">
-      {!sample && <a className="hub-add" href={automationLink('authoring',{new:'1'})} aria-label="New automation"><Icon name="plus"/>Add automation</a>}
+      {!sample && <a className="hub-add" href={automationLink('authoring',{new:'1'})}><Icon name="plus"/>Add automation</a>}
       <a className="hub-index-attention" href={automationLink('runs')} aria-current={view==='runs'?'page':undefined}>
         <Icon name="clock"/><span>Run monitor</span>{liveRuns?.length>0 && <b>{liveRuns.length}</b>}
       </a>
