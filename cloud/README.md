@@ -66,3 +66,12 @@ If switching back, capture the **latest target state** after quiescing the VPS. 
 - The private worker certificate lasts one year. Before expiry, stop worker traffic, issue a replacement for `workers.hub.internal`, retain owner-private file modes, update the trusted public certificate inside the n8n volume, restart the Hub and n8n, then verify the private TLS path again.
 - `cloud/connect verify` checks service enablement, native readiness, the running runner container, operator page and the container-to-worker TLS call. It does not call a model or write to a destination. Run the browser/script cases, credential restore and representative production canary before admitting real schedules.
 - An OVH purchase, identity and billing setup, live host access, chosen domain, external account keys, OAuth and real destination verification remain account-specific. Performance depends on the selected guest, disk, model and workflow. [OVHcloud VPS options](https://us.ovhcloud.com/vps/)
+
+### Upgrade or roll back a cloud host
+
+Use a replacement Ubuntu host or restore the VPS onto a fresh disk when changing Hub releases. The guided installer verifies an already installed revision. It preserves its code and settings when a different revision is selected.
+
+1. Record the running Git revision, Compose files, image digests, timezone and active workflow versions. Back up the private service environments, Hub ledger, encryption keys, worker policy and separate file dependencies. Keep an independent encrypted copy.
+2. Install the candidate on a fresh target. With synthetic data, verify its browser and script workers, n8n runner versions and chosen workflow model. Keep external ingress pointed at the current host.
+3. Follow the cold move above, including stopping the previous trigger owner, restoring the latest Hub and n8n state, and verifying credential decryption and destination receipts. Preserve the untouched original volumes until acceptance.
+4. For rollback, quiesce the candidate. If it accepted work, reconcile those effects before allowing any replay. Recover the previous version onto fresh volumes from its compatible pre-upgrade snapshot. Review and separately carry forward new receipts or data created since the snapshot. Never start an older engine against a database already migrated by a newer version.
