@@ -18,9 +18,10 @@ function Studio({api,route}) {
     sourceInstance={route.get('instance')} baseVersion={route.get('baseVersion')} from={route.get('from')}/>;
 }
 
-function RunMonitor({api,sample}) {
+function RunMonitor({api,sample,active}) {
   const [state,setState]=useState('active');
-  const feed=useResource(api,`/api/n8n/runs?state=${state}`,sample?0:4000);
+  const recent=useResource(api,state==='recent'?'/api/n8n/runs?state=recent':null,sample?0:4000);
+  const feed=state==='active'?active:recent;
   const rows=feed.data?.runs ?? [];
   return <section className="viz-monitor">
     <header className="hub-desk-heading"><h1>Run monitor</h1><p>{sample?'Execution records from the sample capture.':'Execution state reported by n8n.'}</p></header>
@@ -154,7 +155,7 @@ export default function Automations({api,route}) {
           !sample && view==='workers'?<Workers api={api} runId={route.get('run')} itemId={route.get('item')}/>:
           !sample && view==='attention'?<NeedsYou api={api}/>:
           !sample && view==='setup'?<ConnectionSettings api={api} resource={inventory}/>:
-          view==='runs'?<RunMonitor api={scopedApi} sample={sample}/>:library && workflows.length>0 ?
+          view==='runs'?<RunMonitor api={scopedApi} sample={sample} active={active}/>:library && workflows.length>0 ?
           <LibraryHome inventory={inventory} active={active} attention={attention} sample={sample} workflowCount={workflows.length}/> :
            <Workflows key={`${sample}:${chosen}:${view}`} api={scopedApi} resource={inventory} workflowId={chosen} executionId={selectedExecution} versionId={route.get('version')}
              workflowName={workflow?.name} sample={sample} openProviderAccess={route.get('providerAccess')==='1'}/>}

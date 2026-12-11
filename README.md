@@ -11,7 +11,7 @@ A local-first macOS workspace for n8n. Describe the outcome in Studio, review th
 On macOS 13 or newer, install Node.js 24.14+ and the Xcode Command Line Tools. Start Docker Desktop to run the managed n8n engine. From a Terminal, install the release:
 
 ```sh
-git clone --branch v1.2.0 https://github.com/nazeeh111/automation-hub.git
+git clone --branch v1.2.1 https://github.com/nazeeh111/automation-hub.git
 cd automation-hub
 bash mac/hub install
 bash mac/hub open

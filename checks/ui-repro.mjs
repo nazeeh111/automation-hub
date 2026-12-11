@@ -74,7 +74,13 @@ test('real recording: select and inspect nodes, favorite and filter, monitor run
     await expect(page.getByRole('heading',{name:'Current graph',exact:true})).toBeVisible();
     await expect(brief).toContainText('Terminal output: Held');
     await expect(brief).toContainText('External effect unverified');
+    const duplicateActiveReads=[];
+    page.on('request',request=>{
+      if(new URL(request.url()).pathname==='/api/sample/n8n/runs' && new URL(request.url()).searchParams.get('state')==='active') duplicateActiveReads.push(request.url());
+    });
     await rail.getByRole('link',{name:/Run monitor/}).click();
+    await expect(page.getByRole('main').getByText(/^Captured/).first()).toBeVisible();
+    assert.equal(duplicateActiveReads.length,0,'Run monitor should reuse the active feed already visible in the sidebar');
     await page.getByRole('button',{name:'Recent runs'}).click();
     const failed=page.getByRole('main').getByRole('link').filter({hasText:'Audit transfer ledger'}).filter({hasText:/Error|Failed/i});
     await failed.click();
