@@ -1,0 +1,25 @@
+services:
+  n8n:
+    environment:
+      N8N_RUNNERS_MODE: external
+      N8N_RUNNERS_AUTH_TOKEN: ${HUB_RUNNER_SECRET:?private cloud environment required}
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+      NODE_EXTRA_CA_CERTS: /home/node/.n8n/cloud-worker.crt
+    extra_hosts:
+      - "workers.hub.internal:host-gateway"
+  runners:
+    image: n8nio/runners:2.50.9@sha256:88537b63d8122e76471e1ced764c37abcb4ddb21f2a9c9f45f50b206d1b1bc51
+    restart: unless-stopped
+    depends_on:
+      - n8n
+    environment:
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n:5679
+      N8N_RUNNERS_AUTH_TOKEN: ${HUB_RUNNER_SECRET:?private cloud environment required}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

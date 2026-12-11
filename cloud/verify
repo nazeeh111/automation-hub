@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Verify the provisioned desktop-independent service from its consuming network.
+set -euo pipefail
+cd /opt/automation-hub
+state=/var/lib/automation-hub-remote
+systemctl is-active --quiet automation-hub-remote
+systemctl is-enabled --quiet automation-hub-remote
+compose=(docker compose --env-file /etc/automation-hub-remote/engine.env -p automation-hub-engine-local -f engine/compose.yaml -f cloud/compose.yaml)
+curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:15678/healthz/readiness >/dev/null
+[[ -n $("${compose[@]}" ps -q --status running runners) ]] || { echo 'Task runner sidecar is stopped.' >&2; exit 1; }
+curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:4322/ >/dev/null
+# A token travels on stdin and stays out of logs and process arguments.
+"${compose[@]}" exec -T n8n node --input-type=module -e '
+  import {readFileSync} from "node:fs";
+  const authorization = "Bearer " + readFileSync(0, "utf8").trim();
+  const response = await fetch("https://workers.hub.internal:8443/api/workers/health", {
+    headers: {authorization}, redirect: "error", signal: AbortSignal.timeout(5000)
+  });
+  const health = await response.json();
+  if (!response.ok || health.workerRecovery !== "ready") process.exit(1);' < "$state/runtime.token"
+echo 'n8n is ready. The runner sidecar is running. The operator page responds and n8n can reach the authenticated TLS worker.'

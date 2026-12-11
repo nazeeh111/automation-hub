@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "hosts": ["example.com"],
+  "workers": [
+    {
+      "id": "cloud.normalize", "kind": "script", "placement": "remote",
+      "description": "Normalize whitespace in supplied text",
+      "script": "/var/lib/automation-hub-remote/normalize.mjs"
+    },
+    {
+      "id": "cloud.example-page", "kind": "browser", "placement": "remote",
+      "description": "Read the public Example Domain page and request review",
+      "url": "https://example.com/"
+    }
+  ]
+}

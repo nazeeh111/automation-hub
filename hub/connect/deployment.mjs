@@ -10,7 +10,7 @@ function problem(status, message) {
   return Object.assign(new Error(message), { status });
 }
 
-export function createDeploymentRoute({ workerOrigin, amount, currency } = {}) {
+export function createDeploymentRoute({ workerOrigin, amount, currency, managedSetup = false } = {}) {
   const estimate = workerOrigin ? monthlyEstimate(amount, currency) : null;
   return ({ path, method, role, workerRecovery }) => {
     if (path !== pathName) return undefined;
@@ -21,6 +21,7 @@ export function createDeploymentRoute({ workerOrigin, amount, currency } = {}) {
     const origin = workerOrigin();
     return {
       deployment: 'remote',
+      ...(managedSetup && { managedSetup: true }),
       runtime: { listener: origin ? 'listening' : 'unavailable', origin, workerRecovery: workerRecovery === 'ready' ? 'ready' : 'unavailable' },
       observedAt: new Date().toISOString(),
       monthlyEstimate: estimate,
