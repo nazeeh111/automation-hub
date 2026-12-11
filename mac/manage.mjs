@@ -173,6 +173,16 @@ function stageBundle(bundle, settings) {
   const resources = join(contents, 'Resources');
   mkdirSync(executables, { recursive: true });
   mkdirSync(resources);
+  // Ship exactly the committed product, excluding working files and private settings.
+  const root = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: project, encoding: 'utf8' });
+  const bundledCloud = root.status === 0 && realpathSync(root.stdout.trim()) === realpathSync(project) &&
+    spawnSync('git', ['diff', '--quiet', 'HEAD', '--'], { cwd: project }).status === 0;
+  if (bundledCloud) {
+    const folder = join(resources, 'cloud');
+    mkdirSync(folder);
+    cpSync(join(project, 'cloud', 'connect'), join(folder, 'connect'));
+    run('git', ['archive', '--format=tar', '--output', join(folder, 'release.tar'), 'HEAD'], { cwd: project });
+  }
   const { version } = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'));
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Expected a numeric release version.');
   plist(infoPath(bundle), `  <key>CFBundleIdentifier</key><string>${identifier}</string>
@@ -186,6 +196,8 @@ function stageBundle(bundle, settings) {
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+  <key>HubCloudRelease</key><${bundledCloud ? 'true' : 'false'}/>
+  <key>HubNodeDirectory</key><string>${xml(dirname(process.execPath))}</string>
   <key>HubDataDirectory</key><string>${xml(settings.dataDirectory)}</string>
   <key>HubN8NEditorPort</key><integer>${settings.editorPort}</integer>`);
   const iconset = join(dirname(bundle), 'AutomationHubNext.iconset');

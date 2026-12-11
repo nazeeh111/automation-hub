@@ -15,14 +15,23 @@ case "$action" in
     zone=${3:-Etc/UTC}
     [[ $zone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || usage
     cd "$(dirname "$0")/.."
-    root=$(pwd -P)
-    checkout=$(git rev-parse --show-toplevel 2>/dev/null) || checkout=
-    if [[ -z "$checkout" || $(cd "$checkout" && pwd -P) != "$root" ]]; then
-      echo 'Cloud install needs the Automation Hub Git checkout. Clone the release using the command in README.md.' >&2
-      exit 1
+    if [[ ${HUB_SIGNED_CLOUD_BUNDLE:-} == 1 && $PWD == *.app/Contents/Resources ]]; then
+      archive="$PWD/cloud/release.tar"
+      /usr/bin/codesign --verify --strict "$PWD/../.."
+      commit=$(git get-tar-commit-id < "$archive")
+      [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid bundled release archive.' >&2; exit 1; }
+      release_stream() { cat "$archive"; }
+    else
+      root=$(pwd -P)
+      checkout=$(git rev-parse --show-toplevel 2>/dev/null) || checkout=
+      if [[ -z "$checkout" || $(cd "$checkout" && pwd -P) != "$root" ]]; then
+        echo 'Cloud install needs the Automation Hub Git checkout. Clone the release using the command in README.md.' >&2
+        exit 1
+      fi
+      commit=$(git rev-parse --verify HEAD)
+      release_stream() { git archive "$commit"; }
     fi
-    commit=$(git rev-parse --verify HEAD)
-    git archive "$commit" | "${ssh_cmd[@]}" "$host" "sudo -n bash -ceu 'umask 077; stage=\$(mktemp -d); trap \"rm -rf -- \\\"\$stage\\\"\" EXIT; tar --no-same-owner -x -C \"\$stage\"; bash \"\$stage/cloud/install-ubuntu\" \"\$stage\" $commit $zone'"
+    release_stream | "${ssh_cmd[@]}" "$host" "sudo -n bash -ceu 'umask 077; stage=\$(mktemp -d); trap \"rm -rf -- \\\"\$stage\\\"\" EXIT; tar --no-same-owner -x -C \"\$stage\"; bash \"\$stage/cloud/install-ubuntu\" \"\$stage\" $commit $zone'"
     ;;
   verify)
     [[ $# == 2 ]] || usage

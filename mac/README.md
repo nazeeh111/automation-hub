@@ -22,6 +22,10 @@ Closing the window or quitting the app leaves `local.automationhub.next.service`
 
 Before an upgrade, [back up the stopped service](../maintenance/README.md#automation-hub-next). Reinstallation reuses the managed state directory, service port and editor port. Set their environment overrides when you intend to change them. The installer checks service identity and health and can roll back the staged bundle and LaunchAgent; the separate backup is the recovery source for state.
 
+## Connect an always-on host
+
+A build from a clean release checkout includes that Git revision’s tracked files in the signed bundle. In **Connection settings → Set up continuous cloud execution**, supply the trusted SSH alias and timezone. **Install and connect** opens Terminal with the selected release and host. Keep that window open for the operator session. **Already installed** offers reconnect and verification. Builds made from modified or exported source show the checkout commands instead. [Cloud setup](../cloud/README.md)
+
 ## Local settings
 
 - State, session files, and service logs default to `~/Library/Application Support/Automation Hub Next`. The directory must be owned by you and private (`0700`).
