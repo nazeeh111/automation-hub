@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
-import { rm, writeFile } from 'node:fs/promises';
+import { chmod, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -80,7 +80,10 @@ export async function runSandboxedScript(options, item, { directory, claim, sign
     throw workerFailure('SCRIPT_CHANGED', 'The installed script changed. Create a new run.');
   }
   const file = snapshot(directory, claim);
-  await writeFile(file, source, { flag: 'wx', mode: 0o444 });
+  await writeFile(file, source, { flag: 'wx', mode: 0o400 });
+  // The service umask is 0077. Give the container UID read access to this
+  // single immutable mount inside the ledger's owner-only staging directory.
+  await chmod(file, 0o444);
   // docker --mount parses commas as delimiters. Never pass an ambiguous source path.
   if (file.includes(',')) throw workerFailure('SCRIPT_SANDBOX_REQUIRED', 'Use a Hub data directory without commas.');
   signal.throwIfAborted();

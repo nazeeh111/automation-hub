@@ -480,7 +480,13 @@ test('normal mode requires private installed policy and fences changed scripts a
     inputItem('more-model', 'sample.model', { text: 'do not use a live account' }),
   ]);
   if (catalog.workers[0].setup === 'ready') {
-    const executed = await step('production', 'script');
+    const previousMask = process.umask(0o077);
+    let executed;
+    try {
+      executed = await step('production', 'script');
+    } finally {
+      process.umask(previousMask);
+    }
     assert.equal(executed.item.status, 'completed', JSON.stringify(executed.item.error));
     assert.deepEqual(executed.item.result,
       { text: 'OWNER PROGRAM', hostFile: false, network: false, inherited: false, interfaces: 0 });
