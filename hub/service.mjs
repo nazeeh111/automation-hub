@@ -83,6 +83,7 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
       return providers;
     };
     await providerRegistry();
+    let providerRevocation = 0;
     ledger = openLedger(directory);
     let workerRecovery='ready';
     if (modules.workers?.startWorkers) {
@@ -155,7 +156,7 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
         const provider = authorToken ? async () => {
           const latest = (await providerRegistry()).get(role);
           if (!latest || !timingSafeEqual(hash(latest.token), hash(authorToken))) reject(401,'Author provider enrollment changed.');
-          return {id:latest.id,workflows:latest.workflows,bindings:latest.bindings};
+          return {id:latest.id,workflows:latest.workflows,bindings:latest.bindings,enrollmentId:latest.enrollmentId};
         } : undefined;
         if (provider && path!=='/api/author' && !path.startsWith('/api/author/'))
           reject(403,'Author provider endpoint required.');
@@ -169,6 +170,15 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
             tokenDirectory:providerTokenDirectory,origin }) : undefined)
           : ledger.route(args) ?? (Object.hasOwn(routes,source) ? await routes[source]?.(args) : undefined);
         if (result===undefined) reject(404,'Unknown operation.');
+        if (enrollment && method==='DELETE' && result.revoked) providerRevocation++;
+        // Recheck before sending private results, including a revocation that completed during the registry read.
+        if (provider) {
+          let observedRevocation;
+          do {
+            observedRevocation = providerRevocation;
+            await provider();
+          } while (observedRevocation !== providerRevocation);
+        }
         json(200,result);
       } catch (error) {
         const status = error.status ?? error.statusCode;

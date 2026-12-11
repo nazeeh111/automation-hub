@@ -25,12 +25,13 @@ export async function enrolledProviders(directory) {
     const entries = JSON.parse(await file.readFile('utf8'));
     if (!Array.isArray(entries) || entries.length > 64) throw new Error('Invalid author provider enrollments.');
     const providers = new Map();
-    for (const { id, token, workflows, bindings = {}, grantsRevision = null } of entries) {
+    for (const { id, token, workflows, bindings = {}, grantsRevision = null, enrollmentId = null } of entries) {
       const role = providerRolePrefix + id;
       if (typeof id !== 'string' || !providerIdPattern.test(id) || providers.has(role) ||
           typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) ||
           !Array.isArray(workflows) || workflows.length > 100 ||
           workflows.some(value => typeof value !== 'string' || !workflowIdPattern.test(value)) ||
+          (enrollmentId !== null && (typeof enrollmentId !== 'string' || !/^[a-f0-9-]{36}$/.test(enrollmentId))) ||
           (grantsRevision !== null && (typeof grantsRevision !== 'string' || !/^[a-f0-9-]{36}$/.test(grantsRevision))) ||
           !bindings || typeof bindings !== 'object' || Array.isArray(bindings) ||
           Object.entries(bindings).some(([workflow, binding]) => !workflows.includes(workflow) ||
@@ -38,7 +39,7 @@ export async function enrolledProviders(directory) {
             typeof binding.versionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(binding.versionId))) {
         throw new Error('Invalid author provider enrollment.');
       }
-      providers.set(role, { id, token, workflows: new Set(workflows), bindings, grantsRevision });
+      providers.set(role, { id, token, workflows: new Set(workflows), bindings, grantsRevision, enrollmentId });
     }
     return providers;
   } finally {
@@ -63,7 +64,7 @@ export function workflowGrants(providers, workflowId, instance, versionId) {
   const entries = [...providers.values()];
   return {
     revision: fingerprint({ workflowId, instance, versionId, grants: entries.map(provider => [
-      provider.id, provider.grantsRevision, provider.workflows.has(workflowId), Object.hasOwn(provider.bindings, workflowId) ? provider.bindings[workflowId] : null,
+      provider.id, provider.enrollmentId, provider.grantsRevision, provider.workflows.has(workflowId), Object.hasOwn(provider.bindings, workflowId) ? provider.bindings[workflowId] : null,
     ]) }),
     providers: entries.map(provider => {
       const granted = provider.workflows.has(workflowId);

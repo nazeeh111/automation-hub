@@ -116,6 +116,8 @@ export async function isolatedN8n(config) {
     .every(operation => operations.has(operation))) {
     fail(503, 'native_authoring_api', 'The publication engine did not advertise the required Author operations.');
   }
+  const studioScopes = new Set([...required, 'credential:read']);
+  const additionalScopeCount = [...new Set(data.scopes)].filter(scope => !studioScopes.has(scope)).length;
   const credentialBindingReady = data.scopes.includes('credential:read') && operations.has('getCredential');
 
   async function credentialMetadata(id) {
@@ -141,7 +143,7 @@ export async function isolatedN8n(config) {
   }
 
   return {
-    ...attestation, credentialFingerprint: fingerprint(config.key), credentialBindingReady, credentialMetadata,
+    ...attestation, credentialFingerprint: fingerprint(config.key), credentialBindingReady, credentialMetadata, additionalScopeCount,
     get, getOrNull, executions, assertDefinition,
     create: (workflow, key) => api('POST', 'workflows', workflow, key),
     publish: (id, versionId, key) => api('POST', `${workflowPath(id)}/publish`, { versionId }, key),

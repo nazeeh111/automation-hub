@@ -7,6 +7,7 @@ const saveErrors = {
   connect_credentials: 'Paste the read key itself, without spaces or surrounding text.',
   connect_read_key: 'n8n didn’t accept the read key. Check that it came from this editor and hasn’t expired.',
   connect_read_scopes: 'The read key needs exactly the four permissions shown below its field.',
+  publication_separate_key: 'The same key is configured for publication. Create a separate read-only key for the library.',
   connect_stale: 'The setup changed. Check again before saving.',
   connect_configured: 'The Hub already has n8n settings. Check again to see the current state.',
   connect_engine_unavailable: 'Start the managed n8n instance and check again.',
@@ -90,7 +91,8 @@ export default function ConnectN8n({ api, onConnected }) {
     try {
       receipt = await api('/api/connect/save', { method: 'POST', body });
     } catch (failure) {
-      setError(saveErrors[failure.code] ?? 'The Hub couldn’t confirm the save. Check again before retrying.');
+      setError(failure.code === 'connect_read_scopes' && failure.message
+        ? failure.message : saveErrors[failure.code] ?? 'The Hub couldn’t confirm the save. Check again before retrying.');
       // A response may have been lost after commit. Require a fresh status
       // check instead of inviting a blind retry in that case.
       if (!saveErrors[failure.code] || ['connect_stale', 'connect_configured'].includes(failure.code)) setStatus(null);
@@ -125,7 +127,7 @@ export default function ConnectN8n({ api, onConnected }) {
               <ol>
                 <li>
                   <h4>Open the native n8n editor</h4>
-                  <p>Finish owner setup if prompted. In the editor, go to <strong>Settings → n8n API</strong> and create a key with the read permissions below.</p>
+                  <p>Under <strong>Settings → n8n API</strong>, select only the four read scopes listed below. New keys start with all available scopes selected.</p>
                   <a className="hub-button" href={`${editor}/settings/api`} target="_blank" rel="noopener noreferrer">Open n8n API settings <Icon name="external" /></a>
                 </li>
                 <li>
@@ -135,7 +137,7 @@ export default function ConnectN8n({ api, onConnected }) {
               </ol>
               <footer>
                 <button className="hub-button hub-button-primary" type="submit" disabled={saving}>{saving ? 'Verifying…' : 'Verify and save'}</button>
-                <span>Checks read access to workflows and executions before saving.</span>
+                <span>Paste the full value from n8n. This saves the verified key to the Hub on this Mac.</span>
               </footer>
             </form>
           </> : <div className="hub-connect-note">

@@ -2,6 +2,12 @@
 
 Automation Hub visualizes workflows, versions, executions, and projected schedules from the n8n instance you connect. n8n owns execution and scheduling. The default connection is read-only.
 
+## If a key was saved in n8n and Hub still asks for it
+
+The n8n editor creates the key. **Automation Hub Next → Connection settings** verifies and saves its value for the background service. The library accepts exactly `workflow:list`, `workflow:read`, `execution:list` and `execution:read`. A valid key with extra permissions is rejected before it is written.
+
+For Studio, use a different key under **Studio and publication → Set up the publication connection → Check publication connection**. If you retained the full value of an existing key, you can use it here. Its required scopes are `workflow:create`, `workflow:read`, `workflow:activate`, `workflow:deactivate`, `execution:list` and `execution:read`. Add `credential:read` for credential-reference checks. Select **Verify and save Studio key**. After both saves, choose **Automation Hub Next → Restart Background Service** and check authoring setup. Provider enrollment and the ChatGPT sign-in are independent of both n8n keys.
+
 ## Use an existing n8n instance
 
 1. In **Settings → n8n API**, use a Public API key with `workflow:list`, `workflow:read`, `execution:list`, and `execution:read`. Use an expiry appropriate for your installation.

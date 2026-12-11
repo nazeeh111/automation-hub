@@ -165,8 +165,12 @@ async function main() {
     await send('save', 401, { revision, readKey }, 'unknown-session');
     const save = (status, fields) => send('save', status, { revision, readKey, ...fields });
     assert.equal((await save(400, { origin: 'http://127.0.0.1:5678' })).code, 'connect_fields');
-    assert.equal((await save(422, { readKey: incomplete })).code, 'connect_read_scopes');
-    assert.equal((await save(422, { readKey: excessive })).code, 'connect_read_scopes');
+    const missingScope = await save(422, { readKey: incomplete });
+    assert.equal(missingScope.code, 'connect_read_scopes');
+    assert.match(missingScope.error, /Enable execution:read/);
+    const excessScope = await save(422, { readKey: excessive });
+    assert.equal(excessScope.code, 'connect_read_scopes');
+    assert.match(excessScope.error, /Clear every scope outside the four/);
     assert.equal((await readFile(settings, 'utf8')) === original, true, 'rejected saves preserve settings');
     const edited = `${original}\n# Operator edit after form opened\n`;
     await writeFile(settings, edited);
