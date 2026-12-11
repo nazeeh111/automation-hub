@@ -3,12 +3,17 @@
 set -euo pipefail
 cd /opt/automation-hub
 state=/var/lib/automation-hub-remote
-systemctl is-active --quiet automation-hub-remote
 systemctl is-enabled --quiet automation-hub-remote
+# SSH may accept clients before Docker and the dependent unit finish starting.
+for attempt in {1..60}; do
+  systemctl is-active --quiet automation-hub-remote && break
+  sleep 1
+done
+systemctl is-active --quiet automation-hub-remote || { echo 'Remote Hub service did not start within 60 seconds.' >&2; exit 1; }
 compose=(docker compose --env-file /etc/automation-hub-remote/engine.env -p automation-hub-engine-local -f engine/compose.yaml -f cloud/compose.yaml)
-curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:15678/healthz/readiness >/dev/null
+curl -fsS --retry 90 --max-time 5 --retry-max-time 100 --retry-all-errors --retry-delay 1 http://127.0.0.1:15678/healthz/readiness >/dev/null
 [[ -n $("${compose[@]}" ps -q --status running runners) ]] || { echo 'Task runner sidecar is stopped.' >&2; exit 1; }
-curl -fsS --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:4322/ >/dev/null
+curl -fsS --retry 90 --max-time 5 --retry-max-time 100 --retry-all-errors --retry-delay 1 http://127.0.0.1:4322/ >/dev/null
 # A token travels on stdin and stays out of logs and process arguments.
 "${compose[@]}" exec -T n8n node --input-type=module -e '
   import {readFileSync} from "node:fs";
