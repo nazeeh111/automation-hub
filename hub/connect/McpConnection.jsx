@@ -1,3 +1,4 @@
+import ApplySettings from './ApplySettings.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import Icon from '../ui/Icon.jsx';
 import { Failure, Loading, useResource } from '../ui/AutomationParts.jsx';
@@ -60,7 +61,7 @@ export default function McpConnection({ api, onConfigured }) {
       {error && <Failure error="The Hub couldn’t check native MCP setup." retry={refresh} />}
       {loading && <Loading>Checking the managed MCP connection…</Loading>}
       {status?.state === 'restart_required' && <div className="hub-connect-note" role="status">
-        <p>MCP token saved. In the Automation Hub Next menu choose <strong>Restart Background Service</strong>.</p>
+        <p>MCP token saved. <ApplySettings /></p>
         <button type="button" className="hub-button" onClick={restart.refresh} disabled={restart.loading}>Check saved MCP settings</button>
       </div>}
       {status?.state === 'configured' && !replace && <>

@@ -1,3 +1,4 @@
+import ApplySettings from './ApplySettings.jsx';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import Icon from '../ui/Icon.jsx';
 import { readScopes } from './scopes.mjs';
@@ -33,7 +34,7 @@ function ReadKeyField() {
 function Restart({ check, checking }) {
   return <div className="hub-connect-note" role="status">
     <h4>Settings saved. Restart the Hub to connect.</h4>
-    <p>In the Automation Hub Next menu choose <strong>Restart Background Service</strong>. Return to Automations to see your workflows.</p>
+    <p><ApplySettings /> Return to Automations to see your workflows.</p>
     <button className="hub-button" type="button" disabled={checking} onClick={check}>Check saved settings</button>
     <details><summary>Restart from a checkout</summary><pre><code>{'bash mac/hub stop\nbash mac/hub open'}</code></pre></details>
   </div>;

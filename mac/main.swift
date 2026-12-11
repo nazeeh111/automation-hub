@@ -173,6 +173,7 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         origin = endpoint.origin
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        config.applicationNameForUserAgent = "AutomationHubNative/1"
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
@@ -272,6 +273,14 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard webView === web, let url = action.request.url else { decisionHandler(.cancel); return }
+        if isWorkspace(url) && url.path == "/native/restart-service" {
+            decisionHandler(.cancel)
+            if action.navigationType == .linkActivated && action.targetFrame?.isMainFrame == true &&
+                isTrustedFrame(action.sourceFrame) {
+                confirmServiceRestart()
+            }
+            return
+        }
         if isWorkspace(url) && action.targetFrame?.isMainFrame == true {
             decisionHandler(.allow)
             return

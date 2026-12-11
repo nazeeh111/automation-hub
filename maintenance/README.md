@@ -63,3 +63,28 @@ Test the backup paths with `node --test checks/backup-hub.test.mjs checks/backup
 With both n8n 2.49.8 and 2.50.9 cached locally, run `HUB_CHECK_N8N_UPGRADE=1 node --test checks/backup-n8n.test.mjs` to rehearse that specific patch upgrade. The check first verifies the exact-image restore, then boots 2.50.9 against its copied volumes with networking disabled and no published port. It checks server readiness, workflow data, decrypted credential bytes, and both mounted directories. Finally it restores the original snapshot again to fresh volumes on 2.49.8. Keep the original snapshot available; rollback should never start the old image against volumes an upgraded image has opened.
 
 See the [disposable verification receipts](evidence.md) for the tested images and results.
+
+## Move the managed engine between a Mac and a Linux host
+
+This is a cold move of a dedicated regular-mode SQLite engine. Plan downtime for every workflow on it. Before moving a shared instance, inventory its other owners and workflows. The standard engine uses one volume mounted at `/home/node/.n8n`. Additional mounts, external databases and external secret stores need their own deployment mapping.
+
+1. Check active executions in n8n. Drain them, reconcile any uncertain destination receipts and record the active workflow versions. Quiesce producers and the Hub workers too. Keep delayed or waiting executions and their destinations in the inventory. Moving an engine retains its waiting executions.
+2. Disable any external supervisor that can start the source, then run `docker update --restart=no "$SOURCE_CONTAINER"` and `docker stop "$SOURCE_CONTAINER"`. Confirm it is stopped before taking the offline snapshot described above. Leave it stopped while the other host owns triggers.
+3. Transfer the private snapshot to an owner-only directory over verified SSH. Store an additional protected recovery copy. On the receiving host, pull the same official n8n version and digest recorded in the source Compose file. Run `node maintenance/backup.mjs restore-n8n-portable "$SNAPSHOT"` on **that host**. The command resolves the immutable release for the local platform, verifies file integrity, SQLite and credential decryption, and returns a stopped recovery container. Use the normal exact-image restore for unpinned legacy images.
+4. Identify the recovered volume with `docker inspect --format '{{range .Mounts}}{{println .Name .Destination}}{{end}}' "$RECOVERY_CONTAINER"`. Match its destination, encryption settings, timezone, webhook base, worker bindings and model credentials. Replace Mac-only worker dependencies first. If an image supplies custom native extensions, verify them on the destination architecture.
+5. For the standard single-volume engine, save the override below as a private Compose file. Set `HUB_RECOVERED_VOLUME` to the exact recovered volume name. Render the merged configuration first. Start only after the source is confirmed stopped, its supervisor disabled, and pending effects reconciled. Keep using this override for subsequent deployment commands.
+
+   ```yaml
+   volumes:
+     data:
+       external: true
+       name: ${HUB_RECOVERED_VOLUME:?Set the verified restored volume}
+   ```
+
+   ```sh
+   docker compose -f engine/compose.yaml -f "$RECOVERY_OVERRIDE" config --quiet
+   docker compose -f engine/compose.yaml -f "$RECOVERY_OVERRIDE" up -d --wait
+   ```
+
+6. Confirm workflow and execution history, the expected active versions, the next scheduled event, and one harmless destination receipt. Replay webhooks only when the destination has confirmed its idempotency key or reconciled the original result.
+7. To switch back after **any** new cloud work, repeat steps 1–6 in reverse using a **new cloud snapshot** and fresh volumes on the Mac. The old Mac volume predates cloud executions. Transfer the latest Hub snapshot independently if the Hub handled worker checkpoints, grants or receipts. Bind the selected host's operator URL, credentials and ingress again. A network partition that prevents confirming the old owner is stopped blocks activation of its replacement.

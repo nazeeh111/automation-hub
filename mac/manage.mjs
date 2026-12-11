@@ -88,10 +88,10 @@ function prepareLogs(directory) {
   }
 }
 
-function configuration() {
-  const rawDirectory = process.env.HUB_DATA_DIR ?? defaultDataDirectory;
-  const rawPort = process.env.HUB_PORT ?? '4321';
-  const editorPort = process.env.HUB_MAC_N8N_EDITOR_PORT ?? '5678';
+function configuration(previous = {}) {
+  const rawDirectory = process.env.HUB_DATA_DIR ?? previous.dataDirectory ?? defaultDataDirectory;
+  const rawPort = process.env.HUB_PORT ?? previous.port ?? '4321';
+  const editorPort = process.env.HUB_MAC_N8N_EDITOR_PORT ?? previous.editorPort ?? '5678';
   if (!isAbsolute(rawDirectory)) throw new Error('HUB_DATA_DIR must be an absolute path.');
   if (!/^(0|[1-9]\d{0,4})$/.test(rawPort) || Number(rawPort) > 65535) {
     throw new Error('HUB_PORT must be a port from 0 through 65535.');
@@ -173,14 +173,16 @@ function stageBundle(bundle, settings) {
   const resources = join(contents, 'Resources');
   mkdirSync(executables, { recursive: true });
   mkdirSync(resources);
+  const { version } = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'));
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Expected a numeric release version.');
   plist(infoPath(bundle), `  <key>CFBundleIdentifier</key><string>${identifier}</string>
   <key>CFBundleName</key><string>${name}</string>
   <key>CFBundleDisplayName</key><string>${name}</string>
   <key>CFBundleExecutable</key><string>AutomationHubNext</string>
   <key>CFBundleIconFile</key><string>AutomationHubNext</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>${version}</string>
+  <key>CFBundleVersion</key><string>${version}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
@@ -200,7 +202,7 @@ function stageBundle(bundle, settings) {
   });
   cpSync(join(project, 'dist'), join(resources, 'dist'), { recursive: true });
   cpSync(join(mac, 'service-environment.mjs'), join(resources, 'service-environment.mjs'));
-  for (const file of ['package.json', 'package-lock.json']) {
+  for (const file of ['package.json', 'package-lock.json', 'LICENSE']) {
     cpSync(join(project, file), join(resources, file));
   }
   run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: resources });
@@ -313,10 +315,19 @@ async function waitForService({ dataDirectory, port }) {
   throw new Error(`LaunchAgent did not become healthy. See ${join(dataDirectory, 'service.err.log')}.`);
 }
 
+function installedValue(path, key) {
+  return run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).replace(/\n$/, '');
+}
+
 async function install() {
-  const settings = configuration();
   const hadBundle = requireManaged(installedBundle, 'CFBundleIdentifier', identifier);
   const hadPlist = requireManaged(installedPlist, 'Label', label);
+  const settings = configuration({
+    dataDirectory: hadPlist ? installedValue(installedPlist, 'EnvironmentVariables.HUB_DATA_DIR') :
+      hadBundle ? installedValue(infoPath(installedBundle), 'HubDataDirectory') : undefined,
+    port: hadPlist ? installedValue(installedPlist, 'EnvironmentVariables.HUB_PORT') : undefined,
+    editorPort: hadBundle ? installedValue(infoPath(installedBundle), 'HubN8NEditorPort') : undefined,
+  });
   const wasLoaded = loaded();
   if (wasLoaded && !hadPlist) throw new Error(`LaunchAgent label already in use: ${target}`);
   privateDirectory(settings.dataDirectory);

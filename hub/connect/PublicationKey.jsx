@@ -1,3 +1,4 @@
+import ApplySettings from './ApplySettings.jsx';
 import React, { useRef, useState } from 'react';
 import { useRestartStatus } from './useRestartStatus.mjs';
 
@@ -42,7 +43,7 @@ export default function PublicationKey({ api }) {
       <footer><button className="hub-button hub-button-primary" disabled={busy}>{busy ? 'Verifying…' : 'Verify and save Studio key'}</button></footer>
     </form> : <>
       {state?.state === 'configured' && <p>The publication target is already configured. Use Check authoring setup to verify access.</p>}
-      {state?.state === 'restart_required' && <p role="status">Studio settings saved. In the Automation Hub Next menu choose Restart Background Service, then check authoring setup.</p>}
+      {state?.state === 'restart_required' && <p role="status">Studio settings saved. <ApplySettings /> Then check authoring setup.</p>}
       {state?.state === 'unavailable' && <p>Start the managed n8n engine in Docker Desktop and check again. Studio verifies the engine image and its persistent volume before accepting a key.</p>}
       {state?.state === 'restart_required'
         ? <button type="button" className="hub-button" disabled={restart.loading} onClick={restart.refresh}>Check saved settings</button>
