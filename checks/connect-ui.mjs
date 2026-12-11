@@ -48,6 +48,8 @@ async function verifyWizard() {
   let configured = false;
   let observerLoaded = false;
   let publicationLoaded = false;
+  let mcpLoaded = false;
+  let mcpSaves = 0;
   let observerStatusChecks = 0;
   let publicationStatusChecks = 0;
   let refreshed = 0;
@@ -113,6 +115,13 @@ async function verifyWizard() {
         connect: {
           connectRoute({ path, body, role, method }) {
             assert.equal(role, 'ui');
+            if (path === '/api/connect/mcp') {
+              if (method === 'GET') return { state: mcpLoaded ? 'configured' : 'ready', editorUrl, revision };
+              assert.equal(method, 'POST');
+              assert.deepEqual(body, { revision, mcpToken: 'disposable-native-mcp-token' });
+              mcpSaves += 1;
+              return { state: 'restart_required' };
+            }
             if (path === '/api/connect/publication') {
               if (method === 'GET') {
                 publicationStatusChecks += 1;
@@ -230,7 +239,21 @@ async function verifyWizard() {
     await studio.getByRole('button', { name: 'Verify and save Studio key' }).click();
     await studio.getByRole('status').filter({ hasText: 'Studio settings saved' }).waitFor();
     assert.equal(await publicationKey.count(), 0);
-    await restart(() => { publicationLoaded = true; });
+    await workspace.getByText('Set up native n8n MCP', { exact: true }).click();
+    const mcpToken = workspace.getByLabel('n8n MCP access token');
+    assert.equal(await workspace.getByRole('link', { name: 'n8n Instance-level MCP settings' }).getAttribute('href'), `${editorUrl}/settings/mcp`);
+    assert.equal(await mcpToken.getAttribute('type'), 'password');
+    await mcpToken.fill('disposable-native-mcp-token');
+    await workspace.getByRole('button', { name: 'Verify and save MCP token' }).click();
+    await workspace.getByRole('status').filter({ hasText: 'MCP token saved' }).waitFor();
+    assert.equal(await mcpToken.count(), 0);
+    assert.equal(mcpSaves, 1);
+    await restart(() => { publicationLoaded = true; mcpLoaded = true; });
+    await workspace.getByText(/A native MCP token is configured/).waitFor();
+    await workspace.getByRole('button', { name: 'Replace MCP token' }).click();
+    await mcpToken.waitFor();
+    await workspace.getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.equal(await mcpToken.count(), 0);
     await studio.getByText(/The publication target is already configured/).waitFor({ timeout: 9000 });
     const publicationSettled = publicationStatusChecks;
     await studio.getByText('Set up Build and test', { exact: true }).click();

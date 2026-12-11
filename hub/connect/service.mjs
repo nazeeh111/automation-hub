@@ -1,11 +1,13 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { attestEngine, checkReadKey, managedProject, problem } from './engine.mjs';
+import { mcpTools, withMCP } from '../n8n/client.mjs';
 import { authorConfig, isolatedN8n } from '../author/n8n.mjs';
-import { connectionState, publicationState, readSettings, savePublication, saveSettings, stale } from './settings.mjs';
+import { connectionState, mcpConnectionState, publicationState, readSettings, saveMcpConnection, savePublication, saveSettings, stale } from './settings.mjs';
 
 const statusPath = '/api/connect/status';
 const savePath = '/api/connect/save';
 const publicationPath = '/api/connect/publication';
+const mcpPath = '/api/connect/mcp';
 // Native n8n keys are compact tokens. Restrict their alphabet so a submitted
 // secret can never alter the meaning of the private service settings file.
 const credential = /^[A-Za-z0-9_.~-]{8,8192}$/;
@@ -16,25 +18,55 @@ export function createConnectRoute({ project = managedProject, env = process.env
   const revisionOf = (settings, engine) => createHmac('sha256', revisionSecret)
     .update(JSON.stringify([settings.stamp, settings.text, engine?.identity])).digest('hex');
 
-  return async function connectRoute({ path, method, body = {}, directory, role }) {
+  return async function connectRoute({ path, method, body = {}, directory, role, isReservedCredential }) {
+    const mcp = path === mcpPath;
     const publication = path === publicationPath;
-    if (!publication && path !== statusPath && path !== savePath) return undefined;
+    if (!mcp && !publication && path !== statusPath && path !== savePath) return undefined;
     if (role !== 'ui') throw problem(403, 'connect_user_only', 'Only the Hub user session can connect n8n.');
-    if ((publication && !['GET', 'POST'].includes(method)) || (path === statusPath && method !== 'GET') || (path === savePath && method !== 'POST')) {
+    if (((publication || mcp) && !['GET', 'POST'].includes(method)) || (path === statusPath && method !== 'GET') || (path === savePath && method !== 'POST')) {
       throw problem(405, 'connect_method', 'Method not allowed.');
     }
 
     const engine = await inspect();
     const settings = readSettings(directory);
-    const state = (publication ? publicationState : connectionState)(settings, env, engine);
+    const state = (mcp ? mcpConnectionState : publication ? publicationState : connectionState)(settings, env, engine);
     const revision = revisionOf(settings, engine);
     if (method === 'GET') return { state, revision, ...(engine && { editorUrl: engine.origin }) };
-    const keyField = publication ? 'publicationKey' : 'readKey';
+    const keyField = mcp ? 'mcpToken' : publication ? 'publicationKey' : 'readKey';
     const fields = new Set(['revision', keyField]);
     if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(field => !fields.has(field))) {
       throw problem(400, 'connect_fields', 'Use the local connection form to choose the managed instance.');
     }
     if (body.revision !== revision) throw stale();
+    const checkCurrent = async () => {
+      const target = await inspect();
+      if (revisionOf(readSettings(directory), target) !== revision) throw stale();
+    };
+    if (mcp) {
+      if (!['ready', 'configured'].includes(state)) {
+        throw problem(409, 'connect_mcp_unavailable', 'Connect the managed n8n workflow library before adding its native MCP token.');
+      }
+      const token = body.mcpToken;
+      if (typeof token !== 'string' || !credential.test(token)) {
+        throw problem(422, 'connect_mcp_token', 'Paste the full native n8n MCP access token without surrounding text.');
+      }
+      const otherKeys = [env, settings.values].flatMap(source => [source.HUB_N8N_API_KEY, source.HUB_AUTHOR_N8N_API_KEY]);
+      if (otherKeys.includes(token) || await isReservedCredential?.(token)) {
+        throw problem(422, 'connect_mcp_separate_key', 'Use the native MCP access token from n8n Instance-level MCP settings.');
+      }
+      await checkReadKey(engine.origin, env.HUB_N8N_API_KEY);
+      await checkCurrent();
+      try {
+        await withMCP({ baseUrl: engine.origin, mcpToken: token }, mcpTools);
+      } catch (error) {
+        throw problem(error.code === 'N8N_AUTH' ? 422 : 502, 'connect_mcp_verify',
+          'The managed n8n MCP server could not verify this access token. Check Instance-level MCP and try again.');
+      }
+      await checkCurrent();
+      if (token === env.HUB_N8N_MCP_TOKEN) return { state: 'configured' };
+      saveMcpConnection(directory, settings, env, engine, token, state);
+      return { state: 'restart_required' };
+    }
     if (state === 'configured' || state === 'restart_required') {
       throw problem(409, 'connect_configured', 'The Hub already has n8n settings. Use Advanced setup to review or change them.');
     }
@@ -51,13 +83,13 @@ export function createConnectRoute({ project = managedProject, env = process.env
       const config = authorConfig({ HUB_AUTHOR_N8N_URL: engine.origin, HUB_AUTHOR_N8N_CONTAINER: `${managedProject}-n8n-1`, HUB_AUTHOR_N8N_API_KEY: readKey });
       await verifyPublisher(config);
     } else {
-      if ([env.HUB_AUTHOR_N8N_API_KEY, settings.values.HUB_AUTHOR_N8N_API_KEY].includes(readKey)) {
+      if ([env.HUB_AUTHOR_N8N_API_KEY, settings.values.HUB_AUTHOR_N8N_API_KEY,
+        env.HUB_N8N_MCP_TOKEN, settings.values.HUB_N8N_MCP_TOKEN].includes(readKey)) {
         throw problem(422, 'publication_separate_key', 'Create a separate n8n key for observation.');
       }
       await checkReadKey(engine.origin, readKey);
     }
-    const target = await inspect();
-    if (revisionOf(readSettings(directory), target) !== revision) throw stale();
+    await checkCurrent();
     (publication ? savePublication : saveSettings)(directory, settings, env, engine, readKey);
     return { state: 'restart_required', restartRequired: true };
   };

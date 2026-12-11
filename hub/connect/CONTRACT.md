@@ -16,6 +16,19 @@ error in the Hub service convention. Unknown operations return `undefined`.
   `{ state: "restart_required", restartRequired: true }`. Responses never
   contain credentials.
 
+- `GET /api/connect/mcp` reports setup status and an opaque revision for the
+  managed loopback engine used by the active read-only observer.
+  `POST /api/connect/mcp` accepts `{ revision, mcpToken }`. Setup verifies the
+  observer’s read scopes and opens a native MCP session to list tools, then
+  saves only `HUB_N8N_MCP_TOKEN`. Restart the Hub to load it. Replace a saved
+  token after rotating it in n8n. Token rotation in n8n revokes the previous
+  token wherever it was reused. No MCP tool is invoked by setup.
+
+The n8n account and instance settings govern direct MCP access. Native
+`search_workflows` can return previews of workflows visible to that account
+even when the workflows are not exposed for fuller access. Hub author grants
+and the Hub’s Run controls govern actions through the Hub.
+
 For live Connection settings, render `<ConnectionSettings api={api}
 resource={inventory} />` from `hub/connect/ConnectionSettings.jsx`, where
 `api` is the authenticated Hub API function and `inventory` is the shared
@@ -63,7 +76,7 @@ interval projections.
 Any operator value is preserved; unknown versions leave the setting unset.
 The native app’s install-time editor port must match the Compose port to open
 the owner setup link in the browser.
-The wizard never rewrites existing operator credentials or unrelated settings.
+Observer and publication setup preserve existing credentials. Explicit native MCP token replacement updates only that setting.
 
 Verification:
 

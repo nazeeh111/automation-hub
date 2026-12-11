@@ -222,3 +222,107 @@ test('first publication setup verifies the managed engine, preserves the read ke
   assert.match(await readFile(path, 'utf8'), /^HUB_N8N_API_KEY=read-only-fixture\nHUB_N8N_CONTROLS=0\nHUB_AUTHOR_N8N_URL=/);
   assert.equal((await setup('publication')).state, 'restart_required');
 });
+
+test('native MCP setup attests the observer and uses discovery only before saving or rotating the token', async t => {
+  const mcpToken = 'fixture-native-mcp-token';
+  const replacement = 'fixture-replacement-mcp-token';
+  const calls = [];
+  let replaceEngine = false;
+  let replaceDuringRead = false;
+  let fixture;
+  const port = await listener(t, async (request, response) => {
+    if (request.url.startsWith('/api/v1/')) {
+      assert.equal(request.headers['x-n8n-api-key'], readKey);
+      if (replaceDuringRead && request.url.startsWith('/api/v1/executions')) {
+        fixture.config.container.Id = 'disposable-changed-after-observer-read';
+      }
+      const data = request.url === '/api/v1/discover' ? { scopes: readScopes } : [];
+      response.setHeader('Content-Type', 'application/json').end(JSON.stringify({ data }));
+      return;
+    }
+    assert.equal(request.url, '/mcp-server/http');
+    assert.equal(request.headers['x-n8n-api-key'], undefined);
+    if (![mcpToken, replacement].some(value => request.headers.authorization === `Bearer ${value}`)) {
+      response.writeHead(401).end(request.headers.authorization);
+      return;
+    }
+    if (request.method === 'DELETE') {
+      calls.push('close-session');
+      response.writeHead(204).end();
+      return;
+    }
+    const bytes = [];
+    for await (const chunk of request) bytes.push(chunk);
+    const { id, method } = JSON.parse(Buffer.concat(bytes));
+    calls.push(method);
+    if (method === 'notifications/initialized') {
+      response.writeHead(202).end();
+      return;
+    }
+    assert.ok(['initialize', 'tools/list'].includes(method), 'MCP setup must not call any tools');
+    if (replaceEngine && method === 'tools/list') fixture.config.container.Id = 'disposable-changed-engine';
+    const result = method === 'initialize' ? { protocolVersion: '2025-11-25' } :
+      { tools: [{ name: 'execute_workflow', inputSchema: { redactionSentinel: 'private-schema' } }] };
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'fixture-session' })
+      .end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+  });
+  fixture = fakeDocker(port);
+  const digest = 'sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
+  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.49.8@${digest}`;
+  fixture.config.container.Image = 'disposable-image-id';
+  fixture.config.image = { Id: 'disposable-image-id', RepoDigests: [`docker.n8n.io/n8nio/n8n@${digest}`] };
+  const directory = await scratch(t);
+  const path = join(directory, 'service.env');
+  const previous = `HUB_N8N_URL=${fixture.origin}\nHUB_N8N_API_KEY=${readKey}\nHUB_N8N_CONTROLS=0\n`;
+  await writeFile(path, previous, { mode: 0o600 });
+  const env = { HUB_N8N_URL: fixture.origin, HUB_N8N_API_KEY: readKey, HUB_AUTHOR_N8N_API_KEY: 'publisher-key-for-fixture' };
+  const route = createConnectRoute({ project, env, docker: fixture.docker });
+  const connect = client(route, directory);
+  for (const role of ['reporter', 'runtime', 'provider:codex']) {
+    await assert.rejects(client(route, directory, role)('mcp'), { code: 'connect_user_only' });
+  }
+  const { state, revision } = await connect('mcp');
+  assert.equal(state, 'ready');
+  for (const secret of [readKey, env.HUB_AUTHOR_N8N_API_KEY]) {
+    await assert.rejects(connect('mcp', { revision, mcpToken: secret }), { code: 'connect_mcp_separate_key' });
+  }
+  await assert.rejects(route({ path: '/api/connect/mcp', method: 'POST', directory, role: 'ui',
+    body: { revision, mcpToken: 'fixture-other-hub-token' }, isReservedCredential: () => true }),
+  { code: 'connect_mcp_separate_key' });
+  await assert.rejects(connect('mcp', { revision, mcpToken, url: 'http://127.0.0.1:1' }), { code: 'connect_fields' });
+  const invalid = 'fixture-invalid-mcp-secret';
+  await assert.rejects(connect('mcp', { revision, mcpToken: invalid }), error =>
+    error.code === 'connect_mcp_verify' && !error.message.includes(invalid));
+  assert.equal(await readFile(path, 'utf8'), previous);
+  env.HUB_N8N_URL = 'http://127.0.0.1:1';
+  const mismatch = await connect('mcp');
+  assert.equal(mismatch.state, 'observer_mismatch');
+  await assert.rejects(connect('mcp', { revision: mismatch.revision, mcpToken }), { code: 'connect_mcp_unavailable' });
+  env.HUB_N8N_URL = fixture.origin;
+
+  replaceDuringRead = true;
+  await assert.rejects(connect('mcp', { revision, mcpToken }), { code: 'connect_stale' });
+  assert.deepEqual(calls, [], 'Do not send the MCP token after the observer target changed');
+  replaceDuringRead = false;
+  fixture.config.container.Id = 'disposable-1';
+  replaceEngine = true;
+  await assert.rejects(connect('mcp', { revision, mcpToken }), { code: 'connect_stale' });
+  assert.equal(await readFile(path, 'utf8'), previous);
+  assert.deepEqual(calls.splice(0), ['initialize', 'notifications/initialized', 'tools/list', 'close-session']);
+  replaceEngine = false;
+  const receipt = await connect('mcp', { revision: (await connect('mcp')).revision, mcpToken });
+  assert.deepEqual(receipt, { state: 'restart_required' });
+  assert.deepEqual(calls.splice(0), ['initialize', 'notifications/initialized', 'tools/list', 'close-session']);
+  assert.equal(await readFile(path, 'utf8'), `${previous}HUB_N8N_MCP_TOKEN=${mcpToken}\n`);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.equal((await connect('mcp')).state, 'restart_required');
+
+  env.HUB_N8N_MCP_TOKEN = mcpToken;
+  const configured = await connect('mcp');
+  assert.equal(configured.state, 'configured');
+  assert.ok(!JSON.stringify(configured).includes(mcpToken));
+  assert.deepEqual(await connect('mcp', { revision: configured.revision, mcpToken: replacement }),
+    { state: 'restart_required' });
+  assert.equal(await readFile(path, 'utf8'), `${previous}HUB_N8N_MCP_TOKEN=${replacement}\n`);
+  assert.deepEqual(calls, ['initialize', 'notifications/initialized', 'tools/list', 'close-session']);
+});
