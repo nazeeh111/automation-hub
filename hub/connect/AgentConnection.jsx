@@ -4,9 +4,15 @@ import { safeLink } from '../ui/AutomationParts.jsx';
 export default function AgentConnection({ baseUrl }) {
   const [client, setClient] = useState('generic');
   const [notice, setNotice] = useState('');
+  const [hostedUrl, setHostedUrl] = useState('');
   const field = useRef(null);
   const base = safeLink(baseUrl);
-  const endpoint = base && new URL('mcp-server/http', base.replace(/\/?$/, '/')).href;
+  const hosted = safeLink(hostedUrl.trim());
+  const selected = hosted && new URL(hosted);
+  const validHosted = selected?.protocol === 'https:' && !selected.search && !selected.hash &&
+    selected.pathname.endsWith('/mcp-server/http');
+  const localEndpoint = base && new URL('mcp-server/http', base.replace(/\/?$/, '/')).href;
+  const endpoint = hostedUrl.trim() ? (validHosted ? hosted : null) : localEndpoint;
   const loopback = endpoint && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(endpoint).hostname);
   const value = client === 'codex' && endpoint
     ? ['[mcp_servers.automation_hub_n8n]', 'url = ' + JSON.stringify(endpoint),
@@ -26,6 +32,12 @@ export default function AgentConnection({ baseUrl }) {
   return <details className="hub-connect-details">
     <summary>Connect an agent to n8n</summary>
     <p>In n8n, enable Instance-level MCP and open <strong>Connect a client</strong>. Choose the workflows your account will expose. Use the Server URL shown there for your client.</p>
+    <label className="hub-connect-field">Hosted MCP server URL (optional)
+      <input type="url" placeholder="https://hooks.example.org/mcp-server/http" value={hostedUrl}
+        autoComplete="off" spellCheck={false} onChange={event => { setHostedUrl(event.target.value); setNotice(''); }} />
+    </label>
+    {hostedUrl.trim() && !validHosted && <p role="alert">Enter the HTTPS server URL ending in /mcp-server/http. Keep credentials in the client’s secret store.</p>}
+    {validHosted && <p>Client configuration preview. Verify access from the hosted agent after enabling the MCP route on your server.</p>}
     {endpoint && <>
       <label className="hub-connect-field">Client
         <select aria-label="Client" value={client} onChange={event => { setClient(event.target.value); setNotice(''); }}>

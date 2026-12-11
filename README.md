@@ -8,14 +8,16 @@ A local-first macOS workspace for n8n. Describe the outcome in Studio, review th
 
 ## Open on your Mac
 
-With Node.js 24.14+ and the Xcode Command Line Tools installed, run:
+On macOS 13 or newer, install Node.js 24.14+ and the Xcode Command Line Tools. Start Docker Desktop to run the managed n8n engine. From a Terminal, install the release:
 
 ```sh
+git clone --branch v1.1.0 https://github.com/nazeeh111/automation-hub.git
+cd automation-hub
 bash mac/hub install
 bash mac/hub open
 ```
 
-The installer places **Automation Hub Next** in `~/Applications`. The local observer keeps running when the window closes.
+The installer places **Automation Hub Next** in `~/Applications`. The local observer keeps running when the window closes. For continuous Linux execution, open **Connection settings → Set up continuous cloud execution**. The [VPS guide](cloud/README.md) covers SSH setup, model and worker connections, optional public webhooks, and switchback.
 
 - **Explore a recording:** open the sample workspace to inspect a workflow and its recorded executions without connecting an account. It is separate from the live library.
 - **Connect your workflows:** open **Connection settings** to check the observer, its read scopes, Studio and the worker catalog. Use the [connection guide](engine/README.md) for an existing instance or a clean Docker engine. The observer key is read-only; Studio publishing and worker execution use separate credentials.

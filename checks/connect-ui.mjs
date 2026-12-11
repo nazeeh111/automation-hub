@@ -250,6 +250,11 @@ async function verifyWizard() {
     await workspace.getByText(/A hosted agent needs a reachable/).waitFor();
     await workspace.getByLabel('Client', { exact: true }).selectOption('codex');
     assert.ok((await workspace.getByLabel('Codex configuration').inputValue()).includes('bearer_token_env_var = "HUB_N8N_MCP_TOKEN"'));
+    const hostedMcp = workspace.getByLabel('Hosted MCP server URL (optional)', { exact: true });
+    await hostedMcp.fill('http://test.invalid/mcp-server/http');
+    await workspace.getByRole('alert').filter({ hasText: 'Enter the HTTPS server URL' }).waitFor();
+    await hostedMcp.fill('https://agent.example.invalid/mcp-server/http');
+    assert.ok((await workspace.getByLabel('Codex configuration').inputValue()).includes('https://agent.example.invalid/mcp-server/http'));
     await workspace.getByText('Set up native n8n MCP', { exact: true }).click();
     const mcpToken = workspace.getByLabel('n8n MCP access token');
     assert.equal(await workspace.getByRole('link', { name: 'n8n Instance-level MCP settings' }).getAttribute('href'), `${editorUrl}/settings/mcp`);
