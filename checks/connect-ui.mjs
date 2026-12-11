@@ -99,6 +99,8 @@ async function verifyWizard() {
               studioReady: authorChecks !== 2,
               localDraftReady: authorChecks === 1,
               publicationReady: authorChecks >= 2,
+              cutoverReady: authorChecks >= 3,
+              additionalScopeCount: authorChecks === 2 ? 112 : 0,
               publicationTarget: authorChecks >= 2 ? 'fixture' : null,
               publicationReason: authorChecks === 1 ? 'Configure the dedicated loopback n8n publication engine.' : null,
             } };
@@ -117,6 +119,9 @@ async function verifyWizard() {
               return engineRunning ? { state: 'ready', editorUrl, revision } : { state: 'unavailable', revision };
             }
             assert.deepEqual(Object.keys(body).sort(), ['readKey', 'revision']);
+            if (body.readKey === 'fixture-all-scopes') {
+              throw Object.assign(new Error('n8n accepted this key. Clear every scope outside the four listed for the read key. The Hub has not saved it.'), { status: 422, code: 'connect_read_scopes' });
+            }
             assert.ok(body.revision === revision && body.readKey === fixtureKey);
             submissions += 1;
             return { state: 'restart_required', restartRequired: true };
@@ -146,6 +151,10 @@ async function verifyWizard() {
     assert.equal(await masked.getAttribute('type'), 'password');
     assert.equal(await wizard.locator('input').count(), 1);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'wizard fits a 320px viewport');
+    await masked.fill('fixture-all-scopes');
+    await wizard.getByRole('button', { name: 'Verify and save' }).click();
+    await wizard.getByRole('alert').filter({ hasText: 'The Hub has not saved it.' }).waitFor();
+    assert.equal(submissions, 0);
     await masked.fill(fixtureKey);
     await wizard.getByRole('button', { name: 'Verify and save' }).click();
     await wizard.getByText('Settings saved. Restart the Hub to connect.', { exact: true }).waitFor();
@@ -197,9 +206,13 @@ async function verifyWizard() {
     const checkAuthor = studio.getByRole('button', { name: 'Check authoring setup again' });
     await checkAuthor.click();
     await studio.getByText('Verified fixture target', { exact: true }).waitFor();
+    await studio.getByText(/Replacing live triggers requires a planned change/).waitFor();
+    await studio.getByText(/112 additional permissions/).waitFor();
     await studio.getByText('Unavailable', { exact: true }).waitFor();
     await checkAuthor.click();
     await studio.getByText('Isolated runtime verified', { exact: true }).waitFor();
+    await studio.getByText('Synchronous trigger cutover available', { exact: true }).waitFor();
+    assert.equal(await studio.getByText(/112 additional permissions/).count(), 0);
     assert.equal(authorChecks, 3);
 
     const backup = page.getByRole('region', { name: 'Backup and restore' });

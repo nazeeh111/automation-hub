@@ -25,11 +25,17 @@ function AuthoringChecks({ api }) {
         <dd>{result.publicationReady ? <>
           <Status value="online">{result.publicationTarget === 'fixture' ? 'Verified fixture target' : 'Verified'}</Status>{' '}
           The Hub verified the target and required API access. Publishing still requires passing request evidence and operator approval.
+          {result.additionalScopeCount > 0 && <p>This key also grants {result.additionalScopeCount} additional {result.additionalScopeCount === 1 ? 'permission' : 'permissions'}. To narrow it, use the n8n scopes listed under Set up the publication connection.</p>}
         </> : <>
           <Status value="unavailable">Unavailable</Status>{' '}
           {result.publicationReason || result.reason || 'Check the dedicated loopback engine and separate Author key.'}
         </>}</dd>
       </div>
+      {result.publicationReady && typeof result.cutoverReady === 'boolean' && <div>
+        <dt>Replace a published workflow</dt>
+        <dd>{result.cutoverReady ? 'Synchronous trigger cutover available' :
+          'New workflows can be published. Replacing live triggers requires a planned change to the engine’s scheduling mode.'}</dd>
+      </div>}
       {result.publicationReady && <div>
         <dt>Credential references</dt>
         <dd>{result.credentialBindingReady ? 'Metadata read available' :

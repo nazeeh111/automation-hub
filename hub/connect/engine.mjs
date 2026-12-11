@@ -78,8 +78,16 @@ export async function checkReadKey(origin, key) {
   try {
     const { data } = await api(config, '/discover');
     const enabled = Array.isArray(data?.scopes) ? new Set(data.scopes) : null;
-    if (!enabled || enabled.size !== readScopes.length || readScopes.some(scope => !enabled.has(scope))) {
-      throw problem(422, 'connect_read_scopes', 'The read key must have exactly the scopes listed in this form.');
+    if (!enabled) {
+      throw problem(422, 'connect_read_scopes', 'n8n did not report the key’s scopes. The Hub could not verify or save this key.');
+    }
+    const missing = readScopes.filter(scope => !enabled.has(scope));
+    const extra = [...enabled].some(scope => !readScopes.includes(scope));
+    if (missing.length || extra) {
+      const changes = [];
+      if (missing.length) changes.push('Enable ' + missing.join(', ') + '.');
+      if (extra) changes.push('Clear every scope outside the four listed for the read key.');
+      throw problem(422, 'connect_read_scopes', 'n8n accepted this key. ' + changes.join(' ') + ' The Hub has not saved it.');
     }
     // These checks work on an empty installation; discovery checks the detail
     // scopes without creating, activating, or executing anything.

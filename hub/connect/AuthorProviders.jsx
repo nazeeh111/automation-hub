@@ -6,7 +6,7 @@ import { automationLink } from '../ui/routes.mjs';
 const route = '/api/connect/author-providers';
 const clientPattern = '[a-z][a-z0-9-]{0,47}';
 
-function ClientSetup({ client, origin }) {
+function ClientSetup({ client, origin, busy, revoke }) {
   const command = client.conventionalToken
     ? `HUB_AUTHOR_ORIGIN=${origin} node "$HOME/Applications/Automation Hub Next.app/Contents/Resources/hub/author-client.mjs" ${client.id} list`
     : `HUB_AUTHOR_ORIGIN=${origin} HUB_AUTHOR_TOKEN_FILE=/path/to/author.token node "$HOME/Applications/Automation Hub Next.app/Contents/Resources/hub/author-client.mjs" ${client.id} list`;
@@ -34,6 +34,13 @@ function ClientSetup({ client, origin }) {
     <button type="button" className="hub-button" onClick={copy}>Copy client command</button>
     <p>Run this check on the Hub host. The same client supports <code>create</code>, <code>inspect</code>, <code>draft</code>, <code>test</code>, and <code>monitor</code>. Use the CLI’s <code>--help</code> for command options.</p>
     {notice && <p className="hub-muted" role="status">{notice}</p>}
+    <details className="hub-connect-details">
+      <summary>Revoke author client</summary>
+      <p>Revoke {client.id}’s credential and workflow grants. Its saved requests and evidence stay in Studio.</p>
+      <button type="button" className="hub-button hub-button-danger" disabled={busy} onClick={() => revoke(client)}>
+        Confirm revocation of {client.id}
+      </button>
+    </details>
   </details>;
 }
 
@@ -50,17 +57,22 @@ export default function AuthorProviders({ api, workflows, instanceId }) {
   const state = saved ?? data;
   const selected = workflows.find(workflow => workflow.id === workflowId);
 
-  async function enroll(event) {
-    event.preventDefault();
+  async function change(method, body) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
     setFailure('');
     setMessage('');
     try {
-      setSaved(await api(route, { method: 'POST', body: { id } }));
-      setMessage(`Enrolled ${id}. Its local author token is ready.`);
-      setId('');
+      const receipt = await api(route, { method, body });
+      setSaved(receipt);
+      if (method === 'POST') {
+        setMessage(`Enrolled ${body.id}. Its local author token is ready.`);
+        setId('');
+      } else {
+        setMessage(`Revoked ${body.id}. Its requests remain in Studio.${receipt.revoked?.tokenFileRetained
+          ? ' Move the old token file before enrolling this name again.' : ''}`);
+      }
     } catch (reason) {
       setFailure(reason.message);
       setSaved(null);
@@ -87,8 +99,9 @@ export default function AuthorProviders({ api, workflows, instanceId }) {
         {message && <p className="hub-notice" role="status">{message}</p>}
         {loading && !state && <Loading>Checking author clients…</Loading>}
         {state?.clients.length === 0 && <p>No author clients enrolled.</p>}
-        {state?.clients.map(client => <ClientSetup key={client.id} client={client} origin={state.origin} />)}
-        {state && <form onSubmit={enroll} className="hub-detail-stack">
+        {state?.clients.map(client => <ClientSetup key={`${client.id}:${client.revision}`} client={client} origin={state.origin}
+          busy={busy} revoke={row => change('DELETE', { id: row.id, expectedRevision: row.revision })} />)}
+        {state && <form onSubmit={event => { event.preventDefault(); change('POST', { id }); }} className="hub-detail-stack">
           <label className="hub-connect-field">Client name
             <input value={id} onChange={event => setId(event.target.value)} required pattern={clientPattern}
               maxLength={48} placeholder="my-author-client" autoComplete="off" />

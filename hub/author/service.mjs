@@ -118,6 +118,7 @@ function detail(record, operation = currentOperation(record)) {
     };
   }
   delete result.providerSource;
+  delete result.providerEnrollmentId;
   if (record.providerSource) result.sourceNativeVersionId = record.providerSource.versionId;
   return result;
 }
@@ -186,9 +187,9 @@ async function library(store, query, currentProvider) {
   }
   let visible = await store.list();
   if (currentProvider) {
-    const provider = await currentProvider();
     const records = new Map(visible.map(record => [record.id, record]));
     const roots = await Promise.all(visible.map(record => providerRequestRoot(record, id => records.get(id))));
+    const provider = await currentProvider();
     visible = visible.filter((_, index) => providerRequestGrant(provider, roots[index]));
   }
   const matching = visible.filter(record => {
@@ -990,7 +991,8 @@ async function providerRequestRoot(record, findRequest) {
 }
 
 function providerRequestGrant(provider, root) {
-  return root?.provider === provider.id && (!root.workflowId || (typeof root.providerSource?.versionId === 'string' &&
+  return root?.provider === provider.id && (root.providerEnrollmentId ?? null) === (provider.enrollmentId ?? null) &&
+    (!root.workflowId || (typeof root.providerSource?.versionId === 'string' &&
     providerGrant(provider, root.workflowId, { identity: root.instance }, root.providerSource.versionId)));
 }
 
@@ -1054,7 +1056,10 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
 
   if (method === 'GET' && !suffix) {
     const view = query.get('view') ?? 'library';
-    if (view === 'grants') return { provider: provider.id, workflowIds: [...provider.workflows].filter(id => providerGrant(provider, id)) };
+    if (view === 'grants') {
+      const current = await currentProvider();
+      return { provider: current.id, workflowIds: [...current.workflows].filter(id => providerGrant(current, id)) };
+    }
     if (view === 'library') return library(store, query, currentProvider);
     fail(400, 'invalid_author_view', 'Use the provider library or grants view.');
   }
@@ -1079,6 +1084,7 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
     checkId(body.id, 'Request ID');
     const record = requestRecord(body);
     record.provider = provider.id;
+    record.providerEnrollmentId = provider.enrollmentId;
     if (record.workflowId) {
       providerWorkflow(provider, record.workflowId);
       if (typeof body.nativeVersionId !== 'string' || !body.nativeVersionId) {
@@ -1108,8 +1114,9 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
         record.instance = native.identity;
         record.providerSource = { instance: native.identity, versionId, revision: nativeRevision(target) };
       }
+      await verifyAccess(record);
       await store.save(record);
-      return reply(record);
+      return reply(await verifyAccess(record));
     });
   }
 
@@ -1136,6 +1143,7 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
       const child = requestRecord({ ...body, workflowId: record.publication.workflowId }, record.id);
       if (child.id === id) conflict('Use a new request ID for the repair.');
       child.provider = provider.id;
+      child.providerEnrollmentId = provider.enrollmentId;
       const existingChild = async current => {
         if (current) {
           await verifyAccess(current);
@@ -1156,7 +1164,7 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
         child.providerSource = { instance: native.identity, versionId: providerVersion(target), revision: nativeRevision(target) };
         await verifyAccess(child);
         await store.save(child);
-        return reply(child);
+        return reply(await verifyAccess(child));
       });
     }
     if (record.credentialStage || record.publication || record.rollback) {
@@ -1185,7 +1193,7 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
       }
       await verifyAccess(record);
       await store.save(record);
-      return reply(record);
+      return reply(await verifyAccess(record));
     });
   });
 }
@@ -1232,6 +1240,7 @@ async function route({ method, path, body, directory, query = new URLSearchParam
       capabilities.publicationReady = true;
       capabilities.cutoverReady = native.cutoverReady === true;
       capabilities.credentialBindingReady = native.credentialBindingReady === true;
+      if (Number.isInteger(native.additionalScopeCount)) capabilities.additionalScopeCount = native.additionalScopeCount;
     } catch (error) {
       capabilities.publicationReason = error.status ? error.message : 'Could not verify the publication engine.';
     }

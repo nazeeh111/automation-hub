@@ -6,6 +6,8 @@ Grokbot, Codex, and other enrolled clients use the same loopback Hub API. An aut
 
 In the local app, open **Connection settings → Author clients → Manage author clients**. Enter a lowercase client name such as `grokbot`, `codex`, or `workflow-companion`. Enrollment creates its separate `0600` token in `~/Library/Application Support/Automation Hub Authors`, records the client in the private Hub registry, and takes effect immediately. Expand the enrolled client to copy the local CLI check command. The command and browser response contain no credential. You can connect a client before granting any existing workflows.
 
+To revoke an entire credential, expand its client, choose **Revoke author client**, and confirm. The credential and its grants stop authorizing new calls immediately. The Hub also rechecks access before returning pending provider responses. Results already delivered and work already started can remain recorded. Studio keeps the requests and evidence for the operator. Enrolling the same name again starts a new credential with empty grants and no access to prior requests.
+
 For a headless host or an alternate token path, run the enrollment CLI as the Hub operator. Choose an existing private folder with mode `0700`.
 
 ```sh
