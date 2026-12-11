@@ -1,10 +1,14 @@
 import React, { useRef, useState } from 'react';
+import { useRestartStatus } from './useRestartStatus.mjs';
+
+const path = '/api/connect/publication';
 
 export default function PublicationKey({ api }) {
   const [state, setState] = useState(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState('');
+  const restart = useRestartStatus(api, path, state, setState);
   async function checkOrSave(event) {
     event.preventDefault();
     if (pending.current) return;
@@ -15,7 +19,7 @@ export default function PublicationKey({ api }) {
     const input = form.elements?.namedItem('publicationKey');
     try {
       const options = input ? { method: 'POST', body: { revision: state.revision, publicationKey: input.value.trim() } } : undefined;
-      setState(await api('/api/connect/publication', options));
+      setState(await api(path, options));
     } catch (failure) {
       setState(null);
       setError(failure.message || 'Check the local engine and try again.');
@@ -40,7 +44,9 @@ export default function PublicationKey({ api }) {
       {state?.state === 'configured' && <p>The publication target is already configured. Use Check authoring setup to verify access.</p>}
       {state?.state === 'restart_required' && <p role="status">Studio settings saved. In the Automation Hub Next menu choose Restart Background Service, then check authoring setup.</p>}
       {state?.state === 'unavailable' && <p>Start the managed n8n engine in Docker Desktop and check again. Studio verifies the engine image and its persistent volume before accepting a key.</p>}
-      <button type="button" className="hub-button" disabled={busy} onClick={checkOrSave}>{busy ? 'Checking…' : 'Check publication connection'}</button>
+      {state?.state === 'restart_required'
+        ? <button type="button" className="hub-button" disabled={restart.loading} onClick={restart.refresh}>Check saved settings</button>
+        : <button type="button" className="hub-button" disabled={busy} onClick={checkOrSave}>{busy ? 'Checking…' : 'Check publication connection'}</button>}
     </>}
   </details>;
 }
