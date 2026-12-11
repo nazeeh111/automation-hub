@@ -96,13 +96,18 @@ try {
   host = null;
 
   process.env.HUB_REMOTE_AUTHORING = '1';
+  process.env.HUB_REMOTE_MANAGED_SETUP = '1';
   host = await startRemoteWorkerHost(options);
   const runtime = (await readFile(join(directory, 'runtime.token'), 'utf8')).trim();
   const ca = await readFile(certFile);
+  const deployment = await (await fetch(host.operatorOrigin + '/api/deployment', auth(operator))).json();
+  assert.equal(deployment.managedSetup, true);
+  assert.equal((await fetch(host.operatorOrigin + '/api/connect/status', auth(runtime))).status, 403);
   assert.equal(await tlsStatus(host.origin, '/api/workers/health', runtime, ca), 200);
   for (const token of [provider, operator, runtime]) {
     assert.equal(await tlsStatus(host.origin, '/api/author?view=library', token, ca), 404);
     assert.equal(await tlsStatus(host.origin, challenge, token, ca), 404);
+    assert.equal(await tlsStatus(host.origin, '/api/connect/status', token, ca), 404);
   }
   assert.equal(await tlsStatus(host.origin, '/api/workers/health', provider, ca), 401);
   assert.equal((await fetch(host.operatorOrigin + '/api/author?view=library', auth(runtime))).status, 403);
