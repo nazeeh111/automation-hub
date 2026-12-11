@@ -18,7 +18,14 @@ node_home=/opt/automation-hub-node
 marker=$config/bootstrap
 stamp="$revision $zone"
 if [[ -f $marker ]]; then
-  [[ $(cat "$marker") == "$stamp" ]] || fail 'Existing deployment differs. Use backup and the upgrade runbook.'
+  read -r previous_revision previous_zone < "$marker"
+  [[ $previous_zone == "$zone" ]] || fail 'Existing deployment timezone differs. Review its saved settings.'
+  if [[ $previous_revision != "$revision" ]]; then
+    [[ ! -f $config/installed ]] || fail 'Existing installed revision differs. Use backup and the upgrade runbook.'
+    echo 'Resuming an unfinished installation using the selected release.'
+    echo "$stamp" > "$marker.tmp"
+    mv "$marker.tmp" "$marker"
+  fi
 else
   for p in "$app" "$state" "$config" "$node_home" /etc/systemd/system/automation-hub-remote.service; do
     [[ ! -e $p && ! -L $p ]] || fail "Existing $p requires manual deployment review."
@@ -51,7 +58,7 @@ if [[ ! -f $node_home/.complete ]]; then
   rm -- "$src/node.tar.xz"
   touch "$node_home/.complete"
 fi
-export PATH="$node_home/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="$node_home/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 id automation-hub >/dev/null 2>&1 || useradd --system --user-group --create-home --home-dir /var/lib/automation-hub-account --shell /usr/sbin/nologin automation-hub
 usermod -aG docker automation-hub
 install -d -m 700 -o automation-hub -g automation-hub "$state"
