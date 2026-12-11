@@ -28,7 +28,13 @@ Use a fresh, dedicated Ubuntu 24.04 LTS host (amd64 or arm64), Docker Engine on 
 
 ### Workers, agents and models
 
-The deployment includes the exact Compose n8n image, a version-matched external JS/Python runner, Chromium for public read/review and a Docker script sandbox. The service's private `workers-policy.json` installs two examples, `cloud.normalize` and `cloud.example-page`. Customize allowed origins and workers for your workload. Copy the remote Hub's private runtime token **directly into an n8n Header Auth credential** on the VPS, with header `Authorization` and value `Bearer <remote runtime token>`. Keep this separate from editor and author credentials. Generate the inactive example with `node hub/workers/n8n-workflow.mjs https://workers.hub.internal:8443 cloud.normalize "Example text"`, bind the credential and check its normalized output after execution. [Worker and reporting setup](../hub/remote/README.md)
+The deployment includes the exact Compose n8n image, a version-matched external JS/Python runner, Chromium for public read/review and a Docker script sandbox. The service's private `workers-policy.json` installs two examples, `cloud.normalize` and `cloud.example-page`. Customize allowed origins and workers for your workload. Copy the remote Hub's private runtime token **directly into an n8n Header Auth credential** on the VPS, with header `Authorization` and value `Bearer <remote runtime token>`. Keep this separate from editor and author credentials. Run the following on the Mac to save an inactive example from the installed VPS release. Import the JSON into the remote editor, bind the credential and check its normalized output after execution.
+
+```sh
+ssh hub-vps 'cd /opt/automation-hub && /opt/automation-hub-node/bin/node hub/workers/n8n-workflow.mjs https://workers.hub.internal:8443 cloud.normalize "Example text"' > cloud-normalize.json
+```
+
+[Worker and reporting setup](../hub/remote/README.md)
 
 Native MCP clients on the same host can use the loopback n8n endpoint. Remote clients with SSH use the forwarded port while connected. A hosted client needs a reachable authenticated HTTPS endpoint. MCP grants and Hub provider grants apply at their respective services. Give each client its own appropriate credential. Configure the workflow's model credential separately in n8n and test one small request from the VPS. A local author CLI login, a Mac-only Ollama endpoint, browser profile, or Mac file path will be unavailable with the laptop off. Run the model on the VPS or use a reachable provider. Keep visible login/MFA and local file transfers on the Mac. Verify billing using the provider's usage record. [n8n task runners](https://docs.n8n.io/hosting/configuration/task-runners/) · [n8n MCP](https://docs.n8n.io/connect/connect-to-n8n-mcp-server/)
 
@@ -54,7 +60,15 @@ From a separate network, check that HTTPS validates, the root path returns 404, 
 
 ### Move work and switch back
 
-The installer creates an empty workspace and does not start imported workflows. Before moving personal work, pause new input, drain both native and worker queues, inspect pending destination writes, and shut down the old trigger owner. Retain the source in a stopped state, with a verified backup. Use the [cold migration and recovery guide](../maintenance/README.md) to capture the SQLite state and encryption material, restore on the target architecture and verify decryption in isolation. On the provisioned VPS, run maintenance commands from `/opt/automation-hub` with the installed Node binary, for example `sudo /opt/automation-hub-node/bin/node maintenance/backup.mjs restore-n8n-portable "$SNAPSHOT"`. For Hub state owned by the service account, run its backup and restore as `automation-hub` with owner-only source and destination directories. Backup storage must be encrypted and independent of the VPS disk. Also retain the Hub state, service/Compose environment, service-account files, worker policy and TLS material. Never overwrite a running database.
+On the provisioned VPS, run the recovery guide’s Node commands as the service account in its checkout. Connect with `ssh hub-vps`, stop the Hub before taking a Hub snapshot, then start the service-account shell below. Use a private backup destination writable by this account. Run service-control commands from the sudo-capable SSH login.
+
+```sh
+sudo -u automation-hub -H /bin/bash
+export PATH="/opt/automation-hub-node/bin:$PATH"
+cd /opt/automation-hub
+```
+
+The installer creates an empty workspace and does not start imported workflows. Before moving personal work, pause new input, drain both native and worker queues, inspect pending destination writes, and shut down the old trigger owner. Retain the source in a stopped state, with a verified backup. Use the [cold migration and recovery guide](../maintenance/README.md) to capture the SQLite state and encryption material, restore on the target architecture and verify decryption in isolation. Backup storage must be encrypted and independent of the VPS disk. Also retain the Hub state, service/Compose environment, service-account files, worker policy and TLS material. Never overwrite a running database.
 
 If switching back, capture the **latest target state** after quiescing the VPS. Restore it on the Mac, check receipts against the actual destination and rebind private endpoints/credentials. Enable exactly one trigger owner only after verifying the old owner remains stopped. Resolve a lost reply, in-flight webhook or uncertain worker operation by its existing operation ID before retrying. For signed third-party callbacks, update registration at the sender before reopening ingress.
 
