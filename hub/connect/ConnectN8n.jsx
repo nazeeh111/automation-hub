@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import Icon from '../ui/Icon.jsx';
 import { readScopes } from './scopes.mjs';
+import { useRestartStatus } from './useRestartStatus.mjs';
 import './connect.css';
 
 const saveErrors = {
@@ -29,10 +30,11 @@ function ReadKeyField() {
   </div>;
 }
 
-function Restart() {
+function Restart({ check, checking }) {
   return <div className="hub-connect-note" role="status">
     <h4>Settings saved. Restart the Hub to connect.</h4>
     <p>In the Automation Hub Next menu choose <strong>Restart Background Service</strong>. Return to Automations to see your workflows.</p>
+    <button className="hub-button" type="button" disabled={checking} onClick={check}>Check saved settings</button>
     <details><summary>Restart from a checkout</summary><pre><code>{'bash mac/hub stop\nbash mac/hub open'}</code></pre></details>
   </div>;
 }
@@ -46,7 +48,7 @@ function Advanced() {
   </details>;
 }
 
-export default function ConnectN8n({ api, onConnected }) {
+export default function ConnectN8n({ api, onConnected, onConfigured }) {
   const heading = useId();
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
@@ -54,6 +56,11 @@ export default function ConnectN8n({ api, onConnected }) {
   const [saving, setSaving] = useState(false);
   const pendingCheck = useRef(null);
   const savePending = useRef(false);
+  const restart = useRestartStatus(api, '/api/connect/status', status, setStatus);
+
+  useEffect(() => {
+    if (status?.state === 'configured') onConfigured?.();
+  }, [status?.state, onConfigured]);
 
   async function check() {
     pendingCheck.current?.abort();
@@ -119,7 +126,7 @@ export default function ConnectN8n({ api, onConnected }) {
     </header>
     {error && <p className="hub-connect-error" role="alert">{error}</p>}
     {checking ? <p role="status">Checking for local n8n…</p>
-      : status?.state === 'restart_required' ? <Restart />
+      : status?.state === 'restart_required' ? <Restart check={restart.refresh} checking={restart.loading} />
         : status?.state === 'configured' ? <p className="hub-connect-note">n8n settings are already configured. See Advanced setup to review or change them.</p>
           : editor ? <>
             <div className="hub-connect-address"><span>Local engine verified</span><code>{editor.replace('http://', '')}</code></div>

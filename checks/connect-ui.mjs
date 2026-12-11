@@ -46,13 +46,17 @@ async function verifyWizard() {
   let hub, browser, submissions = 0;
   let engineRunning = false;
   let configured = false;
+  let observerLoaded = false;
+  let publicationLoaded = false;
+  let observerStatusChecks = 0;
+  let publicationStatusChecks = 0;
   let refreshed = 0;
   let workerChecks = 0;
   let authorChecks = 0;
   let deploymentRoute = localDeploymentRoute;
   try {
-    hub = await startHub({
-      directory, port: 0,
+    const start = port => startHub({
+      directory, port,
       modules: {
         deployment: { deploymentRoute: args => deploymentRoute(args) },
         n8n: {
@@ -110,12 +114,17 @@ async function verifyWizard() {
           connectRoute({ path, body, role, method }) {
             assert.equal(role, 'ui');
             if (path === '/api/connect/publication') {
-              if (method === 'GET') return { state: 'ready', editorUrl, revision };
+              if (method === 'GET') {
+                publicationStatusChecks += 1;
+                return { state: publicationLoaded ? 'configured' : 'ready', editorUrl, revision };
+              }
               assert.equal(method, 'POST');
               assert.deepEqual(body, { revision, publicationKey: 'studio-fixture' });
               return { state: 'restart_required', restartRequired: true };
             }
             if (path.endsWith('/status')) {
+              observerStatusChecks += 1;
+              if (observerLoaded) return { state: 'configured', revision };
               return engineRunning ? { state: 'ready', editorUrl, revision } : { state: 'unavailable', revision };
             }
             assert.deepEqual(Object.keys(body).sort(), ['readKey', 'revision']);
@@ -129,6 +138,14 @@ async function verifyWizard() {
         },
       },
     });
+    hub = await start(0);
+    async function restart(applySettings) {
+      const port = Number(new URL(hub.origin).port);
+      await hub.close();
+      hub = null;
+      applySettings();
+      hub = await start(port);
+    }
     const token = await readFile(join(directory, 'ui.token'), 'utf8');
     browser = await chromium.launch();
     const page = await openWorkspace(browser, hub.origin, token);
@@ -162,11 +179,23 @@ async function verifyWizard() {
     assert.equal(await masked.count(), 0);
     assert.ok((await wizard.innerText()).includes('Restart Background Service'));
 
+    await page.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, value: true }));
+    const inventoryRead = page.waitForResponse(response => new URL(response.url()).pathname === '/api/n8n');
+    await restart(() => { observerLoaded = true; });
+    await wizard.getByText(/n8n settings are already configured/).waitFor({ timeout: 9000 });
+    assert.equal((await inventoryRead).status(), 200);
+    const observerSettled = observerStatusChecks;
+
+    // The observer still had a stale value when setup confirmed the save.
+    // Settings re-entry must refresh that parent even with visibility polls off.
+    await page.getByRole('link', { name: 'Workflows', exact: true }).click();
+    await sidebar.waitFor();
     configured = true;
-    await page.reload();
+    await sidebar.getByRole('link', { name: 'Connection settings', exact: true }).click();
     const workspace = page.getByRole('region', { name: 'n8n workspace' });
     await workspace.getByText(/n8n denied the inventory read/).waitFor();
-    assert.equal(await wizard.count(), 0);
+    await wizard.waitFor({ state: 'detached' });
+    assert.ok(observerStatusChecks <= observerSettled + 1, 'Settings entry may confirm once, but stops polling');
     assert.equal(await workspace.getByRole('link', { name: 'Open n8n editor' }).getAttribute('href'), `${editorUrl}/`);
     await workspace.getByText('Review or change private settings', { exact: true }).click();
     await workspace.getByText('HUB_N8N_API_KEY', { exact: true }).waitFor();
@@ -201,6 +230,9 @@ async function verifyWizard() {
     await studio.getByRole('button', { name: 'Verify and save Studio key' }).click();
     await studio.getByRole('status').filter({ hasText: 'Studio settings saved' }).waitFor();
     assert.equal(await publicationKey.count(), 0);
+    await restart(() => { publicationLoaded = true; });
+    await studio.getByText(/The publication target is already configured/).waitFor({ timeout: 9000 });
+    const publicationSettled = publicationStatusChecks;
     await studio.getByText('Set up Build and test', { exact: true }).click();
     await studio.getByRole('link', { name: 'Open Studio' }).waitFor();
     const checkAuthor = studio.getByRole('button', { name: 'Check authoring setup again' });
@@ -214,6 +246,9 @@ async function verifyWizard() {
     await studio.getByText('Synchronous trigger cutover available', { exact: true }).waitFor();
     assert.equal(await studio.getByText(/112 additional permissions/).count(), 0);
     assert.equal(authorChecks, 3);
+    await page.waitForTimeout(3000);
+    assert.equal(publicationStatusChecks, publicationSettled, 'Publication status stops refreshing after configuration');
+    assert.ok(observerStatusChecks <= observerSettled + 1, 'Observer status stops refreshing after configuration');
 
     const backup = page.getByRole('region', { name: 'Backup and restore' });
     await backup.getByText(/does not report whether a snapshot exists/).waitFor();

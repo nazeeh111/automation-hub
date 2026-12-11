@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Failure, label, Loading, safeLink, Status, Timestamp, useResource } from '../ui/AutomationParts.jsx';
 import Icon from '../ui/Icon.jsx';
 import { automationLink } from '../ui/routes.mjs';
@@ -135,6 +135,7 @@ export default function ConnectionSettings({ api, resource }) {
   const [observing, setObserving] = useState(false);
   const [observationError, setObservationError] = useState(false);
   const pending = useRef(false);
+  useEffect(() => { void refresh(); }, [refresh]);
   const connection = data?.connection;
   const unconfigured = connection?.state === 'unconfigured';
   const managedSetup = local && unconfigured && (!connection.baseUrl || /^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(connection.baseUrl));
@@ -161,7 +162,7 @@ export default function ConnectionSettings({ api, resource }) {
         {local && unconfigured && <p><a href={automationLink('authoring', { new: '1' })}>Create with Codex</a> to start a local draft using your ChatGPT sign-in. You can connect n8n later.</p>}</div>
     </header>
     <DeploymentDiagnostics resource={deployment} />
-    {managedSetup && <ConnectN8n api={api} />}
+    {managedSetup && <ConnectN8n api={api} onConfigured={refresh} />}
     <section className="hub-connect" aria-label="n8n workspace">
       <div className="hub-connect-heading">
         <span className="hub-connect-mark"><Icon name="workflow" /></span>
