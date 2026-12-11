@@ -162,24 +162,8 @@ test('the production graph preserves execution topology, safe node evidence, and
     const { startHub } = await import('../hub/service.mjs');
     hub = await startHub();
     const token = (await readFile(join(directory, 'ui.token'), 'utf8')).trim();
-    const route = (workflow, id) => `${hub.origin}/#automations?workflow=${workflow}${id ? `&execution=${id}` : ''}`;
-    browser = await chromium.launch(env.HUB_UI_CHANNEL ? { channel: env.HUB_UI_CHANNEL } : {});
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
-    const page = await context.newPage();
-    const pageErrors = [];
-    const contrastErrors = [];
-    page.on('pageerror', error => pageErrors.push(error.message));
-    page.setDefaultTimeout(5000);
-    await page.goto(`${hub.origin}/#session=${encodeURIComponent(token)}`);
-    const rail = page.getByRole('complementary', { name: 'Automation index' });
-    const graphWorkflow = rail.getByRole('link', { name: graphName, exact: true });
-    await graphWorkflow.waitFor();
-    await page.getByRole('heading', { name: 'Workflow library' }).waitFor();
-    await rail.getByRole('button', { name: `Favorite ${graphName}` }).click();
-    await rail.getByRole('button', { name: `Unfavorite ${graphName}` }).waitFor();
-    await page.reload();
-    await rail.getByRole('button', { name: `Unfavorite ${graphName}` }).waitFor();
-
+    // Seed the attention inbox before the sidebar's first observation. Hash navigation
+    // keeps that sidebar mounted, and its next poll is as long as the locator timeout.
     const runtime = (await readFile(join(directory, 'runtime.token'), 'utf8')).trim();
     async function report(path, body) {
       const result = await fetch(`${hub.origin}/api/workers${path}`, {
@@ -197,6 +181,24 @@ test('the production graph preserves execution topology, safe node evidence, and
       })),
     });
     await report('/runs/queue-fixture/items/second/step', { revision: 0 });
+
+    const route = (workflow, id) => `${hub.origin}/#automations?workflow=${workflow}${id ? `&execution=${id}` : ''}`;
+    browser = await chromium.launch(env.HUB_UI_CHANNEL ? { channel: env.HUB_UI_CHANNEL } : {});
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    const pageErrors = [];
+    const contrastErrors = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    page.setDefaultTimeout(5000);
+    await page.goto(`${hub.origin}/#session=${encodeURIComponent(token)}`);
+    const rail = page.getByRole('complementary', { name: 'Automation index' });
+    const graphWorkflow = rail.getByRole('link', { name: graphName, exact: true });
+    await graphWorkflow.waitFor();
+    await page.getByRole('heading', { name: 'Workflow library' }).waitFor();
+    await rail.getByRole('button', { name: `Favorite ${graphName}` }).click();
+    await rail.getByRole('button', { name: `Unfavorite ${graphName}` }).waitFor();
+    await page.reload();
+    await rail.getByRole('button', { name: `Unfavorite ${graphName}` }).waitFor();
 
     await page.goto(route('queue', '42'));
     await exact(inspector(page), 'Queue checked').waitFor();
