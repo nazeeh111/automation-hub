@@ -285,7 +285,7 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         if operation == "setup" {
             let alert = NSAlert()
             alert.messageText = "Install Automation Hub on \(host)?"
-            alert.informativeText = "This uses your trusted SSH alias and sudo on the dedicated Ubuntu server. The server timezone will be \(zone). Terminal will show progress and keep the secure connection open."
+            alert.informativeText = "This uses your trusted SSH alias and sudo on the dedicated Ubuntu server. The default n8n workflow timezone will be \(zone). Terminal will show progress and keep the secure connection open."
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Install and connect")
             alert.beginSheetModal(for: window) { [weak self] answer in

@@ -11,7 +11,7 @@ A local-first macOS workspace for n8n. Describe the outcome in Studio, review th
 On macOS 13 or newer, install Node.js 24.14+ and the Xcode Command Line Tools. Start Docker Desktop to run the managed n8n engine. From a Terminal, install the release:
 
 ```sh
-git clone --branch v1.1.0 https://github.com/nazeeh111/automation-hub.git
+git clone --branch v1.2.0 https://github.com/nazeeh111/automation-hub.git
 cd automation-hub
 bash mac/hub install
 bash mac/hub open
@@ -22,7 +22,7 @@ The installer places **Automation Hub Next** in `~/Applications`. The local obse
 - **Explore a recording:** open the sample workspace to inspect a workflow and its recorded executions without connecting an account. It is separate from the live library.
 - **Connect your workflows:** open **Connection settings** to check the observer, its read scopes, Studio and the worker catalog. Use the [connection guide](engine/README.md) for an existing instance or a clean Docker engine. The observer key is read-only; Studio publishing and worker execution use separate credentials.
 - **Inspect a run:** find a workflow by purpose, favorite or status. Its summary separates the n8n outcome, terminal-node output and linked worker checkpoints. Select a node or recorded attempt for the evidence. Large graphs have a **Jump to node** control that restores readable scale. Choose **Published workflow** or an individual execution in **Snapshot** to inspect that exact graph.
-- **Build an automation:** choose **Add automation** and record the trigger, desired result and success criteria. [Studio](hub/studio/README.md) uses Codex and the installed n8n SDK to generate a draft. Review the diff, fixture substitutions and native execution evidence before authorizing that exact version for publication. [Authoring, repair and rollback](hub/author/CONTRACT.md).
+- **Build an automation:** choose **Add automation**, describe the trigger and desired result, then choose **Build and test**. Leave acceptance criteria blank for Studio to propose checks, or supply your own. [Studio](hub/studio/README.md) uses Codex and the installed n8n SDK to generate a draft. Review the diff, fixture substitutions and native execution evidence before authorizing that exact version for publication. [Authoring, repair and rollback](hub/author/CONTRACT.md).
 - **Resolve a handoff:** **Needs you** opens the exact blocked item. Inspect the receipt before retrying an uncertain action. In the [320-item rehearsal](checks/batch/evidence.json), both n8n executions succeeded while one item deliberately failed. Eight completed items survived cancellation without rerunning.
 - **Start with a recipe:** choose opportunities, research, inbox follow-up, newsletters, saved ideas or project monitoring. Fill in a Studio request or [export the runnable native workflow](docs/studio-recipes.md). Each export starts inactive, with editable inputs and rules.
 - **Connect an authoring agent:** Codex, GrokBot or another client that implements the [Hub CLI or HTTP contract](hub/author/PROVIDERS.md) can draft and test workflows. Enroll each client under **Connection settings → Author clients**, then open a workflow’s **Provider access** control to grant it access. That client can inspect the workflow and submit an edit to Studio for testing and review.
