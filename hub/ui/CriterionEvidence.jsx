@@ -11,14 +11,14 @@ const labels = {
   missing: 'No assertion planned',
 };
 
-export default function CriterionEvidence({ criteria, draft, test }) {
+export default function CriterionEvidence({ criteria, codexCriteriaCount = 0, draft, test }) {
   if (!criteria.length) return null;
   return <section className="hub-run-evidence" aria-label="Acceptance criteria evidence">
     <h4>Acceptance criteria evidence</h4>
     <p className="hub-evidence-meta">Isolated checks; production behavior is unverified.</p>
     <ol className="hub-criteria" role="list">{criterionEvidence(criteria, draft, test).map(({ text, number, state, needsManualReview, assertions }) => (
       <li key={number}>
-        <p>{text}</p>
+        <p>{number <= codexCriteriaCount && <small>AI-proposed · </small>}{text}</p>
         <Status value={state}>{labels[state]}</Status>
         {needsManualReview && state !== 'manual' && <p className="hub-evidence-meta">{labels.manual}</p>}
         {assertions.length > 0 && <details className="hub-disclosure">

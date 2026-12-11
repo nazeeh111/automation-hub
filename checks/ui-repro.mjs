@@ -23,6 +23,14 @@ test('real recording: select and inspect nodes, favorite and filter, monitor run
     await page.goto(`${hub.origin}/#session=${token}`);
     const rail=page.getByRole('complementary',{name:'Automation index'});
     await rail.waitFor();assert(!page.url().includes(token));
+    const add = rail.getByRole('link',{name:'Add automation',exact:true});
+    await expect(add).toHaveText('Add automation');
+    await rail.getByRole('button',{name:'Collapse sidebar'}).click();
+    await expect(add).toHaveAttribute('title','Add automation');
+    await add.click();
+    await expect(page.getByRole('heading',{name:'New automation',exact:true})).toBeVisible();
+    await page.goBack();
+    await rail.getByRole('button',{name:'Expand sidebar'}).click();
     await page.getByRole('link',{name:'Explore sample run',exact:true}).click();
     const diagram=page.getByRole('region',{name:'Workflow diagram; scroll to pan'});
     await diagram.waitFor();

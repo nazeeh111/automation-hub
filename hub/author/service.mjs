@@ -132,7 +132,7 @@ async function detailWithPublicationLink(record, config, nativeFor) {
   const result = detail(record);
   let attestation;
   const attest = () => attestation ??= nativeFor(record);
-  if (config && record.instance && record.workflowId && record.draft?.sourceReview) {
+  if (config && record.instance && record.workflowId && (record.draft?.sourceReview || record.draft?.cutover)) {
     try {
       await attest();
       result.sourceEditorUrl = `${config.origin}/workflow/${encodeURIComponent(record.workflowId)}`;
@@ -222,12 +222,13 @@ function text(value, name, max) {
   return value.trim();
 }
 
-function requestRecord(body, parentId = null) {
+function requestRecord(body, parentId = null, allowBriefOnly = false) {
   const request = text(body?.request, 'Request', 4_000);
-  if (!Array.isArray(body.criteria) || !body.criteria.length || body.criteria.length > 12) {
+  const input = allowBriefOnly && body.criteria === undefined ? [] : body.criteria;
+  if (!Array.isArray(input) || (!allowBriefOnly && !input.length) || input.length > 12) {
     fail(400, 'invalid_request', 'Provide between one and twelve acceptance criteria.');
   }
-  const criteria = body.criteria.map(value => text(value, 'Each criterion', 600));
+  const criteria = input.map(value => text(value, 'Each criterion', 600));
   const workflowId = body.workflowId ?? null;
   if (workflowId !== null && (typeof workflowId !== 'string' || !/^[A-Za-z0-9_-]{1,36}$/.test(workflowId))) {
     fail(400, 'invalid_request', 'Workflow ID is invalid.');
@@ -301,12 +302,16 @@ async function generate(record, native, directory, studio, evidence, candidate) 
   }
   if (target?.isArchived) fail(422, 'archived_workflow', 'An archived workflow cannot be the basis of a new publication.');
   const previous = target ? { ...workflowBody(target), nodes: target.nodes.map(withoutCredentials) } : null;
-  const proposal = candidate ? await studio.validateProviderDraft({
+  const { proposedCriteria, ...proposal } = candidate ? await studio.validateProviderDraft({
     candidate, criteria: record.criteria, currentWorkflow: target,
   }) : await studio.createStudioDraft({
     directory, request: record.request, criteria: record.criteria,
     currentWorkflow: previous, monitorEvidence: evidence ?? null,
   });
+  if (proposedCriteria && !record.criteria.length) {
+    record.criteria = proposedCriteria;
+    record.codexCriteriaCount = proposedCriteria.length;
+  }
   for (const node of proposal.workflow.nodes) {
     if (['n8n-nodes-base.webhook', 'n8n-nodes-base.formTrigger'].includes(node.type)) {
       node.webhookId ??= randomUUID();
@@ -323,6 +328,7 @@ async function generate(record, native, directory, studio, evidence, candidate) 
     ...proposal, publicationMode, baselineActive,
     ...(original && { cutover: { workflowId: original.workflowId, name: original.name, versionId: original.versionId } }),
     revision: fingerprint({ request: record.id, instance: record.instance, baseRevision, proposal, publicationMode, baselineActive,
+      ...(record.codexCriteriaCount && { criteria: record.criteria }),
       ...(candidate && { precedingRevision: record.draft?.revision ?? null }) }),
     createdAt: now(),
   };
@@ -869,6 +875,7 @@ async function repair(record, body, nativeFor, store, lock, queueLock) {
   const id = checkId(body?.id, 'Repair request ID');
   const operationId = checkId(body?.build?.operationId, 'Build operation ID');
   const child = requestRecord({ id, request, criteria, workflowId: record.publication.workflowId }, record.id);
+  if (record.codexCriteriaCount) child.codexCriteriaCount = record.codexCriteriaCount;
   const existing = await store.find(child.id);
   if (existing && existing.parentId !== record.id) {
     conflict('This repair ID already belongs to another request.');
@@ -1262,11 +1269,11 @@ async function route({ method, path, body, directory, query = new URLSearchParam
       { requests: (await store.list()).map(record => detail(record)), capabilities };
   }
   if (!id) {
-    const proposed = requestRecord(body);
+    const proposed = requestRecord(body, null, true);
     const result = await lock(proposed.id, async () => {
       const current = await store.find(proposed.id);
       if (current && (current.parentId !== null || !same(
-        [current.request, current.criteria, current.workflowId, current.observedWorkflow ?? null],
+        [current.request, current.codexCriteriaCount ? [] : current.criteria, current.workflowId, current.observedWorkflow ?? null],
         [proposed.request, proposed.criteria, proposed.workflowId, proposed.observedWorkflow ?? null],
       ))) {
         fail(409, 'request_id_conflict', 'This request ID already belongs to different authoring requirements.');

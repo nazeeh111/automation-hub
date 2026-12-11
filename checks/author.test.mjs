@@ -41,7 +41,7 @@ test('private authoring persists requests independently of the native runtimes',
     route({ method, path, body, role, directory, query: new URLSearchParams(), emit: event => events.push(event) });
   assert.equal(await call('GET', '/api/other'), undefined);
   await assert.rejects(call('GET', '/api/author', undefined, 'reporter'), { status: 403 });
-  await assert.rejects(call('POST', '/api/author', { request: 'Emit an item.', criteria: [] }), { status: 400 });
+  await assert.rejects(call('POST', '/api/author', { request: 'Emit an item.', criteria: null }), { status: 400 });
   const created = await call('POST', '/api/author', {
     request: 'Emit an item.', criteria: ['The item is emitted.'],
   });
@@ -287,6 +287,31 @@ test('a detached build deduplicates both IDs and parks the exact draft and evide
   assert.deepEqual([drafts, tests], [1, 1]);
 });
 
+test('brief-only builds retain proposed criteria across queued tests, replay, and rebuild', async t => {
+  const { open } = await setup(t);
+  const criteria = ['Emit a heartbeat with the requested status.'];
+  const inputs = [];
+  const { call } = open({
+    createStudioDraft(context) {
+      inputs.push(context.criteria);
+      return { ...makeDraft(), ...(!context.criteria.length && { proposedCriteria: criteria }) };
+    },
+    testStudioDraft: () => isolatedEvidence,
+  });
+  const input = { id: randomUUID(), request: 'Emit a ready heartbeat.', build: { operationId: randomUUID() } };
+  const path = '/' + input.id;
+  const completed = () => until(() => call('GET', path), record => record.operation.state === 'succeeded');
+  await call('POST', '', input);
+  const draft = await completed();
+  assert.deepEqual(draft.criteria, criteria);
+  assert.equal(draft.codexCriteriaCount, 1);
+  assert.deepEqual((await call('POST', '', input)).criteria, criteria);
+  await assert.rejects(call('POST', '', { ...input, criteria }), { status: 409 });
+  await call('POST', path + '/build', { operationId: randomUUID() });
+  assert.equal((await completed()).codexCriteriaCount, 1);
+  assert.deepEqual(inputs, [[], criteria]);
+});
+
 test('repair deduplicates queued work and drafts from execution metadata', async t => {
   const { directory, open } = await setup(t);
   const workflow = { ...makeDraft().workflow, id: 'published', active: true,
@@ -307,6 +332,7 @@ test('repair deduplicates queued work and drafts from execution metadata', async
   });
 
   const parent = await call('POST', '', request);
+  parent.codexCriteriaCount = 1;
   parent.status = 'published';
   parent.instance = 'publication';
   parent.publication = { workflowId: workflow.id, revision: nativeRevision(workflow),
@@ -322,12 +348,22 @@ test('repair deduplicates queued work and drafts from execution metadata', async
   await assert.rejects(action({ ...input, request: 'Different repair' }), { status: 409 });
   const repaired = await until(() => call('GET', `/${queued.id}`), record => record.operation.state === 'succeeded');
   assert.equal(repaired.draft.baselineActive, true);
+  assert.equal(repaired.codexCriteriaCount, 1);
   assert.deepEqual(repaired.criteria, [...request.criteria, ...input.criteria]);
   assert.deepEqual(repairContext.monitorEvidence.failure, { executionId: '1', node: 'Emit heartbeat' });
   assert.equal(executionReads, 1);
 });
 
 test('cutover recovery can abandon the replacement and restore exactly the original after restart', async t => {
+  const origin = 'http://127.0.0.1:15972';
+  for (const [key, value] of Object.entries({
+    HUB_AUTHOR_N8N_URL: origin, HUB_AUTHOR_N8N_CONTAINER: 'automation-hub-author-handoff',
+    HUB_AUTHOR_N8N_API_KEY: 'fixture-handoff-key',
+  })) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  }
   const { open } = await setup(t);
   const target = {
     ...makeDraft().workflow, id: 'original', active: true,
@@ -364,6 +400,9 @@ test('cutover recovery can abandon the replacement and restore exactly the origi
   const { revision } = drafted.draft;
   await command(first.call, id, 'test', { revision });
   native.cutoverReady = false;
+  assert.equal((await first.call('GET', `/${id}`)).sourceEditorUrl, `${origin}/workflow/${target.id}`);
+  const differentEngine = open(studio, { ...native, identity: 'another-engine' });
+  assert.equal((await differentEngine.call('GET', `/${id}`)).sourceEditorUrl, undefined);
   await assert.rejects(command(first.call, id, 'publish', { revision, approved: true, strategy: 'cutover' }),
     { status: 409, code: 'cutover_engine_required' });
   assert.equal(workflows.size, 1);

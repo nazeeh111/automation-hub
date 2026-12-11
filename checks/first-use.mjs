@@ -23,13 +23,19 @@ try {
   assert(!page.url().includes(token),'Launch credential should be consumed before use.');
   const main=page.getByRole('main');
   await main.getByRole('heading',{name:'Create an automation',exact:true}).waitFor();
+  await main.getByText('npm install -g @openai/codex',{exact:true}).waitFor();
   await main.getByText('codex login',{exact:true}).waitFor();
   await main.getByText(/No OpenAI or n8n API key is needed/).waitFor();
   assert.equal(await main.locator('input[type=password]').count(),0);
+  await page.route('**/api/author?view=capabilities',route=>route.fulfill({json:{capabilities:{
+    configured:false,localDraftReady:false,reason:'Start Docker on the Hub host.'
+  }}}));
   const name='Summarize the daily dispatch queue';
   await main.getByRole('link',{name:'Create with Codex',exact:true}).click();
+  await main.locator('form').getByText(/You can record this request now.*Start Docker/).waitFor();
+  await main.locator('form').getByRole('button',{name:'Check runtimes again'}).waitFor();
   await page.locator('textarea[name=request]').fill(name);
-  await page.locator('textarea[name=criteria]').fill('Count the queued receipts and include the total in the report.');
+  assert.equal(await page.getByLabel('Acceptance criteria (optional)').inputValue(),'');
    await page.getByRole('button',{name:/Record request|Save request|Create request/i}).click();
    await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).has('request'));
   await page.getByRole('main').getByText(name,{exact:true}).first().waitFor();
@@ -39,9 +45,11 @@ try {
   assert(requestPath,'The selection should identify the exact saved request.');
   const request=await fetch(`${hub.origin}/api/author/${requestPath}`,{headers:authorized});
   assert.equal(request.status,200);
-  assert.equal((await request.json()).request,name);
+  const recorded=await request.json();
+  assert.equal(recorded.request,name);
+  assert.deepEqual(recorded.criteria,[]);
   assert.deepEqual(errors,[]);
-  console.log('Passed: fresh private launch → Create with Codex → criteria → reload → exact retained authoring request. No provider credentials used.');
+  console.log('Passed: fresh private launch → Create with Codex → brief only → reload → exact retained authoring request. No provider credentials used.');
 } finally {
   await browser?.close();await hub?.close();await rm(directory,{recursive:true,force:true});
 }

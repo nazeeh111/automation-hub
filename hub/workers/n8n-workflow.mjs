@@ -37,19 +37,23 @@ export function workerWorkflow({
 return $input.all().map(({json: response}, index) => {
   const {statusCode, body} = response;
   const input = $(${JSON.stringify(source)}).itemMatching(index).json;
-  const {method, route, rateRead} = ${describeRequest};
+  const {method, route, admissionRead} = ${describeRequest};
   const pairedItem = {item: index};
   if (statusCode >= 200 && statusCode < 300) {
-    return {json: {...body, ...(rateRead ? {rateRead: true} : {})}, pairedItem};
+    return {json: {...body, ...(admissionRead ? {admissionRead: true} : {})}, pairedItem};
   }
-  if (statusCode === 429 && body?.code === 'WORKER_START_RATE' && method === 'POST' && route.endsWith('/step')) {
+  const refusedStep = statusCode === 429 && method === 'POST' && route.endsWith('/step');
+  if (refusedStep && body?.code === 'WORKER_CAPACITY') {
+    return {json: {deferredStep: {route: route.slice(0, -5), notBefore: Date.now() + ${pollSeconds} * 1000}}, pairedItem};
+  }
+  if (refusedStep && body?.code === 'WORKER_START_RATE') {
     const retryAt = Date.parse(body.retryAt);
     if (!Number.isFinite(retryAt) || !Number.isSafeInteger(body.retryAfterSeconds) || body.retryAfterSeconds < 1) {
       throw Error('Hub worker start-rate refusal is missing a valid retry time for ' + route);
     }
     // The relative delay also protects a remote Hub whose clock is ahead of or behind n8n.
     const notBefore = Math.max(retryAt, Date.now() + body.retryAfterSeconds * 1000);
-    return {json: {startRate: {route: route.slice(0, -5), notBefore}}, pairedItem};
+    return {json: {deferredStep: {route: route.slice(0, -5), notBefore}}, pairedItem};
   }
   throw Error('Hub HTTP ' + statusCode + ' ' + (body?.code ?? '') + ' for ' + method + ' ' + route + ': ' + (body?.error ?? 'Request failed.'));
 });
@@ -92,10 +96,10 @@ const regularPass = now + ${pollSeconds} * 1000;
 let notBefore = now;
 const actions = [];
 const held = [];
-for (const {item, startRate, rateRead} of responses) {
-  if (startRate) {
-    notBefore = Math.max(notBefore, startRate.notBefore);
-    actions.push({json:{method:'GET', route:startRate.route, rateRead:true}});
+for (const {item, deferredStep, admissionRead} of responses) {
+  if (deferredStep) {
+    notBefore = Math.max(notBefore, deferredStep.notBefore);
+    actions.push({json:{method:'GET', route:deferredStep.route, admissionRead:true}});
     continue;
   }
   if (!item) throw Error('Hub worker response did not contain an exact item.');
@@ -113,7 +117,7 @@ for (const {item, startRate, rateRead} of responses) {
     waiting_input:null, running:null,
   }[item.status];
   if (action === undefined) throw Error('Unrecognized worker state: ' + item.status);
-  if (!(rateRead && action === 'step')) notBefore = Math.max(notBefore, regularPass);
+  if (!(admissionRead && action === 'step')) notBefore = Math.max(notBefore, regularPass);
   actions.push({json:{
     method: action ? 'POST' : 'GET',
     route: action ? route + '/' + action : route,

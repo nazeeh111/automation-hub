@@ -15,7 +15,7 @@ Use a fresh, dedicated Ubuntu 24.04 LTS host (amd64 or arm64), Docker Engine on 
        IdentitiesOnly yes
    ```
 
-3. From a clean checkout of the selected Hub release, run the following. Choose the IANA timezone that should govern inherited schedules. The default is `Etc/UTC`. Allow time for the pinned n8n and runner images, Node distribution, npm packages and Chromium download. On an interrupted install, repeat the same command from the same revision. A completed reinstall verifies health and preserves the existing installation.
+3. In the installed Mac app, open **Connection settings → Set up continuous cloud execution**, enter your trusted SSH alias and timezone, then choose **Install and connect**. The signed app supplies its own release archive. To use the CLI, run the following from a clean checkout of the selected Hub release. Choose the IANA timezone that should govern inherited schedules. The default is `Etc/UTC`. Allow time for the pinned n8n and runner images, Node distribution, npm packages and Chromium download. On an interrupted install, repeat the same command from the same revision. A completed reinstall verifies health and preserves the existing installation.
 
    ```sh
    cloud/connect setup hub-vps America/New_York

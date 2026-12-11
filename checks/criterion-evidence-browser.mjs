@@ -59,6 +59,9 @@ const fixtures = [
   { id: 'stage-retry', request: 'Failed staged retest', status: 'test_failed', test: {...passed, passed:false},
     credentialReadiness: {stage:{workflowId:'staged',nativeVersionId:'unbound',operationId:'create-once'},
       requirements:[],held:[],reviews:[]} },
+  { id: 'blocked-cutover', request: 'Blocked cutover fixture', status: 'tested', test: passed,
+    workflowId: 'source', sourceEditorUrl: 'http://127.0.0.1:15972/workflow/source',
+    draft: { ...draft, publicationMode: 'sibling', baselineActive: true, cutover: { versionId: 'observed-version' } } },
   { id: 'projected-source', request: 'Projected source fixture', status: 'tested', test: passed,
     draft: { ...draft, sourceReview: { nodes: [{ node: 'Node 2', fields: ['parameters'] }], workflow: [] } },
     sourceEditorUrl: 'http://127.0.0.1:15972/workflow/fixture' },
@@ -191,6 +194,13 @@ test('Studio binds each criterion to matching assertions from the exact draft re
     await open('Failed staged retest');
     await expect(page.getByRole('button', {name:'Retest reviewed draft'})).toBeEnabled();
     await expect(page.getByRole('button', {name:'Build and test'})).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'All requests' }).click();
+    await open('Blocked cutover fixture');
+    await expect(page.getByRole('button', { name: 'Review cutover' })).toBeDisabled();
+    await expect(page.getByRole('link', { name: 'Edit the original workflow in n8n' }))
+      .toHaveAttribute('href', 'http://127.0.0.1:15972/workflow/source');
+    await expect(page.getByText('observed-version', { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: 'All requests' }).click();
     await open('Projected source fixture');

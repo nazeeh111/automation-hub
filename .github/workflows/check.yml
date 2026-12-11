@@ -41,6 +41,11 @@ jobs:
           package-manager-cache: false
       - run: bash mac/hub build
       - run: codesign --verify --deep --strict "mac/.build/Automation Hub Next.app"
+      - name: Verify the bundled cloud installer revision
+        run: |
+          archive="mac/.build/Automation Hub Next.app/Contents/Resources/cloud/release.tar"
+          test "$(git get-tar-commit-id < "$archive")" = "$(git rev-parse HEAD)"
+          tar -xOf "$archive" cloud/connect | cmp - cloud/connect
   cloud-profile:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

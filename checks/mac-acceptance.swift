@@ -26,6 +26,10 @@ final class NativeAcceptance {
             if phase == "first" {
                 try await browserHandoff(in: view, window: window)
                 readings.append("The user-clicked editor URL reached the system browser")
+                if Bundle.main.object(forInfoDictionaryKey: "HubCloudRelease") as? Bool == true {
+                    try await cloudSetup(in: view, window: window)
+                    readings.append("Cloud setup used the signed release and opened the native review for the selected SSH alias")
+                }
                 window.performClose(nil)
                 guard !window.isVisible else { throw Failure("The native window stayed open") }
                 readings.append("AppKit performClose closed the native window")
@@ -291,6 +295,39 @@ final class NativeAcceptance {
                 })()
                 """)
             return palette.isEmpty ? nil : palette
+        }
+    }
+
+    private func cloudSetup(in view: WKWebView, window: NSWindow) async throws {
+        try await click(view, window: window, element: #"Array.from(document.querySelectorAll('aside a[title="Connection settings"]')).find(a => a.getBoundingClientRect().width > 0)"#)
+        let selector = #"Array.from(document.querySelectorAll('summary')).find(s => s.textContent === 'Set up continuous cloud execution')"#
+        _ = try await wait("cloud setup in settings") {
+            try await self.text(view, "(\(selector)) ? 'ready' : ''") == "ready" ? true : nil
+        }
+        try await click(view, window: window, element: selector)
+        _ = try await view.evaluateJavaScript("""
+            const field = document.querySelector('input[placeholder="my-hub"]');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'hub-acceptance');
+            field.dispatchEvent(new Event('input', {bubbles: true}));
+            """)
+        let link = #"document.querySelector('a[href^="/native/cloud?action=setup"]')"#
+        _ = try await wait("signed cloud release action") {
+            try await self.text(view, "(\(link))?.textContent ?? ''") == "Install and connect to hub-acceptance" ? true : nil
+        }
+        try await click(view, window: window, element: link)
+        let sheet = try await wait("native cloud installation consent") { window.attachedSheet }
+        window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        let existing = #"Array.from(document.querySelectorAll('summary')).find(s => s.textContent === 'Already installed')"#
+        _ = try await wait("install sheet closed") { window.attachedSheet == nil ? true : nil }
+        _ = try await view.evaluateJavaScript("(\(existing)).parentElement.open = true")
+        let verify = #"document.querySelector('a[href^="/native/cloud?action=verify"]')"#
+        _ = try await wait("visible cloud verification link") {
+            try await self.text(view, "(\(verify))?.getBoundingClientRect().width > 0 ? 'ready' : ''") == "ready" ? true : nil
+        }
+        try await click(view, window: window, element: verify)
+        let receipt = results.appendingPathComponent("cloud-verify.receipt")
+        _ = try await wait("Terminal ran the scoped cloud verification") {
+            (try? String(contentsOf: receipt, encoding: .utf8)) == "verified" ? true : nil
         }
     }
 

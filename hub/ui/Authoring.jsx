@@ -10,7 +10,7 @@ import { recipeFilename, recipeWorkflowJson } from '../recipes/workflows.mjs';
 const activeBuild = operation => ['queued', 'running', 'canceling'].includes(operation?.state);
 const newBuild = () => ({ operationId: crypto.randomUUID() });
 
-function RequestForm({ busy, capabilities, onSubmit, onCancel, workflowId, sourceInstance, baseVersion, brief }) {
+function RequestForm({ busy, capabilities, runtimeNotice, onSubmit, onCancel, workflowId, sourceInstance, baseVersion, brief }) {
   const input = useRef(null);
   const [recipeId, setRecipeId] = useState('');
   const [request, setRequest] = useState(brief?.request ?? '');
@@ -44,8 +44,8 @@ function RequestForm({ busy, capabilities, onSubmit, onCancel, workflowId, sourc
       <textarea ref={input} name="request" required maxLength={4000} rows={5} placeholder="Trigger, inputs and intended result"
         value={request} onChange={event => setRequest(event.target.value)} />
     </label>
-    <label>Acceptance criteria
-      <textarea name="criteria" required rows={4} placeholder="One verifiable outcome per line"
+    <label>Acceptance criteria (optional)
+      <textarea name="criteria" rows={3} placeholder="One outcome per line, or leave blank for Codex to propose criteria"
         aria-invalid={Boolean(criteriaError)} aria-describedby={criteriaError ? 'criteria-error' : undefined}
         value={criteria} onChange={event => setCriteria(event.target.value)} />
     </label>
@@ -92,7 +92,8 @@ function RequestForm({ busy, capabilities, onSubmit, onCancel, workflowId, sourc
         readOnly={Boolean(sourceInstance && workflowId)} /></label>
       <small>{sourceInstance && baseVersion ? `Selected version: ${baseVersion}` : 'Use an ID from the Studio publication engine.'}</small>
     </details>
-    <p className="hub-evidence-meta">Build and test sends your request and criteria to Codex. Describe private behavior without pasting secrets or live payloads.</p>
+    {canBuild && <p className="hub-evidence-meta">Build and test sends your request and criteria to Codex. Describe private behavior without pasting secrets or live payloads.</p>}
+    {!canBuild && runtimeNotice}
     {localBuild && <p className="hub-evidence-meta">Build and test uses local fixtures. To publish later, set up a publication engine, then bind and retest the draft.</p>}
     <div className="hub-actions">
       {canBuild && <button className="hub-button hub-button-primary" disabled={busy || Boolean(criteriaError)} value="build">Build and test</button>}
@@ -145,7 +146,7 @@ function DraftEvidence({ detail }) {
         </section>
       ))}
     </details>}
-    <CriterionEvidence criteria={detail.criteria} draft={draft} test={currentTest} />
+    <CriterionEvidence criteria={detail.criteria} codexCriteriaCount={detail.codexCriteriaCount} draft={draft} test={currentTest} />
     {draft.cases?.length > 0 && <details className="hub-disclosure">
       <summary>Review fixture inputs</summary>
       {draft.cases.map(({ name, input, http, httpOrder, stubs }) => <section key={name}>
@@ -355,7 +356,7 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
           onClick={() => onChanged(detail.parentId)} disabled={Boolean(pending)}>{detail.parentId}</button></p>}
         {!detail.draft && detail.criteria.length > 0 && <>
           <h3>Acceptance criteria</h3>
-          <ol className="hub-criteria">{detail.criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ol>
+          <ol className="hub-criteria">{detail.criteria.map((criterion, index) => <li key={index}>{index < detail.codexCriteriaCount && <small>AI-proposed · </small>}{criterion}</li>)}</ol>
         </>}
       </section>}
       <BuildReceipts detail={detail} />
@@ -433,7 +434,14 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
       </section>}
       {failure && <Failure error={failure} />}
       {(recoveringCutover || (canPublish && cutover)) && !capabilities?.cutoverReady &&
-        <p className="hub-evidence-meta">Cutover requires the pinned managed n8n engine with synchronous trigger teardown.</p>}
+        <div className="hub-evidence-meta">
+          <p>Studio cutover requires synchronous trigger teardown.</p>
+          {canPublish && cutover && detail.sourceEditorUrl && <p>
+            <a href={detail.sourceEditorUrl} target="_blank" rel="noreferrer">Edit the original workflow in n8n</a>.
+            {' '}Check the current version against <code>{cutover.versionId}</code>, then apply the reviewed change,
+            test it and publish the updated version in n8n. This keeps workflow ID <code>{detail.workflowId}</code>.
+          </p>}
+        </div>}
       {canPublish && dualRun && !cutover &&
         <p className="hub-evidence-meta">Cutover needs a fresh review against an original whose current and published versions match.</p>}
       {pending && <Loading>Waiting for {pending} to finish…</Loading>}
@@ -574,8 +582,8 @@ export default function Authoring({ api, openNew = false, requestId, workflowId,
   const select = id => { window.location.hash = automationLink('authoring', { request: id }); };
   async function create(body, build) {
     setFailure('');
-    if (!body.request || !body.criteria.length) {
-      setFailure('Describe the workflow and enter at least one acceptance criterion.');
+    if (!body.request) {
+      setFailure('Describe what the workflow should do.');
       return;
     }
     const fingerprint = JSON.stringify([body, build]);
@@ -598,21 +606,25 @@ export default function Authoring({ api, openNew = false, requestId, workflowId,
       setBusy(false);
     }
   }
+  const runtimeNotice = !loading && !capabilities?.configured && capabilities?.reason ? (
+    <div className="hub-notice">
+      {openNew && 'You can record this request now. To build and test it, resolve the following issue. '}
+      {capabilities.reason}{' '}
+      <button type="button" className="hub-button" onClick={refresh}>Check runtimes again</button>
+    </div>
+  ) : null;
   const openCreate = () => { setFailure(''); window.location.hash = automationLink('authoring', { new: '1' }); };
   return <section className="hub-auto hub-auto-section" aria-label="Authoring">
     {requestId ? <RequestDetail key={requestId} id={requestId} api={api} capabilities={capabilities} back={list}
       onChanged={select} /> : openNew ? <>
-      {from ? <ReusedBrief key={from} api={api} id={from} onSubmit={create} onCancel={list} busy={busy} capabilities={capabilities}/> :
+      {from ? <ReusedBrief key={from} api={api} id={from} onSubmit={create} onCancel={list} busy={busy} capabilities={capabilities} runtimeNotice={runtimeNotice}/> :
         <RequestForm key={`${workflowId ?? ''}:${sourceInstance ?? ''}:${baseVersion ?? ''}`} workflowId={workflowId}
         sourceInstance={sourceInstance} baseVersion={baseVersion} onSubmit={create}
-        onCancel={list} busy={busy} capabilities={capabilities} />}
+        onCancel={list} busy={busy} capabilities={capabilities} runtimeNotice={runtimeNotice} />}
       {failure && <Failure error={failure} />}
     </> : <RequestLibrary api={api} openCreate={openCreate} select={select} />}
     {(openNew || requestId) && loading && <Loading>Checking authoring runtimes…</Loading>}
-    {(openNew || requestId) && !loading && !capabilities?.configured && capabilities?.reason &&
-      <div className="hub-notice">{capabilities.reason}{' '}
-        <button type="button" className="hub-button" onClick={refresh}>Check runtimes again</button>
-      </div>}
+    {requestId && runtimeNotice}
     {error && <Failure error={error} retry={refresh} />}
   </section>;
 }

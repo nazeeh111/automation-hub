@@ -147,11 +147,20 @@ for unsupported even when some criteria need manual review. Use unsupported for 
 be implemented with the available native node schemas; don't silently simplify the request.`;
 
 async function propose(directory, context) {
+  const proposeCriteria = !context.criteria.length;
+  const outputSchema = proposeCriteria ? objectSchema({ ...schema.properties,
+    proposedCriteria: { type: 'array', items: { type: 'string' } },
+  }) : schema;
+  const instructions = proposeCriteria ? guidance + `
+Derive 1–12 observable acceptance criteria from the operator's brief, each at most 600 characters.
+Return them in proposedCriteria. Cover the requested outcomes, triggers and external effects without adding
+requirements. Keep fixture-testable outputs and effects requiring live observation in separate criteria.
+Use their one-based order for fixture checks. An unsupported request can return an empty list.` : guidance;
   const work = await mkdtemp(join(directory, 'studio-'));
   const schemaFile = join(work, 'schema.json');
   const resultFile = join(work, 'result.json');
   try {
-    await writeFile(schemaFile, JSON.stringify(schema), { mode: 0o600 });
+    await writeFile(schemaFile, JSON.stringify(outputSchema), { mode: 0o600 });
     const env = Object.fromEntries(['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TMPDIR']
       .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
     env.CODEX_HOME = join(env.HOME ?? homedir(), '.codex');
@@ -163,7 +172,7 @@ async function propose(directory, context) {
       '--output-schema', schemaFile, '--output-last-message', resultFile, '-'];
     try {
       await run(process.env.HUB_AUTHOR_CODEX_BIN || 'codex', args, { cwd: work, env, timeout: 180_000 },
-        `${guidance}\n\n${JSON.stringify(context)}`);
+        `${instructions}\n\n${JSON.stringify(context)}`);
     } catch (error) {
       if (/you.ve hit your usage limit|insufficient_quota/i.test(`${error.stderr}\n${error.stdout}`)) {
         fail(503, 'codex_quota', 'The configured Codex login has reached its usage limit.');
@@ -381,6 +390,13 @@ export async function createStudioDraft({ directory, request, criteria, currentW
   }
   valid(text(proposal?.summary, 1000) && text(proposal.sdkCode, 45_000) &&
     text(proposal.fixturePlanJson, 150_000) && proposal.unsupported === null, 'Studio proposal is incomplete or too large.');
+  let proposedCriteria;
+  if (!criteria.length) {
+    valid(Array.isArray(proposal.proposedCriteria) && bounded(proposal.proposedCriteria.length, 1, 12) &&
+      proposal.proposedCriteria.every(item => text(item, 600)),
+      'Codex must propose 1–12 acceptance criteria of up to 600 characters each.');
+    proposedCriteria = proposal.proposedCriteria.map(item => item.trim());
+  }
   const compiled = await engine('compile', { code: proposal.sdkCode });
   valid(!compiled.workflow.nodeGroups?.length && !Object.keys(compiled.workflow.pinData ?? {}).length,
     'Studio drafts cannot carry pin data or node groups.');
@@ -396,7 +412,8 @@ export async function createStudioDraft({ directory, request, criteria, currentW
     fail(422, 'invalid_studio_plan', 'Studio fixture plan is invalid JSON.');
   }
   return {
-    summary: proposal.summary.trim(), workflow, ...fixturePlan(plan, workflow, boundaries, criteria), boundaries,
+    summary: proposal.summary.trim(), workflow, ...fixturePlan(plan, workflow, boundaries, proposedCriteria ?? criteria), boundaries,
+    ...(proposedCriteria && { proposedCriteria }),
     ...(sourceContext.sourceReview && { sourceReview: sourceContext.sourceReview }),
     validation: { method: 'installed n8n Workflow SDK and node parameter schemas', engineVersion, warnings: compiled.warnings },
   };

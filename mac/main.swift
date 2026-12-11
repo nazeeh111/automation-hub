@@ -173,7 +173,8 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         origin = endpoint.origin
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.applicationNameForUserAgent = "AutomationHubNative/1"
+        config.applicationNameForUserAgent = Bundle.main.object(forInfoDictionaryKey: "HubCloudRelease") as? Bool == true
+            ? "AutomationHubNative/1 AutomationHubCloud/1" : "AutomationHubNative/1"
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
@@ -270,14 +271,76 @@ final class HubApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUID
         NSWorkspace.shared.open(url)
     }
 
+    private func openCloudAction(_ url: URL) {
+        guard Bundle.main.object(forInfoDictionaryKey: "HubCloudRelease") as? Bool == true,
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = parts.queryItems, items.count == 3,
+              let operation = items.first(where: { $0.name == "action" })?.value,
+              ["setup", "open", "verify"].contains(operation),
+              let host = items.first(where: { $0.name == "host" })?.value,
+              host.range(of: #"\A[A-Za-z0-9][A-Za-z0-9._-]{0,252}\z"#, options: .regularExpression) != nil,
+              let zone = items.first(where: { $0.name == "zone" })?.value,
+              zone.range(of: #"\A[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*\z"#, options: .regularExpression) != nil,
+              TimeZone(identifier: zone) != nil, window.attachedSheet == nil else { return }
+        if operation == "setup" {
+            let alert = NSAlert()
+            alert.messageText = "Install Automation Hub on \(host)?"
+            alert.informativeText = "This uses your trusted SSH alias and sudo on the dedicated Ubuntu server. The default n8n workflow timezone will be \(zone). Terminal will show progress and keep the secure connection open."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Install and connect")
+            alert.beginSheetModal(for: window) { [weak self] answer in
+                if answer == .alertSecondButtonReturn { self?.launchCloud(operation, host, zone) }
+            }
+        } else {
+            launchCloud(operation, host, zone)
+        }
+    }
+
+    private func launchCloud(_ operation: String, _ host: String, _ zone: String) {
+        guard let resources = Bundle.main.resourceURL,
+              let nodeDirectory = Bundle.main.object(forInfoDictionaryKey: "HubNodeDirectory") as? String,
+              let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent("automation-hub-" + UUID().uuidString)
+        let script = directory.appendingPathComponent("Cloud workspace.command")
+        func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let arguments = operation == "setup" ? [operation, host, zone] : [operation, host]
+        let command = ([resources.appendingPathComponent("cloud/connect").path] + arguments).map(quote).joined(separator: " ")
+        let contents = """
+        #!/bin/bash
+        /bin/rm -f -- "$0"
+        /bin/rmdir -- \(quote(directory.path))
+        export PATH=\(quote(nodeDirectory)):/usr/bin:/bin:/usr/sbin:/sbin
+        export HUB_SIGNED_CLOUD_BUNDLE=1
+        \(command)
+        result=$?
+        if [[ $result != 0 && -t 0 ]]; then read -r -p 'Cloud command failed. Press Return to close.'; fi
+        exit "$result"
+        """
+        do {
+            try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try contents.write(to: script, atomically: true, encoding: .utf8)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+            NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: .init()) { _, error in
+                if let error {
+                    try? FileManager.default.removeItem(at: directory)
+                    DispatchQueue.main.async { NSAlert(error: error).runModal() }
+                }
+            }
+        } catch {
+            try? files.removeItem(at: directory)
+            NSAlert(error: error).runModal()
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard webView === web, let url = action.request.url else { decisionHandler(.cancel); return }
-        if isWorkspace(url) && url.path == "/native/restart-service" {
+        if isWorkspace(url) && ["/native/restart-service", "/native/cloud"].contains(url.path) {
             decisionHandler(.cancel)
             if action.navigationType == .linkActivated && action.targetFrame?.isMainFrame == true &&
                 isTrustedFrame(action.sourceFrame) {
-                confirmServiceRestart()
+                if url.path == "/native/cloud" { openCloudAction(url) } else { confirmServiceRestart() }
             }
             return
         }

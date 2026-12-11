@@ -11,7 +11,7 @@ the Hub returns that status and `{ error: message, code }` over HTTP.
 | `GET /api/author` | — | `{ requests, capabilities }` |
 | `GET /api/author?view=library&limit=30&q=&cursor=` | — | Sidebar `{ requests, nextCursor }`; no Studio or publication-engine discovery |
 | `GET /api/author?view=capabilities` | — | `{ capabilities }` for the authoring surface |
-| `POST /api/author` | `{ id?, request, criteria: string[], workflowId?, build?: { operationId } }` | Save the request, optionally queue **Build and test** in the same action |
+| `POST /api/author` | `{ id?, request, criteria?: string[], workflowId?, build?: { operationId } }` | Save the request, optionally queue **Build and test** in the same action |
 | `GET /api/author/:id` | — | Request detail |
 | `GET /api/author/:id?view=brief` | — | Only `{request, criteria}` for **Reuse brief**. Does not launch a build or copy bindings, authority, or receipts. |
 | `POST /api/author/:id/build` | `{ operationId, retryOf? }` or `{ operationId, bindRevision }` | Queue **Build and test**, retry a named operation, or bind the exact local draft and queue fresh isolated tests |
@@ -82,6 +82,8 @@ present), `passed`, and a diagnostic for a missing or ambiguous invocation.
 zero-based node invocation index from 0 to 49. Omitting it requires exactly
 one recorded invocation. Older passing evidence for a check at or downstream
 of converging edges must be retested before publication.
+An operator can leave criteria empty when creating a request. The first successful Studio draft then supplies 1–12 criteria from the brief and validates the fixture assertions against their order. The Hub stores these criteria with the request. `codexCriteriaCount` identifies how many leading criteria Codex proposed. Rebuilds reuse the saved criteria. Repairs inherit them and append any operator additions. Provider-created requests still require explicit criteria.
+
 `untestedCriteria` lists `{ criterion, text }` for criteria that need manual
 review, such as schedule cadence. A passing native test compares the draft's
 assertions with real node outputs; it does not certify the meaning of the

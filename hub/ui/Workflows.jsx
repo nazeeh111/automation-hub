@@ -509,7 +509,7 @@ export default function Workflows({ api, resource, workflowId, workflowName, exe
         <section aria-labelledby="creation-setup">
           <h2 id="creation-setup">Accounts and keys</h2>
           <dl className="hub-facts">
-            {local ? <div><dt>Draft with Codex</dt><dd>Run <code>codex login</code> in Terminal and sign in with ChatGPT. Studio uses that sign-in for local drafts. No OpenAI or n8n API key is needed for this path.</dd></div> : <div><dt>Draft with an agent</dt><dd>Connect a compatible MCP client to n8n. Studio’s built-in Codex action needs its own CLI installation and sign-in on the Hub host.</dd></div>}
+            {local ? <div><dt>Draft with Codex</dt><dd>In Terminal, install the Codex CLI with <code>npm install -g @openai/codex</code>, then run <code>codex login</code> and sign in with ChatGPT. Studio uses that sign-in for local drafts. No OpenAI or n8n API key is needed for this path.</dd></div> : <div><dt>Draft with an agent</dt><dd>Connect a compatible MCP client to n8n. Studio’s built-in Codex action needs its own CLI installation and sign-in on the Hub host.</dd></div>}
             <div><dt>Read or publish in n8n</dt><dd>Create an n8n read key to load workflows and runs. Use a separate n8n publication key when you’re ready to publish.</dd></div>
             <div><dt>Credentials used by a workflow</dt><dd>Add a service credential in n8n only when the workflow calls that service, such as OpenAI.</dd></div>
           </dl>
