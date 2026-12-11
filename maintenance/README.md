@@ -83,7 +83,11 @@ This is a cold move of a dedicated regular-mode SQLite engine. Plan downtime for
 
    ```sh
    docker compose -f engine/compose.yaml -f "$RECOVERY_OVERRIDE" config --quiet
-   docker compose -f engine/compose.yaml -f "$RECOVERY_OVERRIDE" up -d --wait
+   docker compose -f engine/compose.yaml -f "$RECOVERY_OVERRIDE" create --force-recreate n8n
+   restored_container=$(docker compose -f engine/compose.yaml -f "$RECOVERY_OVERRIDE" ps -aq n8n)
+   test "$(docker inspect --format '{{.State.Running}}' "$restored_container")" = false &&
+     test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/home/node/.n8n"}}{{.Name}}{{end}}{{end}}' "$restored_container")" = "$HUB_RECOVERED_VOLUME" &&
+     docker compose -f engine/compose.yaml -f "$RECOVERY_OVERRIDE" up -d --wait
    ```
 
 6. Confirm workflow and execution history, the expected active versions, the next scheduled event, and one harmless destination receipt. Replay webhooks only when the destination has confirmed its idempotency key or reconciled the original result.
