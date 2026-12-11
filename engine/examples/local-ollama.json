@@ -55,6 +55,36 @@
         520,
         0
       ]
+    },
+    {
+      "id": "053de0c2-06ca-4b66-ad56-3b22061d6ad7",
+      "name": "Pair proposal with source",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        740,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({\n  text: $('Example input').item.json.text,\n  prediction: $('Extract quantity locally').item.json.message?.content?.parseJson(null) ?? null\n}) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "57fba9da-f19c-4056-b447-4a875e084226",
+      "name": "Check package count",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ (() => {\n  const { text, prediction } = $json;\n  const valid = prediction && typeof prediction === 'object' && Object.keys(prediction).length === 1 &&\n    Number.isSafeInteger(prediction.quantity) && prediction.quantity >= 0;\n  const proposedQuantity = valid ? prediction.quantity : null;\n  const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];\n  // Only a complete receipt sentence can independently confirm the proposal.\n  const source = typeof text === 'string' ? text.trim().toLowerCase() : '';\n  const receipt = /^(?:(?:the warehouse )?received|dock [0-9]+ reported|on shelf [0-9]+ there are) ([a-z]+|0|[1-9][0-9]{0,3}) packages?\\.?$/.exec(source);\n  const token = receipt?.[1];\n  const count = token === undefined ? -1 : /^[0-9]+$/.test(token) ? Number(token) : words.indexOf(token);\n  const confirmed = valid && count >= 0 && count === proposedQuantity;\n  const reason = confirmed ? 'source_confirmed' : !valid ? 'invalid_proposal' : count < 0 ? 'source_requires_review' : 'count_disagrees';\n  return JSON.stringify({ text: typeof text === 'string' ? text : null, quantity: confirmed ? count : null, proposedQuantity, reviewRequired: !confirmed, reason });\n})() }}",
+        "options": {}
+      }
     }
   ],
   "connections": {
@@ -74,6 +104,28 @@
         [
           {
             "node": "Extract quantity locally",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract quantity locally": {
+      "main": [
+        [
+          {
+            "node": "Pair proposal with source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pair proposal with source": {
+      "main": [
+        [
+          {
+            "node": "Check package count",
             "type": "main",
             "index": 0
           }
