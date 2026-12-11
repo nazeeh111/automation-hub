@@ -43,7 +43,7 @@ export function createConnectRoute({ project = managedProject, env = process.env
     }
     const readKey = body[keyField];
     if (typeof readKey !== 'string' || !credential.test(readKey)) {
-      throw problem(422, 'connect_credentials', 'Paste the read key itself, with no spaces or surrounding text.');
+      throw problem(422, 'connect_credentials', publication ? 'Paste the full n8n publication key without spaces or surrounding text.' : 'Paste the full n8n read key without spaces or surrounding text.');
     }
     if (publication) {
       const otherKeys = [env, settings.values].flatMap(source => [source.HUB_N8N_API_KEY, source.HUB_N8N_MCP_TOKEN]);
