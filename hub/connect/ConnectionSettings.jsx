@@ -3,8 +3,10 @@ import { Failure, label, Loading, safeLink, Status, Timestamp, useResource } fro
 import Icon from '../ui/Icon.jsx';
 import { automationLink } from '../ui/routes.mjs';
 import ObsidianSetup from '../knowledge/ObsidianSetup.jsx';
+import AgentConnection from './AgentConnection.jsx';
 import AuthorProviders from './AuthorProviders.jsx';
 import BackupGuide from './BackupGuide.jsx';
+import CloudSetup from './CloudSetup.jsx';
 import ConnectN8n from './ConnectN8n.jsx';
 import McpConnection from './McpConnection.jsx';
 import DeploymentDiagnostics from './DeploymentDiagnostics.jsx';
@@ -53,12 +55,12 @@ const mcpHelp = {
   unconfigured: 'Optional: configure instance-level MCP only if you intend to use native Run.',
 };
 
-function ExistingWorkspace({ baseUrl, remote }) {
+function ExistingWorkspace({ baseUrl, remote, managedRemote }) {
   return <details className="hub-connect-details">
     <summary>{baseUrl ? 'Review or change private settings' : 'Use an existing n8n workspace'}</summary>
     <ol className="hub-connect-instructions">
       <li>In the intended n8n editor, open <strong>Settings → n8n API</strong>. Use a key with the read scopes listed above.</li>
-      <li>In {remote ? <>the private remote service environment (for example <code>/etc/automation-hub-remote/service.env</code>)</>
+      <li>In {remote ? <>the private remote service environment (for example <code>{managedRemote ? '/var/lib/automation-hub-remote/service.env' : '/etc/automation-hub-remote/service.env'}</code>)</>
         : <>the private Hub data folder’s <code>service.env</code></>} (mode <code>0600</code>), set <code>HUB_N8N_URL</code> to the n8n base URL, including any installation subpath, and <code>HUB_N8N_API_KEY</code> to the read key. See <code>{remote ? 'hub/remote/service.env.example' : 'engine/service.env.example'}</code>.</li>
       <li>{remote ? 'Restart the remote worker host, then return here over the operator tunnel.'
         : 'Quit Automation Hub and restart it from your Hub checkout. Return here to check the connection.'}</li>
@@ -139,7 +141,8 @@ export default function ConnectionSettings({ api, resource }) {
   useEffect(() => { void refresh(); }, [refresh]);
   const connection = data?.connection;
   const unconfigured = connection?.state === 'unconfigured';
-  const managedSetup = local && unconfigured && (!connection.baseUrl || /^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(connection.baseUrl));
+  const managedRemote = remote && deployment.data?.managedSetup === true;
+  const managedSetup = (local || managedRemote) && unconfigured && (!connection.baseUrl || /^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(connection.baseUrl));
 
   async function observe() {
     if (pending.current) return;
@@ -163,7 +166,7 @@ export default function ConnectionSettings({ api, resource }) {
         {local && unconfigured && <p><a href={automationLink('authoring', { new: '1' })}>Create with Codex</a> to start a local draft using your ChatGPT sign-in. You can connect n8n later.</p>}</div>
     </header>
     <DeploymentDiagnostics resource={deployment} />
-    {managedSetup && <ConnectN8n api={api} onConfigured={refresh} />}
+    {managedSetup && <ConnectN8n api={api} onConfigured={refresh} remote={managedRemote} />}
     <section className="hub-connect" aria-label="n8n workspace">
       <div className="hub-connect-heading">
         <span className="hub-connect-mark"><Icon name="workflow" /></span>
@@ -176,11 +179,13 @@ export default function ConnectionSettings({ api, resource }) {
       {connection && !unconfigured && <button type="button" className="hub-button" onClick={observe} disabled={loading || observing}>
         <Icon name="refresh" /> {observing ? 'Refreshing n8n…' : 'Refresh n8n'}
       </button>}
+      {local && <CloudSetup />}
+      <AgentConnection baseUrl={connection?.baseUrl} />
       {local && <McpConnection api={api} onConfigured={refresh} />}
       <p>Required observer scopes: {readScopes.map((scope, index) => <React.Fragment key={scope}>
         {index > 0 && ', '}<code>{scope}</code>
       </React.Fragment>)}.</p>
-      {(local || remote) && <ExistingWorkspace baseUrl={connection?.baseUrl} remote={remote} />}
+      {(local || remote) && <ExistingWorkspace baseUrl={connection?.baseUrl} remote={remote} managedRemote={managedRemote} />}
     </section>
     {local && <StudioSetup api={api} />}
     {local && <AuthorProviders api={api} instanceId={connection?.instanceId}

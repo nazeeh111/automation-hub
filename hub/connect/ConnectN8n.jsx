@@ -49,7 +49,7 @@ function Advanced() {
   </details>;
 }
 
-export default function ConnectN8n({ api, onConnected, onConfigured }) {
+export default function ConnectN8n({ api, onConnected, onConfigured, remote = false }) {
   const heading = useId();
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
@@ -121,16 +121,17 @@ export default function ConnectN8n({ api, onConnected, onConfigured }) {
     <header className="hub-connect-heading">
       <span className="hub-connect-mark"><Icon name="workflow" /></span>
       <div>
-        <h3 id={heading}>Connect local n8n</h3>
+        <h3 id={heading}>{remote ? 'Connect cloud n8n' : 'Connect local n8n'}</h3>
         <p>View workflow graphs and execution results here. Open the native n8n editor to make changes or run a workflow.</p>
       </div>
     </header>
     {error && <p className="hub-connect-error" role="alert">{error}</p>}
-    {checking ? <p role="status">Checking for local n8n…</p>
-      : status?.state === 'restart_required' ? <Restart check={restart.refresh} checking={restart.loading} />
+    {checking ? <p role="status">{remote ? 'Checking cloud n8n…' : 'Checking for local n8n…'}</p>
+      : status?.state === 'restart_required' && remote ? <p role="status">Settings saved. On the server, run <code>sudo systemctl restart automation-hub-remote</code>, then reload this workspace.</p>
+        : status?.state === 'restart_required' ? <Restart check={restart.refresh} checking={restart.loading} />
         : status?.state === 'configured' ? <p className="hub-connect-note">n8n settings are already configured. See Advanced setup to review or change them.</p>
           : editor ? <>
-            <div className="hub-connect-address"><span>Local engine verified</span><code>{editor.replace('http://', '')}</code></div>
+            <div className="hub-connect-address"><span>{remote ? 'Cloud engine verified' : 'Local engine verified'}</span><code>{editor.replace('http://', '')}</code></div>
             <form className="hub-connect-form" onSubmit={save}>
               <ol>
                 <li>
@@ -145,13 +146,14 @@ export default function ConnectN8n({ api, onConnected, onConfigured }) {
               </ol>
               <footer>
                 <button className="hub-button hub-button-primary" type="submit" disabled={saving}>{saving ? 'Verifying…' : 'Verify and save'}</button>
-                <span>Paste the full value from n8n. This saves the verified key to the Hub on this Mac.</span>
+                <span>Paste the full value from n8n. This saves the verified key to the Hub {remote ? 'on your server' : 'on this Mac'}.</span>
               </footer>
             </form>
           </> : <div className="hub-connect-note">
-            {status?.state === 'unavailable' && <p>Start Docker Desktop and the managed n8n instance, then check again. See Advanced setup for the start command.</p>}
+            {status?.state === 'unavailable' && remote && <p>Check the remote engine with the cloud verification command, then check again.</p>}
+            {status?.state === 'unavailable' && !remote && <p>Start Docker Desktop and the managed n8n instance, then check again. See Advanced setup for the start command.</p>}
             <button className="hub-button" type="button" onClick={check}><Icon name="refresh" /> Check again</button>
           </div>}
-    <Advanced />
+    {!remote && <Advanced />}
   </section>;
 }

@@ -239,6 +239,17 @@ async function verifyWizard() {
     await studio.getByRole('button', { name: 'Verify and save Studio key' }).click();
     await studio.getByRole('status').filter({ hasText: 'Studio settings saved' }).waitFor();
     assert.equal(await publicationKey.count(), 0);
+    await workspace.getByText('Set up continuous cloud execution', { exact: true }).click();
+    await workspace.getByLabel('SSH config alias').fill('-oProxyCommand');
+    await workspace.getByRole('alert').filter({ hasText: 'Use an alias' }).waitFor();
+    await workspace.getByLabel('SSH config alias').fill('test-hub');
+    await workspace.getByLabel('Server timezone').fill('Etc/UTC');
+    await workspace.getByText(/cloud\/connect install test-hub Etc\/UTC/).waitFor();
+    await workspace.getByText('Connect an agent to n8n', { exact: true }).click();
+    assert.equal(await workspace.getByLabel('Server URL for this workspace').inputValue(), editorUrl + '/mcp-server/http');
+    await workspace.getByText(/A hosted agent needs a reachable/).waitFor();
+    await workspace.getByLabel('Client', { exact: true }).selectOption('codex');
+    assert.ok((await workspace.getByLabel('Codex configuration').inputValue()).includes('bearer_token_env_var = "HUB_N8N_MCP_TOKEN"'));
     await workspace.getByText('Set up native n8n MCP', { exact: true }).click();
     const mcpToken = workspace.getByLabel('n8n MCP access token');
     assert.equal(await workspace.getByRole('link', { name: 'n8n Instance-level MCP settings' }).getAttribute('href'), `${editorUrl}/settings/mcp`);
@@ -302,6 +313,16 @@ async function verifyWizard() {
     await reporting.getByText('Separate reporting process', { exact: true }).click();
     await reporting.getByText('systemctl is-active automation-hub-grokbot', { exact: true }).waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'remote settings fit a 320px viewport');
+    const remoteRoute = createDeploymentRoute({ workerOrigin });
+    deploymentRoute = args => ({ ...remoteRoute(args), managedSetup: true });
+    observerLoaded = false;
+    await page.reload();
+    const cloudWizard = page.getByRole('region', { name: 'Connect cloud n8n' });
+    await cloudWizard.getByText('Cloud engine verified', { exact: true }).waitFor();
+    await cloudWizard.getByLabel('n8n API read key', { exact: true }).fill(fixtureKey);
+    await cloudWizard.getByRole('button', { name: 'Verify and save' }).click();
+    await cloudWizard.getByText('sudo systemctl restart automation-hub-remote').waitFor();
+    assert.equal(await cloudWizard.getByText(/on this Mac/).count(), 0);
     console.log('Built visualizer: connection onboarding, diagnostics, recovery, and remote estimate and reporting handoff at 320px passed.');
   } finally {
     await browser?.close();
