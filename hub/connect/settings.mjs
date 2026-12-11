@@ -60,9 +60,10 @@ export function publicationState({ values }, env, engine) {
 const mcpSetting = 'HUB_N8N_MCP_TOKEN';
 
 export function mcpConnectionState({ values }, env, engine) {
-  if (!env.HUB_N8N_API_KEY) return 'observer_required';
+  if (!env.HUB_N8N_API_KEY && !values.HUB_N8N_API_KEY) return 'observer_required';
   if (!engine?.scheduleVersion) return 'unavailable';
-  if (env.HUB_N8N_URL?.replace(/\/$/, '') !== engine.origin ||
+  const observerUrl = env.HUB_N8N_API_KEY ? env.HUB_N8N_URL : (env.HUB_N8N_URL || values.HUB_N8N_URL);
+  if (observerUrl?.replace(/\/$/, '') !== engine.origin ||
       (values.HUB_N8N_URL && values.HUB_N8N_URL.replace(/\/$/, '') !== engine.origin)) {
     return 'observer_mismatch';
   }

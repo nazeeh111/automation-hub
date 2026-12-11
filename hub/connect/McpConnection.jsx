@@ -6,7 +6,7 @@ import { useRestartStatus } from './useRestartStatus.mjs';
 
 const path = '/api/connect/mcp';
 const help = {
-  observer_required: 'Connect the n8n workflow library and restart the Hub first.',
+  observer_required: 'Verify and save the n8n library read key first.',
   observer_mismatch: 'Set up MCP in the connected n8n workspace. This form is for the managed n8n instance.',
   unavailable: 'Start the verified managed n8n engine and check again.',
   external: 'The Hub process already has an MCP token supplied by its environment.',

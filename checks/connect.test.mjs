@@ -338,6 +338,12 @@ test('native MCP setup attests the observer and uses discovery only before savin
   assert.equal(await readFile(path, 'utf8'), previous);
   assert.deepEqual(calls.splice(0), ['initialize', 'notifications/initialized', 'tools/list', 'close-session']);
   replaceEngine = false;
+  // A freshly saved observer key is reverified against the same managed engine.
+  // Publication and MCP credentials can be staged before one operator restart.
+  delete env.HUB_N8N_API_KEY;
+  delete env.HUB_N8N_URL;
+  assert.equal((await connect('status')).state, 'restart_required');
+  assert.equal((await connect('mcp')).state, 'ready');
   const receipt = await connect('mcp', { revision: (await connect('mcp')).revision, mcpToken });
   assert.deepEqual(receipt, { state: 'restart_required' });
   assert.deepEqual(calls.splice(0), ['initialize', 'notifications/initialized', 'tools/list', 'close-session']);
@@ -345,6 +351,8 @@ test('native MCP setup attests the observer and uses discovery only before savin
   assert.equal((await stat(path)).mode & 0o777, 0o600);
   assert.equal((await connect('mcp')).state, 'restart_required');
 
+  env.HUB_N8N_API_KEY = readKey;
+  env.HUB_N8N_URL = fixture.origin;
   env.HUB_N8N_MCP_TOKEN = mcpToken;
   const configured = await connect('mcp');
   assert.equal(configured.state, 'configured');

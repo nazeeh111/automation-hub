@@ -34,7 +34,7 @@ function ReadKeyField() {
 function Restart({ check, checking }) {
   return <div className="hub-connect-note" role="status">
     <h4>Settings saved. Restart the Hub to connect.</h4>
-    <p><ApplySettings /> Return to Automations to see your workflows.</p>
+    <p><ApplySettings /> You can save Studio and MCP credentials before applying all settings together.</p>
     <button className="hub-button" type="button" disabled={checking} onClick={check}>Check saved settings</button>
     <details><summary>Restart from a checkout</summary><pre><code>{'bash mac/hub stop\nbash mac/hub open'}</code></pre></details>
   </div>;
@@ -127,7 +127,7 @@ export default function ConnectN8n({ api, onConnected, onConfigured, remote = fa
     </header>
     {error && <p className="hub-connect-error" role="alert">{error}</p>}
     {checking ? <p role="status">{remote ? 'Checking cloud n8n…' : 'Checking for local n8n…'}</p>
-      : status?.state === 'restart_required' && remote ? <p role="status">Settings saved. On the server, run <code>sudo systemctl restart automation-hub-remote</code>, then reload this workspace.</p>
+      : status?.state === 'restart_required' && remote ? <p role="status">Settings saved. You can add Studio and MCP credentials before applying them together. On the server, run <code>sudo systemctl restart automation-hub-remote</code>, then reload this workspace.</p>
         : status?.state === 'restart_required' ? <Restart check={restart.refresh} checking={restart.loading} />
         : status?.state === 'configured' ? <p className="hub-connect-note">n8n settings are already configured. See Advanced setup to review or change them.</p>
           : editor ? <>
