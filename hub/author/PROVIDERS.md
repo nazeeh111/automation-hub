@@ -45,6 +45,8 @@ Run `node hub/author-client.mjs PROVIDER COMMAND [ID]`. Mutation commands read o
 | Command | API | Body or result |
 | --- | --- | --- |
 | `list` | `GET /api/author?view=library` | The provider’s requests. API supports `limit`, `q` and `cursor`. |
+| `catalog` | `GET /api/author?view=catalog` | Supported node types and their latest installed versions from the pinned local image. |
+| `describe NODE_TYPE [PART]` | `GET /api/author?view=catalog&type=NODE_TYPE&part=PART` | Official TypeScript definition and available parts. Omit `part` for the index. |
 | `grants` | `GET /api/author?view=grants` | `{ provider, workflowIds }` |
 | `workflow NATIVE_ID` | `GET /api/author/workflows/:nativeId` | Granted workflow’s version, active state and projected topology. Only known node types and allowed parameter choices appear. |
 | `create` | `POST /api/author` | `{ id, request, criteria: string[], workflowId?, nativeVersionId? }`. For a granted workflow supply its freshly inspected version. |
@@ -55,6 +57,8 @@ Run `node hub/author-client.mjs PROVIDER COMMAND [ID]`. Mutation commands read o
 | `repair REQUEST_ID` | `POST /api/author/:id/repair` | `{ id, revision, request, criteria }` with a new request UUID and the parent’s publication revision. Pins the published workflow’s current native definition. Submit and test the repair as a separate draft. |
 
 The challenge is a fresh 64-character lowercase hex nonce sent to `GET /api/identity?role=provider:<id>&challenge=<nonce>`. The returned `proof` is the lowercase hex HMAC-SHA256 of `hub-v1:<origin>:<nonce>` with the provider token string as the key. The client compares it before sending any secret. The HTTP server listens on `127.0.0.1`.
+
+For example, run `node hub/author-client.mjs codex describe n8n-nodes-base.set` and then append `mode_manual.ts` to inspect assignment parameters. The catalog uses the same local Docker image as Studio and requires only an enrolled author credential. The returned definitions describe n8n parameters. The Studio fixture and expression limits below also apply.
 
 A `candidate` has `summary`, `workflow` and `fixturePlan`. Use a native graph `{ name, nodes, connections, settings? }` with `settings.timezone` as the optional setting for a new workflow; a revision preserves the source timezone. Use supported n8n versions and node schemas from the pinned engine, with node fields `id`, `name`, `type`, `typeVersion`, `position`, and `parameters`. Studio accepts standard supported triggers, native transformation and branching nodes, HTTP requests, bounded Wait, and the [listed simulated integrations](../studio/CONTRACT.md). Provider expressions can read properties of the current `$json` item. Use no credential values, code, pin data or agent commands. The fixture plan contains `cases` and `checks` under the [Studio fixture contract](../studio/CONTRACT.md). A provider can supply its own test plan. Independently review what the assertions cover before approving the revision.
 

@@ -65,3 +65,11 @@ A separate run used the live Codex model and a disposable n8n publisher. The ori
 | Unattended remote host | Supply the always-on host, trusted TLS name/certificate and its n8n runtime credential. With the Mac disconnected, let an approved native schedule fire there; confirm the native execution, retained worker receipt and reporter acknowledgement before reconnecting. |
 | Production Grokbot | Supply a receiver implementing the acknowledgement contract, its dedicated bearer and the names/links approved for that audience. Confirm the receiver retained the delivery key once across disconnect and replay. |
 | Real account browser actions | Install an origin/account-specific worker definition and approved file or destination, then complete login/MFA in its dedicated window. Verify a site-issued receipt before treating a write as complete. The included loopback submission already exercises this contract without an employer account. |
+
+
+## Portable workspace release checks
+
+- Run `node checks/engine-switchback.mjs` with the pinned n8n image cached. A synthetic webhook writes once at each owner. Two offline snapshots carry an encrypted destination credential and native execution history out and back. One reply is dropped and reconciled using the destination's receipt.
+- Run `node checks/engine-live.mjs --cloud` with the images from the [cloud profile](../cloud/README.md) cached. The Linux test checks the external task runners, selected HTTPS routes, native execution evidence, restart and recreation.
+- Run `HUB_CHECK_N8N_UPGRADE=1 node --test checks/backup-n8n.test.mjs` with both documented image versions available. This exercises upgrade and rollback from fresh volumes.
+- Run `node checks/mac-smoke.mjs` after the native build to test workflow navigation, rendered output, editor handoff and service reconnection in WKWebView. Run `node checks/mac-installed.mjs` with the installed window open to compare the served assets and check lifecycle behavior.

@@ -78,3 +78,16 @@ Add `--clients` to verify the bootstrap and both installed CLIs with disposable 
 The [maintenance CLI](../maintenance/backup.mjs) requires a stopped SQLite container with auto-restart disabled for `backup-n8n`. For the managed engine, stop it and temporarily run `docker update --restart=no automation-hub-engine-local-n8n-1`; restore `--restart=unless-stopped` before bringing Compose back up, even if the backup fails. `restore-n8n` verifies a snapshot in fresh isolated storage. It does not replace the live volume. Treat snapshots as secret material.
 
 References: [Docker install](https://docs.n8n.io/hosting/installation/docker/), [n8n API authentication and scopes](https://docs.n8n.io/api/authentication/), [n8n instance-level MCP](https://docs.n8n.io/connect/connect-to-n8n-mcp-server/).
+
+## Execution capacity and history
+
+The managed Compose engine accepts the following settings in its Compose environment. Recreate the service with the same project name and volume after changing them. Allow in-flight executions to finish first.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `HUB_ENGINE_CONCURRENCY` | `-1` | n8n's regular-mode production execution limit. A positive integer queues excess webhook and trigger runs. Manual, CLI and sub-workflow executions have separate behavior. |
+| `HUB_ENGINE_PRUNE` | `true` | Periodically prune finished execution history. |
+| `HUB_ENGINE_HISTORY_HOURS` | `336` | Age threshold for pruning in hours. |
+| `HUB_ENGINE_HISTORY_COUNT` | `10000` | Count threshold for pruning. Zero disables the count limit. |
+
+Inspect the resolved deployment before applying it with `docker compose -f engine/compose.yaml config`. Keep the result private if you supply local overrides. Inspect live execution history in the n8n Executions view. The Hub worker limits govern worker steps independently. [n8n concurrency](https://docs.n8n.io/hosting/scaling/concurrency-control/) · [Execution settings](https://docs.n8n.io/hosting/configuration/environment-variables/executions/)

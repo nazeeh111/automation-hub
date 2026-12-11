@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Status,Timestamp} from './AutomationParts.jsx';
+import {safeLink,Status,Timestamp} from './AutomationParts.jsx';
 import Icon from './Icon.jsx';
 import {automationLink} from './routes.mjs';
 
@@ -42,6 +42,7 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
   },[view,mobileSearchFocus]);
   const instanceId=inventory.data?.connection.instanceId ?? 'unconfigured';
   const connection=inventory.data?.connection.state;
+  const editor=!sample && safeLink(inventory.data?.connection.baseUrl);
   const offline=!sample && Boolean(inventory.error || inventory.data?.observationState==='offline' || connection==='unavailable');
   const favorites=new Set(preferences.favorites.filter(row=>row.instanceId===instanceId).map(row=>row.id));
   const tags=[...new Set(workflows.flatMap(row=>row.tags ?? []))].sort();
@@ -77,9 +78,9 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
       </button>
       {!folded && <ul>{rows.map(row=><li key={row.id} className="viz-index-row">
         <a data-index-item="" className="hub-index-item" aria-current={current===row.id?'page':undefined}
-          aria-label={row.name} href={automationLink(null,{workflow:row.id,instance:instanceId})} title={row.name}>
+          aria-label={row.name} aria-describedby={`workflow-status-${row.id}`} href={automationLink(null,{workflow:row.id,instance:instanceId})} title={row.name}>
           <Icon name="workflow"/><span className="hub-index-item-label"><strong>{row.name}</strong>
-            <small><Status value={row.latestExecution?.status ?? row.state}/>{row.latestExecution &&
+            <small id={`workflow-status-${row.id}`}><Status value={row.latestExecution?.status ?? row.state}/>{row.latestExecution &&
               <> · {row.latestExecutionState!=='observed' && 'Last known · '}<Timestamp compact value={row.latestExecution.stoppedAt || row.latestExecution.startedAt}/></>}</small>
           </span></a>
         <button className="viz-star" aria-label={`${favorites.has(row.id)?'Unfavorite':'Favorite'} ${row.name}`}
@@ -99,6 +100,7 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
       <a aria-label="Run monitor" title="Run monitor" href={automationLink('runs')}><Icon name="clock"/></a>
       {!sample && <><a aria-label="New automation" title="Add automation" href={automationLink('authoring',{new:'1'})}><Icon name="plus"/></a>
         <a aria-label="Needs you" title="Needs you" href={automationLink('attention')}><Icon name="inbox"/></a></>}
+      {editor && <a href={editor} target="_blank" rel="noreferrer" aria-label="Open n8n editor" title="Open n8n editor"><Icon name="external"/></a>}
       <a aria-label="Connection settings" title="Connection settings" href={automationLink('setup',{source:'live'})}><Icon name="settings"/></a>
     </nav>
     <div className="hub-index-filter">
@@ -129,6 +131,7 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
     <footer className="hub-index-footer">
       {sample && <a href={automationLink(null,{source:'live'})}><Icon name="back"/><span>Back to live</span></a>}
       {!sample && <div className="hub-index-utilities"><a href={automationLink('authoring')}>Studio</a><a href={automationLink('workers')}>Worker runs</a></div>}
+      {editor && <a href={editor} target="_blank" rel="noreferrer"><Icon name="external"/><span>Open n8n editor</span></a>}
       <a href={automationLink('setup',{source:'live'})} title="Connection settings"><Icon name="settings"/><span>Connection settings</span></a>
       <small>{sample?'Recorded workspace':offline ? <>n8n unavailable{inventory.data?.observedAt && <> · Last observed <Timestamp compact value={inventory.data.observedAt}/></>}</> :
         connection==='ready'?'Connected to n8n':connection==='connecting'?'Connecting to n8n':'Local workspace'}</small>

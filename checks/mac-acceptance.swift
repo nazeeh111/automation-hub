@@ -72,8 +72,21 @@ final class NativeAcceptance {
         var previous = try await visibleWorkspace(replacing: initial)
         guard previous.window === window else { throw Failure("Reconnect replaced the native window") }
 
-        for _ in 0..<2 {
-            try invoke("Restart Background Service…")
+        for attempt in 0..<2 {
+            if attempt == 0 {
+                // Exercise the trusted user-navigation path used by a pending settings save.
+                _ = try await previous.evaluateJavaScript("""
+                    const link = document.createElement('a');
+                    link.id = 'fixture-apply-settings';
+                    link.href = '/native/restart-service';
+                    link.textContent = 'Apply saved settings…';
+                    link.style = 'position:fixed;top:1rem;left:1rem;z-index:99999;background:white';
+                    document.body.append(link);
+                    """)
+                try await click(previous, window: window, element: "document.querySelector('#fixture-apply-settings')")
+            } else {
+                try invoke("Restart Background Service…")
+            }
             let sheet = try await wait("restart confirmation sheet") { window.attachedSheet }
             window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
             let restored = try await visibleWorkspace(replacing: previous)

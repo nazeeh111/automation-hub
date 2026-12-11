@@ -20,7 +20,7 @@ After installation, **Automation Hub Next** in `~/Applications` also opens it. T
 
 Closing the window or quitting the app leaves `local.automationhub.next.service` running in the current graphical login session. The LaunchAgent starts at login and runs `hub/service.mjs` independently. No administrator access is required. The older `Automation Hub.app` is a separate installation.
 
-Before an upgrade, [back up the stopped service](../maintenance/README.md#automation-hub-next). Reinstall with the same state directory, service port, and editor port if you configured those settings. The installer checks service identity and health and can roll back the staged bundle and LaunchAgent; the separate backup is the recovery source for state.
+Before an upgrade, [back up the stopped service](../maintenance/README.md#automation-hub-next). Reinstallation reuses the managed state directory, service port and editor port. Set their environment overrides when you intend to change them. The installer checks service identity and health and can roll back the staged bundle and LaunchAgent; the separate backup is the recovery source for state.
 
 ## Local settings
 

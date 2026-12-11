@@ -54,7 +54,7 @@ export function createConnectRoute({ project = managedProject, env = process.env
       if (otherKeys.includes(token) || await isReservedCredential?.(token)) {
         throw problem(422, 'connect_mcp_separate_key', 'Use the native MCP access token from n8n Instance-level MCP settings.');
       }
-      await checkReadKey(engine.origin, env.HUB_N8N_API_KEY);
+      await checkReadKey(engine.origin, env.HUB_N8N_API_KEY || settings.values.HUB_N8N_API_KEY);
       await checkCurrent();
       try {
         await withMCP({ baseUrl: engine.origin, mcpToken: token }, mcpTools);

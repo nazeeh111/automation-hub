@@ -31,6 +31,9 @@ const candidate = {
 const exec = promisify(execFile);
 const graphCheck = process.env.HUB_CHECK_PROVIDER_NATIVE === '1';
 const fakeStudio = {
+  providerCatalog: (type, part) => type
+    ? { type, part: part ?? 'index.ts', parts: ['index.ts', 'mode_manual.ts'], definition: 'Fixture definition' }
+    : { engineVersion: 'fixture', nodes: [{ type: workflow.nodes[1].type, version: 3.5 }] },
   studioCapabilities: () => ({ configured: true, nodeTypes: workflow.nodes.map(node => node.type) }),
   validateProviderDraft: ({ candidate }) => ({
     summary: candidate.summary, workflow: structuredClone(candidate.workflow), cases: candidate.fixturePlan.cases,
@@ -45,6 +48,7 @@ const fakeStudio = {
 const nativeFixtureName = 'Fixture heartbeat edited';
 const studio = graphCheck ? {
   ...fakeStudio,
+  providerCatalog: nativeStudio.providerCatalog,
   validateProviderDraft: args => (args.candidate.workflow.name === nativeFixtureName
     ? nativeStudio.validateProviderDraft(args) : fakeStudio.validateProviderDraft(args)),
   testStudioDraft: draft => (draft.workflow.name === nativeFixtureName
@@ -155,6 +159,24 @@ test('Grokbot and Codex CLI author, inspect, edit, test and maintain under isola
     });
     child.stdin.end(body && JSON.stringify(body));
   });
+
+  // An enrolled author with no valid workflow grants can read public schema metadata.
+  const nodeType = workflow.nodes[1].type;
+  const catalog = await cli(other, ['catalog']);
+  assert.ok(catalog.nodes.some(node => node.type === nodeType && node.version >= 3.4));
+  assert.ok(!catalog.nodes.some(node => node.type === 'n8n-nodes-base.code'));
+  const description = await cli(other, ['describe', nodeType]);
+  assert.equal(description.part, 'index.ts');
+  assert.ok(description.parts.includes('mode_manual.ts'));
+  const manual = await cli(other, ['describe', nodeType, 'mode_manual.ts']);
+  assert.equal(manual.part, 'mode_manual.ts');
+  assert.ok(manual.definition.length > 0);
+  if (graphCheck) {
+    assert.match(manual.definition, /assignments/);
+    assert.equal((await cli(other, ['describe', nodeType, '../package.json'], undefined, 1)).status, 404);
+    assert.equal((await cli(other, ['describe', 'n8n-nodes-base.code'], undefined, 1)).status, 400);
+  }
+  assert.equal((await request(reporter, '/api/author?view=catalog')).status, 403);
 
   const accessRoute = '/api/author/provider-grants';
   const selection = { workflowId: original.id, instanceId, versionId: original.versionId };

@@ -200,7 +200,7 @@ const proofCommand = `
   rm -f ${proof}/workflows.json ${proof}/credentials.json
 `;
 
-export async function restoreN8n(snapshot) {
+export async function restoreN8n(snapshot, { portable = false } = {}) {
   snapshot = await privateDirectory(snapshot);
   const manifest = JSON.parse(await readFile(join(snapshot, 'manifest.json'), 'utf8'));
   if (manifest.kind !== 'n8n' || manifest.version !== 1 || !Array.isArray(manifest.mounts) ||
@@ -211,7 +211,13 @@ export async function restoreN8n(snapshot) {
   const data = await privateDirectory(join(snapshot, 'archives'));
   sameInventory(manifest.files, await inventory(data));
   requireLocalDocker();
-  docker(['image', 'inspect', '--format', '{{.Id}}', manifest.image]);
+  // A manifest-list digest pins the release across CPU architectures. A tag alone can move.
+  const reference = portable ? manifest.imageTagAtCapture : manifest.image;
+  if (portable && !/^docker\.n8n\.io\/n8nio\/n8n:[0-9]+\.[0-9]+\.[0-9]+@sha256:[a-f0-9]{64}$/u.test(reference)) {
+    throw new BackupError('Portable recovery requires a snapshot captured from the digest-pinned official n8n image.');
+  }
+  const image = docker(['image', 'inspect', '--format', '{{.Id}}', reference]);
+  if (!/^sha256:[0-9a-f]{64}$/u.test(image)) throw new BackupError('The pinned recovery image is unavailable.');
   const name = `hub-n8n-restore-${randomUUID()}`;
   const scratch = await mkdtemp(join(dirname(snapshot), '.n8n-restore-'));
   const volumes = [];
@@ -222,16 +228,17 @@ export async function restoreN8n(snapshot) {
     const mounts = [];
     for (const [index, mount] of manifest.mounts.entries()) {
       // Anonymous fresh local volumes cannot accidentally reuse a live volume.
-      const volume = docker(['volume', 'create']);
+      const labels = mount.target === n8nHome ? ['--label', 'io.automationhub.restored=n8n-home'] : [];
+      const volume = docker(['volume', 'create', ...labels]);
       volumes.push(volume);
       readArchive(join(data, `mount-${index}.tar`), ['run', '--rm', '-i', ...safeRun, '--user=0',
         '--entrypoint=/bin/sh', '--mount', mountSpec('volume', volume, '/restored-data', ',volume-nocopy'),
-        manifest.image, '-ec', 'tar -C /restored-data -xpf -']);
+        image, '-ec', 'tar -C /restored-data -xpf -']);
       mounts.push('--mount', mountSpec('volume', volume, mount.target, ',volume-nocopy' + (mount.writable ? '' : ',readonly')));
     }
     container = docker(['create', ...safeRun, '--name', name, '--user=node', '--env-file', envFile,
       '--tmpfs', `${proof}:rw,nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000`,
-      '--entrypoint=/bin/sh', ...mounts, manifest.image, '-c', 'exec sleep infinity']);
+      '--entrypoint=/bin/sh', ...mounts, image, '-c', 'exec sleep infinity']);
     if (manifest.homeInLayer) readArchive(join(data, 'home.tar'), ['cp', '-a', '-', `${container}:/home/node`]);
     docker(['start', container]);
     const counts = JSON.parse(docker(['exec', container, '/bin/sh', '-ec', proofCommand]));

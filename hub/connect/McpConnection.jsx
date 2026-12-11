@@ -1,3 +1,4 @@
+import ApplySettings from './ApplySettings.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import Icon from '../ui/Icon.jsx';
 import { Failure, Loading, useResource } from '../ui/AutomationParts.jsx';
@@ -5,13 +6,13 @@ import { useRestartStatus } from './useRestartStatus.mjs';
 
 const path = '/api/connect/mcp';
 const help = {
-  observer_required: 'Connect the n8n workflow library and restart the Hub first.',
-  observer_mismatch: 'Set up MCP in the connected n8n workspace. This form is for the managed local instance.',
+  observer_required: 'Verify and save the n8n library read key first.',
+  observer_mismatch: 'Set up MCP in the connected n8n workspace. This form is for the managed n8n instance.',
   unavailable: 'Start the verified managed n8n engine and check again.',
   external: 'The Hub process already has an MCP token supplied by its environment.',
 };
 
-export default function McpConnection({ api, onConfigured }) {
+export default function McpConnection({ api, onConfigured, remote = false }) {
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState(null);
   const [replace, setReplace] = useState(false);
@@ -60,7 +61,7 @@ export default function McpConnection({ api, onConfigured }) {
       {error && <Failure error="The Hub couldn’t check native MCP setup." retry={refresh} />}
       {loading && <Loading>Checking the managed MCP connection…</Loading>}
       {status?.state === 'restart_required' && <div className="hub-connect-note" role="status">
-        <p>MCP token saved. In the Automation Hub Next menu choose <strong>Restart Background Service</strong>.</p>
+        <p>MCP token saved. <ApplySettings remote={remote} /></p>
         <button type="button" className="hub-button" onClick={restart.refresh} disabled={restart.loading}>Check saved MCP settings</button>
       </div>}
       {status?.state === 'configured' && !replace && <>

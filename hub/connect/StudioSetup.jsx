@@ -4,7 +4,7 @@ import PublicationKey from './PublicationKey.jsx';
 import Icon from '../ui/Icon.jsx';
 import { automationLink } from '../ui/routes.mjs';
 
-function AuthoringChecks({ api }) {
+function AuthoringChecks({ api, remote }) {
   const { data, loading, error, refresh } = useResource(api, '/api/author?view=capabilities');
   const result = !loading && !error ? data?.capabilities : null;
   return <>
@@ -15,9 +15,9 @@ function AuthoringChecks({ api }) {
         <dt>Build and test</dt>
         <dd>{(result.studioReady ?? result.configured) ? <>
           <Status value="online">Isolated runtime verified</Status> The n8n catalog check passed. This check does not sign in to Codex or run an automation request.
-          {result.localDraftReady && <> New requests without a workflow target can build and test locally.</>}
+          {result.localDraftReady && <> New requests without a workflow target can build and test {remote ? 'on this server with an available authoring client' : 'locally'}.</>}
         </> : <>
-          <Status value="unavailable">Unavailable</Status> Check local Docker and the pinned image in <code>engine/compose.yaml</code>, then check again.
+          <Status value="unavailable">Unavailable</Status> Check Docker on the Hub host and the pinned image in <code>engine/compose.yaml</code>, then check again.
         </>}</dd>
       </div>
       <div>
@@ -46,23 +46,23 @@ function AuthoringChecks({ api }) {
   </>;
 }
 
-export default function StudioSetup({ api }) {
+export default function StudioSetup({ api, remote = false }) {
   const [checking, setChecking] = useState(false);
   return <section className="hub-connect" aria-label="Studio and publication">
     <div className="hub-connect-heading">
       <span className="hub-connect-mark"><Icon name="document" /></span>
       <div><h2>Studio and publication</h2><p>Build and test with isolated fixtures, then review a specific revision for publishing.</p></div>
     </div>
-    {checking ? <AuthoringChecks api={api} /> : <button type="button" className="hub-button" onClick={() => setChecking(true)}>
+    {checking ? <AuthoringChecks api={api} remote={remote} /> : <button type="button" className="hub-button" onClick={() => setChecking(true)}>
       Check authoring setup
     </button>}
     <details className="hub-connect-details">
       <summary>Set up Build and test</summary>
-      <p>Start local Docker and make the exact image pinned in <code>engine/compose.yaml</code> available locally. Install Codex CLI and run <code>codex login</code> under the account running the Hub. Choose ChatGPT sign-in. This path needs no OpenAI API key. If the Hub cannot find <code>codex</code>, set <code>HUB_AUTHOR_CODEX_BIN</code> to its absolute path in private <code>service.env</code> and restart the Hub.</p>
+      {remote ? <p>Studio runs its fixture tests on this server. To generate drafts with the built-in Codex action, install Codex CLI and sign in as the Hub service account on the server. A Mac sign-in stays on the Mac. A compatible agent can also author directly through n8n MCP.</p> : <p>Start local Docker and make the exact image pinned in <code>engine/compose.yaml</code> available locally. Install Codex CLI and run <code>codex login</code> under the account running the Hub. Choose ChatGPT sign-in. This path needs no OpenAI API key. If the Hub cannot find <code>codex</code>, set <code>HUB_AUTHOR_CODEX_BIN</code> to its absolute path in private <code>service.env</code> and restart the Hub.</p>}
       <p>In Studio, create an automation request with acceptance criteria and choose <strong>Build and test</strong>. Review the native graph, fixture results, and any untested criteria before considering publication. See <code>hub/studio/README.md</code>.</p>
       <p>New requests without an existing workflow target can build and test before the publication connection is set up. To publish a local draft later, select <strong>Bind and retest for publication</strong> in its request detail and review the new revision.</p>
       <a className="hub-button" href={automationLink('authoring')}>Open Studio <Icon name="arrow" /></a>
     </details>
-    <PublicationKey api={api} />
+    <PublicationKey api={api} remote={remote} />
   </section>;
 }

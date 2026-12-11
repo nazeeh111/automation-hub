@@ -481,6 +481,8 @@ export default function Workflows({ api, resource, workflowId, workflowName, exe
   const current = data;
   const connection = current?.connection;
   const ready = connection?.state === 'ready';
+  const deployment = useResource(api, !sample && !workflowId ? '/api/deployment' : null);
+  const local = deployment.data?.deployment === 'local';
 
   return <section className="hub-auto-section" aria-label="n8n workflows">
     {workflowId ? <WorkflowDetail key={`${connection?.instanceId ?? ''}:${workflowId}`} id={workflowId} executionId={executionId} api={api}
@@ -493,12 +495,12 @@ export default function Workflows({ api, resource, workflowId, workflowName, exe
         <header className="hub-desk-heading">
           <h1>{ready ? 'No workflows visible' : 'Create an automation'}</h1>
           <p>{ready ? 'Start a draft or check the read permissions for this workspace.'
-            : 'Build and test a new draft locally with Codex before connecting an n8n workspace.'}</p>
+            : local ? 'Build and test a new draft locally with Codex before connecting an n8n workspace.' : 'Connect n8n to see workflows and executions from this workspace.'}</p>
           {connection.state==='unavailable' && <p>n8n is unavailable.{current.observedAt &&
             <> Last observed <Timestamp value={current.observedAt}/>.</>}</p>}
           <div className="hub-actions">
             <a className="hub-button hub-button-primary" href={automationLink('authoring',{new:'1'})}>
-              <Icon name="plus"/> Create with Codex
+              <Icon name="plus"/> {local ? 'Create with Codex' : 'Open Studio'}
             </a>
             <a className="hub-button" href={automationLink('setup',{source:'live'})}>{ready ? 'Connection settings' : 'Connect n8n'}</a>
             <a className="hub-button hub-button-plain" href={automationLink(null,{source:'sample'})}>Explore sample run <Icon name="arrow"/></a>
@@ -507,7 +509,7 @@ export default function Workflows({ api, resource, workflowId, workflowName, exe
         <section aria-labelledby="creation-setup">
           <h2 id="creation-setup">Accounts and keys</h2>
           <dl className="hub-facts">
-            <div><dt>Draft with Codex</dt><dd>Run <code>codex login</code> in Terminal and sign in with ChatGPT. Studio uses that sign-in for local drafts. No OpenAI or n8n API key is needed for this path.</dd></div>
+            {local ? <div><dt>Draft with Codex</dt><dd>Run <code>codex login</code> in Terminal and sign in with ChatGPT. Studio uses that sign-in for local drafts. No OpenAI or n8n API key is needed for this path.</dd></div> : <div><dt>Draft with an agent</dt><dd>Connect a compatible MCP client to n8n. Studio’s built-in Codex action needs its own CLI installation and sign-in on the Hub host.</dd></div>}
             <div><dt>Read or publish in n8n</dt><dd>Create an n8n read key to load workflows and runs. Use a separate n8n publication key when you’re ready to publish.</dd></div>
             <div><dt>Credentials used by a workflow</dt><dd>Add a service credential in n8n only when the workflow calls that service, such as OpenAI.</dd></div>
           </dl>

@@ -18,7 +18,9 @@ async function runDocker(args, env) {
 export async function attestEngine(project, env, docker = runDocker) {
   const shell = Object.fromEntries(['PATH', 'HOME', 'DOCKER_CONFIG'].filter(name => env[name]).map(name => [name, env[name]]));
   const container = `${project}-n8n-1`;
-  const volumeName = `${project}_data`;
+  const restoredVolume = env.HUB_RECOVERED_VOLUME;
+  if (restoredVolume !== undefined && !/^[0-9a-f]{64}$/.test(restoredVolume)) return null;
+  const volumeName = restoredVolume ?? `${project}_data`;
   try {
     const context = env.DOCKER_CONTEXT;
     const socket = (!context && env.DOCKER_HOST) || await docker([
@@ -49,10 +51,12 @@ export async function attestEngine(project, env, docker = runDocker) {
     if (inspection.Mounts.length !== 1 || mount.Type !== 'volume' || mount.Name !== volumeName ||
         mount.Destination !== '/home/node/.n8n' || !mount.RW) return null;
     const volume = await inspect('volume', volumeName);
-    if (volume.Name !== volumeName || volume.Driver !== 'local' || volume.Scope !== 'local' ||
+    const bound = restoredVolume ? volume.Labels?.['io.automationhub.restored'] === 'n8n-home' :
+      volume.Labels?.['com.docker.compose.project'] === project &&
+      volume.Labels?.['com.docker.compose.volume'] === 'data';
+    if (!bound || volume.Name !== volumeName || volume.Driver !== 'local' || volume.Scope !== 'local' ||
         !volume.CreatedAt || !volume.Mountpoint || mount.Source !== volume.Mountpoint ||
-        volume.Labels?.['com.docker.compose.project'] !== project ||
-        volume.Labels?.['com.docker.compose.volume'] !== 'data' || Object.keys(volume.Options ?? {}).length) return null;
+        Object.keys(volume.Options ?? {}).length) return null;
     const release = scheduleReleases.find(candidate => inspection.Config.Image === releaseImage(candidate));
     let scheduleVersion;
     if (release && inspection.Image) {

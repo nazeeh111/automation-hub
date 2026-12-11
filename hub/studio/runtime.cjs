@@ -238,6 +238,23 @@ async function execute({ workflow, fixtureCase, boundaries, maxFixtureRequests, 
 async function main({ operation, selected, code, workflow, fixtureCase, boundaries, maxFixtureRequests, httpQueries }) {
   if (operation === 'run') return execute({ workflow, fixtureCase, boundaries, maxFixtureRequests, httpQueries });
   const nodes = inventory();
+  if (operation === 'providerCatalog') {
+    const entries = {};
+    for (const type of selected) {
+      const entry = nodes[type];
+      if (!entry) continue;
+      const { value: version, token } = entry.versions.at(-1);
+      const splitDir = path.join(entry.dir, 'v' + token);
+      const split = fs.existsSync(path.join(splitDir, 'index.ts'));
+      const parts = split
+        ? fs.readdirSync(splitDir, { recursive: true }).filter(file => file.endsWith('.ts')).sort()
+        : ['index.ts'];
+      const definitions = Object.fromEntries(parts.map(part => [part, fs.readFileSync(
+        split ? path.join(splitDir, part) : path.join(entry.dir, 'v' + token + '.ts'), 'utf8')]));
+      entries[type] = { version, definitions };
+    }
+    return { engineVersion: fromN8n(root + '/package.json').version, entries };
+  }
   if (operation === 'catalog') {
     return {
       engineVersion: fromN8n(`${root}/package.json`).version,

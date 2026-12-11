@@ -81,10 +81,13 @@ export async function startRemoteWorkerHost({
   }
   const server = createServer({ cert, key, minVersion: 'TLSv1.2', headersTimeout: 10_000, requestTimeout: 20_000 });
   const author = authoring ? await import('../author/service.mjs') : undefined;
+  const managedSetup = authoring && process.env.HUB_REMOTE_MANAGED_SETUP === '1';
+  const connect = managedSetup ? await import('../connect/service.mjs') : undefined;
   const hub = await startHub({ directory, port: hubPort, providerTokenDirectory: null, modules: {
-    n8n, author,
+    n8n, author, connect,
     deployment: { deploymentRoute: createDeploymentRoute({
       workerOrigin: () => server.listening ? new URL(`https://${hostname}:${server.address().port}`).origin : null,
+      managedSetup,
       amount: process.env.HUB_REMOTE_MONTHLY_ESTIMATE,
       currency: process.env.HUB_REMOTE_ESTIMATE_CURRENCY,
     }) },

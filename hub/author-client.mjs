@@ -6,6 +6,7 @@ import { conventionalAuthorDirectory } from './author/enrollment.mjs';
 import { providerIdPattern, providerRolePrefix } from './author/providers.mjs';
 
 const usage = `Usage: node hub/author-client.mjs <provider> <command> [id]
+  catalog | describe <node-type> [definition-part]
   list | grants | workflow <native-id> | inspect <request-id>
   create | draft <request-id> | test <request-id> | monitor <request-id> | repair <request-id>
 Mutation commands read one JSON object from stdin.
@@ -14,6 +15,8 @@ HUB_AUTHOR_TOKEN_FILE overrides the default private credential file in
 Set HUB_AUTHOR_ORIGIN to the loopback Hub origin or use HUB_DATA_DIR for endpoint discovery.`;
 
 const commands = {
+  catalog: { path: '?view=catalog' },
+  describe: { path: '?view=catalog' },
   list: { path: '?view=library' },
   grants: { path: '?view=grants' },
   workflow: { path: '/workflows/', id: true },
@@ -44,8 +47,14 @@ async function readInput() {
 async function main([id, command, target, ...extra]) {
   if (id === '--help' || !id) return console.log(usage);
   const operation = Object.hasOwn(commands, command) && commands[command];
-  if (!providerIdPattern.test(id) || !operation || extra.length ||
-      (operation.id ? !/^[A-Za-z0-9_-]{1,36}$/.test(target ?? '') : target !== undefined)) throw new Error(usage);
+  if (!providerIdPattern.test(id) || !operation) throw new Error(usage);
+  const describe = command === 'describe';
+  if (describe) {
+    if (!/^n8n-nodes-base\.[a-zA-Z0-9]+$/.test(target ?? '') || extra.length > 1) throw new Error(usage);
+  } else {
+    const validTarget = operation.id ? /^[A-Za-z0-9_-]{1,36}$/.test(target ?? '') : target === undefined;
+    if (!validTarget || extra.length) throw new Error(usage);
+  }
   const tokenPath = resolve(process.env.HUB_AUTHOR_TOKEN_FILE ||
     join(conventionalAuthorDirectory(), id + '.token'));
   const token = (await privateRead(dirname(tokenPath), basename(tokenPath), 128)).trim();
@@ -64,7 +73,8 @@ async function main([id, command, target, ...extra]) {
       !timingSafeEqual(expected, Buffer.from(identity.proof, 'hex'))) {
     throw new Error('Local service identity did not match the enrolled provider.');
   }
-  const path = '/api/author' + operation.path + (target ?? '') + (operation.action ? '/' + operation.action : '');
+  const detail = describe ? '&' + new URLSearchParams({ type: target, ...(extra.length ? { part: extra[0] } : {}) }) : target ?? '';
+  const path = '/api/author' + operation.path + detail + (operation.action ? '/' + operation.action : '');
   const response = await fetch(origin + path, {
     method: operation.write ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(900_000),
     headers: { Authorization: `Bearer ${token}`, ...(body && { 'Content-Type': 'application/json' }) }, body,

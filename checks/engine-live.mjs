@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -75,18 +75,29 @@ async function main() {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const instanceTimezone = 'America/Chicago';
-  const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', join(engine, 'compose.yaml'), ...args], {
-    ...options, env: { ...process.env, HUB_ENGINE_PORT: String(port), HUB_ENGINE_TIMEZONE: instanceTimezone },
+  const cloud = process.argv.includes('--cloud');
+  const cloudProfile = cloud ? ['-f', join(engine, '../cloud/compose.yaml')] : [];
+  const directory = await mkdtemp(join(tmpdir(), 'hub-engine-observer-'));
+  let gatewayPort, publicMcp = '0';
+  if (cloud) {
+    gatewayPort = await freePort();
+    const override = join(directory, 'loopback.yaml');
+    await writeFile(override, `services:\n  gateway:\n    ports: !override ["127.0.0.1:${gatewayPort}:443"]\n`);
+    cloudProfile.push('-f', join(engine, '../cloud/ingress.yaml'), '-f', override);
+  }
+  const runnerSecret = randomBytes(32).toString('hex');
+  const compose = (...args) => execFileSync('docker', ['compose', '-p', project, '-f', join(engine, 'compose.yaml'), ...cloudProfile, ...args], {
+    ...options, env: { ...process.env, HUB_ENGINE_PORT: String(port), HUB_ENGINE_TIMEZONE: instanceTimezone, HUB_RUNNER_SECRET: runnerSecret,
+      HUB_PUBLIC_HOST: 'localhost', HUB_PUBLIC_MCP: publicMcp },
   });
   const endpoint = docker('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}');
   assert.ok(endpoint.startsWith('unix://') && (!process.env.DOCKER_HOST || process.env.DOCKER_HOST.startsWith('unix://')),
     'Run the live check only against a local Docker Unix socket.');
   docker('info', '--format', '{{.ServerVersion}}');
-  docker('image', 'inspect', '--format', '{{.Id}}', compose('config', '--images').trim());
+  for (const image of compose('config', '--images').trim().split('\n')) docker('image', 'inspect', '--format', '{{.Id}}', image);
   assert.ok(!docker('volume', 'ls', '--format', '{{.Name}}').split('\n').includes(volume));
   assert.ok(!docker('container', 'ls', '-a', '--format', '{{.Names}}').split('\n').includes(container));
   const start = () => compose('up', '-d', '--wait', '--wait-timeout', '80', '--pull', 'never');
-  const directory = await mkdtemp(join(tmpdir(), 'hub-engine-observer-'));
   let hub;
   try {
     start();
@@ -138,14 +149,52 @@ async function main() {
     const workflow = (name, node, settings = {}) => ({ name, nodes: [trigger, node],
       connections: { Schedule: { main: [[{ node: node.name, type: 'main', index: 0 }]] } },
       settings });
-    const executed = await api(seed, '/workflows', {
-      method: 'POST', body: workflow('Executed fixture', { ...data, name: 'Executed output' }),
-    });
+    const firstWorkflow = workflow('Executed fixture', { ...data, name: 'Executed output' });
+    if (cloud) {
+      const js = { id: 'js', name: 'JavaScript', type: 'n8n-nodes-base.code', typeVersion: 2, position: [200, 0],
+        parameters: { language: 'javaScript', jsCode: 'return [{json:{count:21}}];' } };
+      const python = { ...js, id: 'python', name: 'Executed output', position: [400, 0],
+        parameters: { language: 'pythonNative', pythonCode: 'return [{"json":{"count":_items[0]["json"]["count"] * 2}}]' } };
+      const webhook = { id: 'webhook', name: 'Webhook', type: 'n8n-nodes-base.webhook', typeVersion: 2,
+        webhookId: 'cloud-output', position: [0, 200], parameters: {path: 'cloud-output', responseMode: 'lastNode', options: {}} };
+      firstWorkflow.nodes = [trigger, webhook, js, python];
+      firstWorkflow.connections.Webhook = {main: [[{node: js.name, type: 'main', index: 0}]]};
+      firstWorkflow.connections.Schedule.main[0][0].node = js.name;
+      firstWorkflow.connections.JavaScript = {main: [[{node: python.name, type: 'main', index: 0}]]};
+    }
+    const executed = await api(seed, '/workflows', { method: 'POST', body: firstWorkflow });
     const workflowPath = `/workflows/${encodeURIComponent(executed.id)}`;
     const publish = versionId => api(seed, `${workflowPath}/publish`, { method: 'POST', body: { versionId } });
     const update = body => api(seed, `${workflowPath}?publishIfActive=false`, { method: 'PUT', body });
     await publish(executed.versionId);
     await expose(executed.id);
+    if (cloud) {
+      const caFile = join(directory, 'gateway-ca.pem');
+      await writeFile(caFile, docker('exec', `${project}-gateway-1`, 'cat', '/data/caddy/pki/authorities/local/root.crt'));
+      const tlsRequest = (path, { mcp = false, bearer = '' } = {}) => {
+        const args = ['--noproxy', '*', '--silent', '--show-error', '--max-time', '35', '--cacert', caFile,
+          '-w', '\n%{http_code}', `https://localhost:${gatewayPort}${path}`];
+        if (mcp) args.push('-H', 'Content-Type: application/json', '-H', 'Accept: application/json, text/event-stream',
+          '--data', JSON.stringify({jsonrpc:'2.0', id:1, method:'initialize', params: {
+            protocolVersion: '2025-03-26', capabilities:{}, clientInfo:{name:'cloud-check',version:'1'}}}), '--config', '-');
+        const output = execFileSync('curl', args, {encoding:'utf8', input: bearer ? `header = "Authorization: Bearer ${bearer}"\n` : ''});
+        const lastLine = output.lastIndexOf('\n');
+        return {status: Number(output.slice(lastLine + 1)), body: output.slice(0, lastLine)};
+      };
+      for (const path of ['/', '/rest/settings', '/api/v1/workflows', '/api/workers/health', '/mcp-server/http']) {
+        assert.equal(tlsRequest(path).status, 404);
+      }
+      const effect = tlsRequest('/webhook/cloud-output');
+      assert.equal(effect.status, 200);
+      assert.equal(JSON.parse(effect.body).count, 42);
+      publicMcp = '1';
+      compose('up', '-d', '--wait', '--pull', 'never', 'gateway');
+      assert.equal(tlsRequest('/mcp-server/http', {mcp:true}).status, 401);
+      const authorized = tlsRequest('/mcp-server/http', {mcp:true, bearer:mcpToken});
+      assert.equal(authorized.status, 200);
+      assert.match(authorized.body, /serverInfo/);
+      console.log('Private TLS gateway returned webhook output 42, denied editor/Hub routes, and admitted native MCP only with opt-in and a valid bearer.');
+    }
     const run = await withMCP(seed, async rpc => {
       const tools = await mcpTools(rpc);
       assert.ok(tools.get('execute_workflow')?.properties?.executionMode);
@@ -157,11 +206,18 @@ async function main() {
     const executionId = encodeURIComponent(run.executionId);
     const runPath = `${workflowPath}/executions/${executionId}`;
     let status;
-    for (let attempt = 0; attempt < 40 && status !== 'success'; attempt++) {
+    for (let attempt = 0; attempt < (cloud ? 240 : 40) && !['success', 'error'].includes(status); attempt++) {
       status = (await api(observer, `/executions/${executionId}`)).status;
       await delay(250);
     }
     assert.equal(status, 'success');
+    if (cloud) {
+      const result = await api(observer, `/executions/${executionId}?includeData=true`);
+      const steps = result.data.resultData.runData;
+      assert.equal(steps.JavaScript[0].data.main[0][0].json.count, 21);
+      assert.equal(steps['Executed output'][0].data.main[0][0].json.count, 42);
+      console.log('Native execution returned JavaScript 21 and Python 42 on the external runner sidecar.');
+    }
     const published = await update(workflow('Published fixture', data));
     await publish(published.versionId);
     const draft = await update(workflow('Current fixture draft', { ...data, name: 'Draft output' }));

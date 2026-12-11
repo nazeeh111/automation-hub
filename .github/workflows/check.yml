@@ -26,6 +26,7 @@ jobs:
       - run: npx --no-install playwright install --with-deps chromium
       - run: docker pull docker.n8n.io/n8nio/n8n:2.50.9@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573
       - run: npm test
+      - run: node checks/engine-switchback.mjs
       - run: npm run test:e2e
   macos-bundle:
     runs-on: macos-15
@@ -40,3 +41,23 @@ jobs:
           package-manager-cache: false
       - run: bash mac/hub build
       - run: codesign --verify --deep --strict "mac/.build/Automation Hub Next.app"
+  cloud-profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Cache pinned cloud images
+        env:
+          HUB_PUBLIC_HOST: localhost
+          HUB_RUNNER_SECRET: compose-validation-only
+        run: |
+          docker compose -f engine/compose.yaml -f cloud/compose.yaml -f cloud/ingress.yaml pull
+      - name: Verify native execution, runners, TLS ingress and restart recovery
+        run: node checks/engine-live.mjs --cloud

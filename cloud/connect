@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Install only files tracked in the selected checkout's committed release.
+set -euo pipefail
+usage() { echo 'Use cloud/connect {setup|install|verify|open} SSH_HOST_ALIAS [IANA_TIMEZONE]' >&2; exit 2; }
+action=${1:-}
+host=${2:-}
+[[ $# -ge 2 && $# -le 3 && $host =~ ^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || usage
+ssh_cmd=(ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no)
+case "$action" in
+  setup)
+    "$0" install "$host" "${3:-Etc/UTC}"
+    exec "$0" open "$host"
+    ;;
+  install)
+    zone=${3:-Etc/UTC}
+    [[ $zone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || usage
+    cd "$(dirname "$0")/.."
+    root=$(pwd -P)
+    checkout=$(git rev-parse --show-toplevel 2>/dev/null) || checkout=
+    if [[ -z "$checkout" || $(cd "$checkout" && pwd -P) != "$root" ]]; then
+      echo 'Cloud install needs the Automation Hub Git checkout. Clone the release using the command in README.md.' >&2
+      exit 1
+    fi
+    commit=$(git rev-parse --verify HEAD)
+    git archive "$commit" | "${ssh_cmd[@]}" "$host" "sudo -n bash -ceu 'umask 077; stage=\$(mktemp -d); trap \"rm -rf -- \\\"\$stage\\\"\" EXIT; tar --no-same-owner -x -C \"\$stage\"; bash \"\$stage/cloud/install-ubuntu\" \"\$stage\" $commit $zone'"
+    ;;
+  verify)
+    [[ $# == 2 ]] || usage
+    "${ssh_cmd[@]}" "$host" 'sudo -n /opt/automation-hub/cloud/verify'
+    ;;
+  open)
+    [[ $# == 2 ]] || usage
+    echo 'Opening the cloud Hub. Keep this terminal open. The n8n editor is at http://127.0.0.1:15678.'
+    "${ssh_cmd[@]}" -o ExitOnForwardFailure=yes -L 127.0.0.1:4322:127.0.0.1:4322 -L 127.0.0.1:15678:127.0.0.1:15678 "$host" \
+      'sudo -n -u automation-hub cat /var/lib/automation-hub-remote/ui.token && echo && exec sleep infinity' | \
+      node --input-type=module -e '
+        import { createInterface } from "node:readline";
+        import { spawnSync } from "node:child_process";
+        for await (const token of createInterface({input: process.stdin})) {
+          if (!/^[0-9a-f]{64}$/.test(token)) process.exit(1);
+          const url = "http://127.0.0.1:4322/#session=" + token;
+          const result = process.platform === "darwin"
+            ? spawnSync("/usr/bin/osascript", {input: "open location " + JSON.stringify(url), stdio: ["pipe","ignore","ignore"]})
+            : spawnSync("xdg-open", [url], {stdio: "ignore"});
+          if (result.status !== 0) process.exit(1);
+        }'
+    ;;
+  *) usage ;;
+esac

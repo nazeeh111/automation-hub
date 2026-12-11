@@ -170,7 +170,14 @@ test('a newly initialized n8n instance can restore with zero workflows and crede
     docker('start', '-a', source);
     const snapshot = join(root, 'snapshot');
     await backupN8n(source, snapshot);
-    restored = await restoreN8n(snapshot);
+    const manifestPath = join(snapshot, 'manifest.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    // A destination with a different architecture won't have the source's image ID.
+    manifest.image = 'sha256:' + '0'.repeat(64);
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, imageTagAtCapture: 'n8n:latest' }));
+    await assert.rejects(restoreN8n(snapshot, { portable: true }), /digest-pinned/);
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    restored = await restoreN8n(snapshot, { portable: true });
     assert.equal(restored.workflows, 0);
     assert.equal(restored.credentials, 0);
   } finally {
