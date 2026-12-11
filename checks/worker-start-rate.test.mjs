@@ -98,3 +98,33 @@ test('installed start rates survive process restarts and a refused revision can 
   assert.equal(stillLimited.data.code, 'WORKER_START_RATE');
   assert.equal(stillLimited.data.retryAt, new Date(epoch + 128_000).toISOString());
 });
+
+test('n8n defers only a refused step and reads its exact item before choosing the next action', async () => {
+  const { workerWorkflow } = await import('../hub/workers/n8n-workflow.mjs');
+  const flow = workerWorkflow({ origin: 'http://127.0.0.1:4321', items: [], pollSeconds: 2 });
+  const execute = (node, inputs, source) => {
+    const { parameters } = flow.nodes.find(entry => entry.name === node);
+    return Function('$input', '$', '$runIndex', parameters.jsCode)(
+      { all: () => inputs.map(json => ({ json })) },
+      () => ({ itemMatching: index => ({ json: source[index] }), first: () => ({ json: source[0] }) }),
+      0,
+    ).map(entry => entry.json);
+  };
+  const capacity = { statusCode: 429, body: { code: 'WORKER_CAPACITY' } };
+  const itemRoute = '/runs/shipment/items/order';
+  const source = [{ runId: 'shipment', itemId: 'order' }];
+  const refused = execute('Initial step', [capacity], source);
+  const plan = responses => execute('Plan exact item actions', responses, [{ run: { id: 'shipment' } }]);
+  const [read] = plan(refused);
+  assert.equal(read.method, 'GET');
+  assert.equal(read.route, itemRoute);
+  assert.ok(read.waitSeconds >= 1 && read.waitSeconds <= 2);
+  const next = status => plan(execute('Run exact action', [{
+    statusCode: 200, body: { item: { id: 'order', status, revision: 4 } },
+  }], [read]))[0];
+  assert.deepEqual(next('queued'), { method: 'POST', route: itemRoute + '/step', revision: 4, waitSeconds: 1 });
+  assert.equal(next('needs_reconciliation').route, itemRoute + '/reconcile');
+  assert.equal(next('completed').route, '/runs/shipment?limit=1');
+  assert.throws(() => execute('Run exact action', [capacity], [read]), /WORKER_CAPACITY/);
+  assert.throws(() => execute('Initial step', [{ ...capacity, body: { code: 'WORKER_MODEL_BUDGET' } }], source), /WORKER_MODEL_BUDGET/);
+});
