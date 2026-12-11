@@ -16,7 +16,11 @@ case "test-terminate":
     guard kill(app.processIdentifier, SIGTERM) == 0 else { exit(1) }
 case "gone":
     guard app == nil else { exit(1) }
-case "visible":
+case "visible", "front-visible":
+    if arguments[1] == "front-visible", let app, app.isFinishedLaunching {
+        _ = app.unhide()
+        _ = app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+    }
     guard let pid = app?.processIdentifier else {
         fputs("Application is not registered with NSWorkspace.\n", stderr)
         exit(1)

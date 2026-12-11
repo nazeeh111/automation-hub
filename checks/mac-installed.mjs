@@ -36,7 +36,7 @@ async function waitForWindow(state) {
   const deadline = Date.now() + 15_000;
   do {
     try {
-      output('/usr/bin/swift', [windowProbe, state, bundle]);
+      output('/usr/bin/swift', [windowProbe, state === 'visible' ? 'front-visible' : state, bundle]);
       return;
     } catch (error) {
       if (error.status !== 1) throw error;
