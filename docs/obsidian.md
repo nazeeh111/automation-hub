@@ -38,7 +38,7 @@ Keep the source artifact and handoff files inside the approved project. Record m
 
 4. In a supported native session, use the event IDs attested by the host. For Codex, obtain them through `stack+ knowledge context`. For the canonical capture command and receipt, run `stack+ knowledge guide`. The writer rechecks the generation and hash under its lock, verifies the exact file evidence, and checkpoints the resulting note. Reopen the same project in the Hub or Obsidian after capture and verify its new generation and source. Use `--verify-obsidian` when the active vault is open and native readback is required.
 
-If the active host cannot attest the session or the writer refuses the note state, keep the sourced handoff in the project. The Hub can read legacy `in-progress` notes. The currently installed Stack+ writer rejects that state on an existing owning note, so a supported migration or writer update is required before capturing to it.
+If the active host cannot attest the session or the writer refuses the note state, keep the sourced handoff in the project. The Hub can read legacy `in-progress` notes. The [Stack+ compatibility update](https://github.com/nazeeh111/Stack-Plus/pull/32) accepts that state on an existing owning note under `Projects/`. The next successful capture normalizes it to `current` after checking the note’s identity, scope, generation and exact byte hash. Older writer versions need the update before they can save the handoff.
 
 ## Verify
 

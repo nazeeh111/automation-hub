@@ -128,7 +128,7 @@ enum BrowserDestination {
         }
         guard parts.scheme == "http", isLoopback(host), parts.port == n8nEditorPort else { return false }
         let path = parts.percentEncodedPath
-        if path == "/settings/api" { return parts.percentEncodedQuery == nil && parts.percentEncodedFragment == nil }
+        if ["/settings/api", "/settings/mcp"].contains(path) { return parts.percentEncodedQuery == nil && parts.percentEncodedFragment == nil }
         return path.isEmpty || path == "/" || path == "/home/workflows" || path == "/home/workflows/" ||
             path.range(of: #"^/workflow/[A-Za-z0-9_-]+(?:/executions/[A-Za-z0-9_-]+)?/?$"#,
                        options: .regularExpression) != nil

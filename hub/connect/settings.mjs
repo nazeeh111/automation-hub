@@ -57,6 +57,25 @@ export function publicationState({ values }, env, engine) {
   return 'ready';
 }
 
+const mcpSetting = 'HUB_N8N_MCP_TOKEN';
+
+export function mcpConnectionState({ values }, env, engine) {
+  if (!env.HUB_N8N_API_KEY) return 'observer_required';
+  if (!engine?.scheduleVersion) return 'unavailable';
+  if (env.HUB_N8N_URL?.replace(/\/$/, '') !== engine.origin ||
+      (values.HUB_N8N_URL && values.HUB_N8N_URL.replace(/\/$/, '') !== engine.origin)) {
+    return 'observer_mismatch';
+  }
+  if (values[mcpSetting] && values[mcpSetting] !== env[mcpSetting]) return 'restart_required';
+  if (env[mcpSetting]) return values[mcpSetting] ? 'configured' : 'external';
+  return 'ready';
+}
+
+export function saveMcpConnection(directory, previous, env, engine, key, state) {
+  appendSettings(directory, previous, env, engine, { [mcpSetting]: key }, mcpConnectionState,
+    state === 'configured' ? mcpSetting : null);
+}
+
 export function saveSettings(directory, previous, env, engine, readKey) {
   const { values } = previous;
   const scheduleSetting = 'HUB_N8N_SCHEDULE_VERSION';
@@ -78,11 +97,19 @@ export function savePublication(directory, previous, env, engine, key) {
   }, publicationState);
 }
 
-function appendSettings(directory, previous, env, engine, next, stateOf) {
+function appendSettings(directory, previous, env, engine, next, stateOf, replace = null) {
   const { path, text, values, stamp } = previous;
-  const entries = Object.entries(next).filter(([name]) => !env[name] && !values[name]);
-  const separator = text && !text.endsWith('\n') ? '\n' : '';
-  const content = `${text}${separator}${entries.map(([name, value]) => `${name}=${value}\n`).join('')}`;
+  const entries = Object.entries(next).filter(([name]) => name === replace || (!env[name] && !values[name]));
+  let updated = text;
+  if (replace) {
+    const lines = text.split('\n');
+    const target = lines.indexOf(`${replace}=${values[replace]}`);
+    if (target === -1) throw unsafeFile();
+    lines.splice(target, 1);
+    updated = lines.join('\n');
+  }
+  const separator = updated && !updated.endsWith('\n') ? '\n' : '';
+  const content = `${updated}${separator}${entries.map(([name, value]) => `${name}=${value}\n`).join('')}`;
   if (Buffer.byteLength(content) > limit) throw unsafeFile();
   const parsed = parseEnv(content);
   // Appending must not change the meaning of existing settings, including
@@ -104,7 +131,7 @@ function appendSettings(directory, previous, env, engine, next, stateOf) {
       closeSync(fd);
     }
     const current = readSettings(directory);
-    if (current.stamp !== stamp || current.text !== text || stateOf(current, env, engine) !== 'ready') throw stale();
+    if (current.stamp !== stamp || current.text !== text || stateOf(current, env, engine) !== (replace ? 'configured' : 'ready')) throw stale();
     if (stamp === 'absent') {
       // Unlike rename, link cannot replace an operator's newly created file.
       linkSync(temporary, path);

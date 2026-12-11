@@ -63,6 +63,9 @@ async function verifyReload(directory, token, workflowId) {
     const result = await request(origin, '/api/n8n/refresh', token, {});
     assert.equal(result.status, 200);
     assert.equal(result.body.connection.state, 'ready');
+    assert.equal(result.body.capabilities.mcp.state, 'ready');
+    assert.ok(result.body.capabilities.mcp.tools.includes('execute_workflow'));
+    assert.ok(result.body.workflows.every(workflow => workflow.controls.length === 0));
     assert.deepEqual(result.body.workflows.map(workflow => workflow.id), [workflowId]);
     const detail = await request(origin, `/api/n8n/workflows/${encodeURIComponent(workflowId)}`, token);
     assert.equal(detail.status, 200);
@@ -197,8 +200,36 @@ async function main() {
     assert.notEqual((await request(hub.origin, '/api/n8n', token)).body.connection.state, 'ready');
     await hub.close();
     hub = undefined;
+    await editor('mcp/settings', 'PATCH', { mcpAccessEnabled: true });
+    const { apiKey: mcpToken } = await editor('mcp/api-key', 'GET');
+    assert.equal(typeof mcpToken, 'string');
+    if (process.argv.includes('--browser')) {
+      const { chromium } = await import('playwright');
+      const browser = await chromium.launch();
+      try {
+        const context = await browser.newContext({ extraHTTPHeaders: { 'browser-id': project } });
+        const split = cookie.indexOf('=');
+        await context.addCookies([{ name: cookie.slice(0, split), value: cookie.slice(split + 1), url: origin }]);
+        const page = await context.newPage();
+        await page.goto(`${origin}/settings/mcp`);
+        await page.getByText('Connection details', { exact: true }).waitFor({ timeout: 10000 });
+        assert.equal(new URL(page.url()).pathname, '/settings/mcp');
+      } finally {
+        await browser.close();
+      }
+    }
+    const mcpRoute = createConnectRoute({ project, env: { ...ambient, ...values } });
+    const mcpArgs = { path: '/api/connect/mcp', directory, role: 'ui' };
+    const mcpStatus = await mcpRoute({ ...mcpArgs, method: 'GET' });
+    assert.equal(mcpStatus.state, 'ready');
+    assert.deepEqual(await mcpRoute({ ...mcpArgs, method: 'POST',
+      body: { revision: mcpStatus.revision, mcpToken } }), { state: 'restart_required' });
+    const mcpSaved = parseEnv(await readFile(settings, 'utf8'));
+    assert.ok(mcpSaved.HUB_N8N_MCP_TOKEN === mcpToken);
+    assert.deepEqual(Object.keys(mcpSaved).filter(key => !Object.hasOwn(values, key)), ['HUB_N8N_MCP_TOKEN']);
+
     // Load a fixture through n8n's CLI, against the stopped disposable project.
-    // The wizard and restarted Hub only ever have the read key.
+    // The wizard and restarted Hub have read-only Public API access and native MCP discovery.
     const workflowId = randomBytes(8).toString('hex');
     const fixturePath = join(directory, 'workflow.json');
     const containerPath = '/home/node/.n8n/connect-fixture.json';
@@ -234,7 +265,7 @@ async function main() {
     assert.equal(trigger.status, 200);
     await trigger.arrayBuffer();
     await verifyReload(directory, token, workflowId);
-    console.log('Isolated Compose: exact read-only scopes, role restrictions, stale and competing saves, private settings, and native graph, schedule and run detail after macOS startup reload passed.');
+    console.log('Isolated Compose: exact read-only scopes, role restrictions, stale and competing saves, private settings, native MCP discovery with controls off, and native graph, schedule and run detail after macOS startup reload passed.');
   } finally {
     try {
       await hub?.close();

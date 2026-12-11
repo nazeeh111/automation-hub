@@ -6,6 +6,7 @@ import ObsidianSetup from '../knowledge/ObsidianSetup.jsx';
 import AuthorProviders from './AuthorProviders.jsx';
 import BackupGuide from './BackupGuide.jsx';
 import ConnectN8n from './ConnectN8n.jsx';
+import McpConnection from './McpConnection.jsx';
 import DeploymentDiagnostics from './DeploymentDiagnostics.jsx';
 import ReportingSetup from './ReportingSetup.jsx';
 import { readScopeOperations, readScopes } from './scopes.mjs';
@@ -175,6 +176,7 @@ export default function ConnectionSettings({ api, resource }) {
       {connection && !unconfigured && <button type="button" className="hub-button" onClick={observe} disabled={loading || observing}>
         <Icon name="refresh" /> {observing ? 'Refreshing n8n…' : 'Refresh n8n'}
       </button>}
+      {local && <McpConnection api={api} onConfigured={refresh} />}
       <p>Required observer scopes: {readScopes.map((scope, index) => <React.Fragment key={scope}>
         {index > 0 && ', '}<code>{scope}</code>
       </React.Fragment>)}.</p>

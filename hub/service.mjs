@@ -99,9 +99,11 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
       timer.unref();
       stops.push(async()=>{clearInterval(timer);await running;await modules.workers.stopWorkers?.({directory});});
     }
+    const isReservedCredential = async token => Object.values(tokens).includes(token) ||
+      [...(await providerRegistry()).values()].some(provider=>provider.token===token);
     const reporting = await managedReporting(directory, async token => [
-      ...Object.values(tokens), process.env.HUB_N8N_API_KEY, process.env.HUB_AUTHOR_N8N_API_KEY, process.env.HUB_N8N_MCP_TOKEN,
-    ].includes(token) || [...(await providerRegistry()).values()].some(provider=>provider.token===token));
+      process.env.HUB_N8N_API_KEY, process.env.HUB_AUTHOR_N8N_API_KEY, process.env.HUB_N8N_MCP_TOKEN,
+    ].includes(token) || await isReservedCredential(token));
     const routes = {reporting:reporting.route,n8n:modules.n8n?.n8nRoute,connect:modules.connect?.connectRoute,sample:modules.sample?.sampleRoute,
       author:modules.author?.authorRoute,workers:modules.workers?.workerRoute,
       knowledge:modules.knowledge?.knowledgeRoute,
@@ -168,7 +170,8 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
         const result = enrollment
           ? (providerTokenDirectory && modules.author?.authorRoute ? await authorEnrollmentRoute({ ...args,
             tokenDirectory:providerTokenDirectory,origin }) : undefined)
-          : ledger.route(args) ?? (Object.hasOwn(routes,source) ? await routes[source]?.(args) : undefined);
+          : ledger.route(args) ?? (Object.hasOwn(routes,source) ? await routes[source]?.(
+              source==='connect' ? {...args,isReservedCredential} : args) : undefined);
         if (result===undefined) reject(404,'Unknown operation.');
         if (enrollment && method==='DELETE' && result.revoked) providerRevocation++;
         // Recheck before sending private results, including a revocation that completed during the registry read.
