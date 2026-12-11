@@ -43,7 +43,7 @@ case "$action" in
             ? spawnSync("/usr/bin/osascript", {input: "open location " + JSON.stringify(url), stdio: ["pipe","ignore","ignore"]})
             : spawnSync("xdg-open", [url], {stdio: "ignore"});
           if (result.status !== 0) process.exit(1);
-        }' 
+        }'
     ;;
   *) usage ;;
 esac
