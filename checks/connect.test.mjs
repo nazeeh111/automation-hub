@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readScopes } from '../hub/connect/scopes.mjs';
 import { createConnectRoute } from '../hub/connect/service.mjs';
+import { hasVerifiedScheduleVersion, n8nRelease, n8nRepository, previousN8nRelease, releaseImage } from '../hub/n8n/release.mjs';
 
 const project = 'automation-hub-connect-unit-check';
 const readKey = 'test-only-read-key';
@@ -37,7 +38,7 @@ function fakeDocker(port) {
       HostConfig: { NetworkMode: `${project}_default` },
       NetworkSettings: { Ports: { '5678/tcp': [{ HostIp: '127.0.0.1', HostPort: String(port) }] } },
       Config: {
-        Image: `docker.n8n.io/n8nio/n8n:2.49.8@sha256:${'0'.repeat(64)}`,
+        Image: `docker.n8n.io/n8nio/n8n:2.50.9@sha256:${'0'.repeat(64)}`,
         Env: [`N8N_EDITOR_BASE_URL=${origin}`, 'GENERIC_TIMEZONE=Etc/UTC'],
         Labels: { 'com.docker.compose.project': project, 'com.docker.compose.service': 'n8n' },
       },
@@ -155,13 +156,13 @@ test('attests the exact schedule digest and preserves operator schedule settings
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
   });
   const fixture = fakeDocker(port);
-  const digest = 'sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
-  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.49.8@${digest}`;
+  const digest = 'sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
+  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.50.9@${digest}`;
   fixture.config.container.Image = 'disposable-image-id';
   fixture.config.image = { Id: 'disposable-image-id', RepoDigests: [`docker.n8n.io/n8nio/n8n@${digest}`] };
   const schedule = 'HUB_N8N_SCHEDULE_VERSION';
   for (const [settings, env, expected] of [
-    ['', {}, `${schedule}=2.49.8\n`],
+    ['', {}, `${schedule}=2.50.9\n`],
     [`${schedule}=operator-set\n`, {}, `${schedule}=operator-set\n`],
     [`${schedule}=\n`, {}, `${schedule}=\n`],
     ['', { [schedule]: 'operator-env' }, undefined],
@@ -175,18 +176,31 @@ test('attests the exact schedule digest and preserves operator schedule settings
     const actual = (await readFile(path, 'utf8')).match(/^HUB_N8N_SCHEDULE_VERSION=.*\n/m)?.[0];
     assert.equal(actual, expected);
   }
-  fixture.config.image.RepoDigests = [];
-  const directory = await scratch(t);
-  const connect = client(createConnectRoute({ project, env: {}, docker: fixture.docker }), directory);
-  const { revision } = await connect('status');
-  await connect('save', { revision, readKey });
-  assert.doesNotMatch(await readFile(join(directory, 'service.env'), 'utf8'), /HUB_N8N_SCHEDULE_VERSION/);
+  const versionFor = async (image, repoDigests) => {
+    fixture.config.container.Config.Image = image;
+    fixture.config.image.RepoDigests = repoDigests;
+    const directory = await scratch(t);
+    const connect = client(createConnectRoute({ project, env: {}, docker: fixture.docker }), directory);
+    const { revision } = await connect('status');
+    await connect('save', { revision, readKey });
+    return (await readFile(join(directory, 'service.env'), 'utf8')).match(/^HUB_N8N_SCHEDULE_VERSION=(.*)$/m)?.[1];
+  };
+  const previousDigest = `${n8nRepository}@${previousN8nRelease.digest}`;
+  assert.equal(await versionFor(releaseImage(previousN8nRelease), [previousDigest]), previousN8nRelease.version);
+  await assert.rejects(versionFor(`${n8nRepository}:${n8nRelease.version}`, [`${n8nRepository}@${digest}`]),
+    { code: 'connect_engine_unavailable' });
+  assert.equal(await versionFor(`${n8nRepository}:9.99.9@${digest}`, [`${n8nRepository}@${digest}`]), undefined);
+  assert.equal(await versionFor(releaseImage(n8nRelease), [previousDigest]), undefined);
+  assert.equal(await versionFor(releaseImage(n8nRelease), []), undefined);
+  assert.equal(hasVerifiedScheduleVersion(previousN8nRelease.version), true);
+  assert.equal(hasVerifiedScheduleVersion(n8nRelease.version), true);
+  assert.equal(hasVerifiedScheduleVersion('unknown'), false);
 });
 
 test('first publication setup verifies the managed engine, preserves the read key, and fences stale form writes', async t => {
   const fixture = fakeDocker(5678);
-  const digest = 'sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
-  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.49.8@${digest}`;
+  const digest = 'sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
+  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.50.9@${digest}`;
   fixture.config.container.Image = 'verified-image';
   fixture.config.image = { Id: 'verified-image', RepoDigests: [`docker.n8n.io/n8nio/n8n@${digest}`] };
   const directory = await scratch(t);
@@ -267,8 +281,8 @@ test('native MCP setup attests the observer and uses discovery only before savin
       .end(JSON.stringify({ jsonrpc: '2.0', id, result }));
   });
   fixture = fakeDocker(port);
-  const digest = 'sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
-  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.49.8@${digest}`;
+  const digest = 'sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
+  fixture.config.container.Config.Image = `docker.n8n.io/n8nio/n8n:2.50.9@${digest}`;
   fixture.config.container.Image = 'disposable-image-id';
   fixture.config.image = { Id: 'disposable-image-id', RepoDigests: [`docker.n8n.io/n8nio/n8n@${digest}`] };
   const directory = await scratch(t);

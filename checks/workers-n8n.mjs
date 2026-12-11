@@ -11,7 +11,7 @@ import * as workers from '../hub/workers/service.mjs';
 import { credentialId, credentialName, fixtureItems, workerWorkflow, workflowId } from '../hub/workers/n8n-workflow.mjs';
 
 const exec = promisify(execFile);
-const image = process.env.WORKER_PROOF_N8N_IMAGE ?? 'docker.n8n.io/n8nio/n8n:2.49.8';
+const image = process.env.WORKER_PROOF_N8N_IMAGE ?? 'docker.n8n.io/n8nio/n8n:2.50.9@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
 assert.ok(process.env.HUB_WORKER_CODEX_EXECUTABLE, 'Set the absolute path to a local Codex executable.');
 process.env.HUB_WORKER_FIXTURES = '1';
 const directory = await realpath(await mkdtemp(join(process.env.WORKER_PROOF_TMP ?? tmpdir(), 'worker-n8n-proof-')));

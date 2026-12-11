@@ -102,7 +102,7 @@ async function main() {
     const { observerKey, seedKey, mcpToken, expose } = await fixtureCredentials(base);
     const defaults = parseEnv(await readFile(join(engine, 'service.env.example'), 'utf8'));
     const env = { ...defaults, HUB_N8N_URL: base, HUB_N8N_API_KEY: observerKey,
-      HUB_N8N_TIMEZONE: instanceTimezone, HUB_N8N_SCHEDULE_VERSION: '2.49.8' };
+      HUB_N8N_TIMEZONE: instanceTimezone, HUB_N8N_SCHEDULE_VERSION: '2.50.9' };
     const observer = configuration(env);
     const seed = configuration({ HUB_N8N_URL: base, HUB_N8N_API_KEY: seedKey, HUB_N8N_MCP_TOKEN: mcpToken });
     Object.assign(process.env, env);

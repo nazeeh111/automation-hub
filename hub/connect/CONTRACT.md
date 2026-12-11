@@ -71,7 +71,7 @@ API discovery verifies exactly the workflow and execution list/read scopes.
 Read-only Public API requests check both lists. Use the native n8n editor to
 manage workflows, executions, owner setup, and keys.
 If the running image matches the exact pinned Compose digest, first setup
-records `HUB_N8N_SCHEDULE_VERSION=2.49.8` for the workflow detail’s native
+records `HUB_N8N_SCHEDULE_VERSION=2.50.9` for the workflow detail’s native
 interval projections.
 Any operator value is preserved; unknown versions leave the setting unset.
 The native app’s install-time editor port must match the Compose port to open

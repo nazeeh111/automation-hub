@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { backupN8n, restoreN8n } from '../maintenance/n8n.mjs';
 
-const image = 'docker.n8n.io/n8nio/n8n:2.49.8';
+const image = 'docker.n8n.io/n8nio/n8n:2.50.9@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573';
 const folder = '/home/node/.n8n';
 const isolated = ['--network=none', '--pull=never', '--log-driver=none'];
 
@@ -181,8 +181,8 @@ test('a newly initialized n8n instance can restore with zero workflows and crede
 });
 
 if (process.env.HUB_CHECK_N8N_UPGRADE === '1') {
-  test('an exact 2.49.7 restore can boot and decrypt on 2.49.8 in isolation', async () => {
-    const previous = 'docker.n8n.io/n8nio/n8n:2.49.7';
+  test('an exact 2.49.8 restore can boot and decrypt on 2.50.9 in isolation', async () => {
+    const previous = 'docker.n8n.io/n8nio/n8n:2.49.8@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33';
     const root = await mkdtemp(fileURLToPath(new URL('./.n8n-upgrade-proof-', import.meta.url)));
     const marker = randomBytes(32).toString('hex');
     const containers = [];
@@ -223,7 +223,7 @@ if (process.env.HUB_CHECK_N8N_UPGRADE === '1') {
         exit 1
       `;
       docker('exec', candidate, '/bin/sh', '-ec', readiness);
-      assert.equal(docker('exec', candidate, 'n8n', '--version'), '2.49.8');
+      assert.equal(docker('exec', candidate, 'n8n', '--version'), '2.50.9');
       docker('exec', candidate, '/bin/sh', '-ec', check);
       docker('stop', candidate);
       assert.equal(docker('inspect', '--format', '{{.State.Status}}', source), 'exited');
@@ -235,6 +235,19 @@ if (process.env.HUB_CHECK_N8N_UPGRADE === '1') {
       assert.equal(rollback.credentials, 1);
       assert.equal(rollback.workflows, 1);
       assert.ok(rollback.volumes.every(volume => !restored.volumes.includes(volume)));
+      assert.equal(docker('inspect', '--format', '{{.Image}}', rollback.name),
+        docker('image', 'inspect', '--format', '{{.Id}}', previous));
+      const recovered = docker('create', ...isolated, '--name', `hub-rollback-target-${randomUUID()}`,
+        '--env-file', env, '--volumes-from', rollback.name,
+        '--tmpfs', '/hub-backup-proof:rw,nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000',
+        previous);
+      containers.push(recovered);
+      assert.equal(docker('inspect', '--format', '{{.HostConfig.NetworkMode}} {{len .HostConfig.PortBindings}}', recovered),
+        'none 0');
+      docker('start', recovered);
+      docker('exec', recovered, '/bin/sh', '-ec', readiness);
+      assert.equal(docker('exec', recovered, 'n8n', '--version'), '2.49.8');
+      docker('exec', recovered, '/bin/sh', '-ec', check);
     } finally {
       for (const container of containers.reverse()) docker('rm', '-f', container);
       for (const volume of volumes.reverse()) docker('volume', 'rm', volume);

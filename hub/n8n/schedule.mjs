@@ -43,8 +43,8 @@ function fieldsFor(rule, identity, stableJitter) {
   if (rule.dynamic) return null;
   if (rule.field === 'cronExpression') return cronFields(rule.expression);
   if (rule.field === 'seconds') return cronFields(`*/${rule.secondsInterval ?? 30} * * * * *`);
-  // n8n 2.49 uses deterministic fillers. Earlier releases may select
-  // randomized values at publication, so those cannot be inferred.
+  // The verified n8n releases use deterministic fillers. Releases that
+  // select randomized values at publication cannot be inferred.
   if (!stableJitter || !identity) return null;
   const filler = (label, low, high) => low + createHash('sha256').update(`${identity}:${label}`).digest().readUInt32BE(0) % (high - low);
   const second = filler('second', 0, 60);

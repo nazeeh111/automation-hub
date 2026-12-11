@@ -189,7 +189,7 @@ async function main() {
     const values = parseEnv(text);
     assert.equal(values.HUB_TEST_SETTING, 'keep # exactly');
     assert.equal(values.HUB_N8N_URL, origin);
-    assert.equal(values.HUB_N8N_SCHEDULE_VERSION, '2.49.8');
+    assert.equal(values.HUB_N8N_SCHEDULE_VERSION, '2.50.9');
     assert.ok(values.HUB_N8N_API_KEY === readKey);
     assert.doesNotMatch(text, /HUB_AUTHOR_N8N|HUB_N8N_MCP|HUB_N8N_CONTROLS/);
     assert.equal((await stat(settings)).mode & 0o7777, 0o600);
