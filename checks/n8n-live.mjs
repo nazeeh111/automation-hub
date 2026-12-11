@@ -86,7 +86,7 @@ try {
     { field: 'weeks', triggerAtDay: [2, 4] },
     { field: 'months' },
   ];
-  const workflow = { id: 'ScheduleFixture01', name: 'Schedule comparison fixture' };
+  const fixtureWorkflow = { id: 'ScheduleFixture01', name: 'Schedule comparison fixture' };
   const trigger = { nodeId: 'FixtureSchedule', name: 'Schedule', type: 'n8n-nodes-base.scheduleTrigger' };
   const horizon = Date.parse('2026-01-01T00:00:00Z');
   const timezone = 'America/New_York';
@@ -111,7 +111,7 @@ try {
       dstCases.map(([expression, start, count]) => nextDates(expression, start, count)),
       intervalCases.map(rule => nextDates(toCronExpression(withIntervalDefaults(rule), key), start, 3))
     ]));
-  `, JSON.stringify({ dstCases, intervalCases, key: `${workflow.id}:${trigger.nodeId}`, start: horizon, zone: timezone })));
+  `, JSON.stringify({ dstCases, intervalCases, key: `${fixtureWorkflow.id}:${trigger.nodeId}`, start: horizon, zone: timezone })));
   dstCases.forEach(([expression, start, count], index) => {
     const from = Date.parse(start);
     const ours = occurrences(cronFields(expression), timezone, from, from + 7 * 86400000, count);
@@ -119,7 +119,7 @@ try {
   });
   intervalCases.forEach((rule, index) => {
     const schedule = { state: 'active', timezone, triggers: [{ ...trigger, rules: [rule] }] };
-    const projected = upcoming(schedule, workflow, { from: horizon, limit: 3, stableJitter: true });
+    const projected = upcoming(schedule, fixtureWorkflow, { from: horizon, limit: 3, stableJitter: true });
     assert.equal(projected.state, 'projected', rule.field);
     assert.deepEqual(projected.entries.map(({ start }) => start), nativeIntervals[index], rule.field);
   });
