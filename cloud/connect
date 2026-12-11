@@ -40,7 +40,8 @@ case "$action" in
   open)
     [[ $# == 2 ]] || usage
     echo 'Opening the cloud Hub. Keep this terminal open. The n8n editor is at http://127.0.0.1:15678.'
-    exec node --input-type=module - "${ssh_cmd[@]}" -T -o ExitOnForwardFailure=yes \
+    # Keep these forwards owned by this session even for a multiplexed host alias.
+    exec node --input-type=module - "${ssh_cmd[@]}" -T -o ControlPath=none -o ExitOnForwardFailure=yes \
       -L 127.0.0.1:4322:127.0.0.1:4322 -L 127.0.0.1:15678:127.0.0.1:15678 "$host" \
       'sudo -n -u automation-hub cat /var/lib/automation-hub-remote/ui.token && echo && exec cat >/dev/null' <<'NODE'
 import { spawn } from "node:child_process";
