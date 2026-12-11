@@ -162,6 +162,22 @@ function buildAcceptanceApp(directory, browserPort) {
   output('/usr/bin/plutil', ['-replace', 'CFBundleIdentifier', '-string', `${identifier}.acceptance`, acceptanceInfo]);
   output('/usr/bin/plutil', ['-replace', 'HubDataDirectory', '-string', directory, acceptanceInfo]);
   output('/usr/bin/plutil', ['-replace', 'HubN8NEditorPort', '-integer', String(browserPort), acceptanceInfo]);
+  const packaged = join(bundle, 'Contents', 'Resources', 'cloud', 'connect');
+  if (existsSync(packaged)) {
+    const cloud = join(contents, 'Resources', 'cloud');
+    const tools = join(working, 'cloud-test-tools');
+    mkdirSync(cloud, { recursive: true });
+    mkdirSync(tools, { mode: 0o700 });
+    copyFileSync(packaged, join(cloud, 'connect'));
+    // Terminal executes the real launcher. This scoped SSH substitute checks
+    // its destination without contacting any host or reading the user's keys.
+    writeFileSync(join(tools, 'ssh'), `#!/bin/bash
+set -eu
+[[ "$*" == "-o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no hub-acceptance sudo -n /opt/automation-hub/cloud/verify" ]]
+printf verified > "$(dirname "$0")/../cloud-verify.receipt"
+`, { mode: 0o700 });
+    output('/usr/bin/plutil', ['-replace', 'HubNodeDirectory', '-string', tools, acceptanceInfo]);
+  }
   const source = readFileSync(join(mac, 'main.swift'), 'utf8');
   const injectionPoint = '    app.run()';
   assert.ok(source.includes(injectionPoint), 'Native test bootstrap must wrap the app run loop');

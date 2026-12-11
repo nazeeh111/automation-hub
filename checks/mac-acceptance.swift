@@ -317,6 +317,13 @@ final class NativeAcceptance {
         try await click(view, window: window, element: link)
         let sheet = try await wait("native cloud installation consent") { window.attachedSheet }
         window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        let existing = #"Array.from(document.querySelectorAll('summary')).find(s => s.textContent === 'Already installed')"#
+        try await click(view, window: window, element: existing)
+        try await click(view, window: window, element: #"document.querySelector('a[href^="/native/cloud?action=verify"]')"#)
+        let receipt = results.appendingPathComponent("cloud-verify.receipt")
+        _ = try await wait("Terminal ran the scoped cloud verification") {
+            (try? String(contentsOf: receipt, encoding: .utf8)) == "verified" ? true : nil
+        }
     }
 
     private func browserHandoff(in view: WKWebView, window: NSWindow) async throws {
