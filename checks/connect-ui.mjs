@@ -244,7 +244,7 @@ async function verifyWizard() {
     await workspace.getByRole('alert').filter({ hasText: 'Use an alias' }).waitFor();
     await workspace.getByLabel('SSH config alias').fill('test-hub');
     await workspace.getByLabel('Server timezone').fill('Etc/UTC');
-    await workspace.getByText(/cloud\/connect install test-hub Etc\/UTC/).waitFor();
+    await workspace.getByText(/cloud\/connect setup test-hub Etc\/UTC/).waitFor();
     await workspace.getByText('Connect an agent to n8n', { exact: true }).click();
     assert.equal(await workspace.getByLabel('Server URL for this workspace').inputValue(), editorUrl + '/mcp-server/http');
     await workspace.getByText(/A hosted agent needs a reachable/).waitFor();

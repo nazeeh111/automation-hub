@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # Install only files tracked in the selected checkout's committed release.
 set -euo pipefail
-usage() { echo 'Use cloud/connect {install|verify|open} SSH_HOST_ALIAS [IANA_TIMEZONE]' >&2; exit 2; }
+usage() { echo 'Use cloud/connect {setup|install|verify|open} SSH_HOST_ALIAS [IANA_TIMEZONE]' >&2; exit 2; }
 action=${1:-}
 host=${2:-}
 [[ $# -ge 2 && $# -le 3 && $host =~ ^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || usage
 ssh_cmd=(ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no)
 case "$action" in
+  setup)
+    "$0" install "$host" "${3:-Etc/UTC}"
+    exec "$0" open "$host"
+    ;;
   install)
     zone=${3:-Etc/UTC}
     [[ $zone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || usage

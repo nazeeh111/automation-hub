@@ -18,12 +18,10 @@ Use a fresh, dedicated Ubuntu 24.04 LTS host (amd64 or arm64), Docker Engine on 
 3. From a clean checkout of the selected Hub release, run the following. Choose the IANA timezone that should govern inherited schedules. The default is `Etc/UTC`. Allow time for the pinned n8n and runner images, Node distribution, npm packages and Chromium download. On an interrupted install, repeat the same command from the same revision. A completed reinstall verifies health and preserves the existing installation.
 
    ```sh
-   cloud/connect install hub-vps America/New_York
-   cloud/connect verify hub-vps
-   cloud/connect open hub-vps
+   cloud/connect setup hub-vps America/New_York
    ```
 
-4. Keep the forwarding terminal open. The browser opens the remote Hub's authenticated session. Open the n8n editor at `http://127.0.0.1:15678` and complete owner setup. The Hub tunnel uses port 4322. Both local ports must be free. In n8n create the scoped library key and, when using Studio, a separate publication key. Save them in the remote Hub's connection settings and apply the settings. To reload the provisioned unit, run `ssh hub-vps sudo systemctl restart automation-hub-remote`. Confirm that the remote inventory lists the native workflows. Use [the engine guide](../engine/README.md) for scopes and native MCP setup.
+4. The setup command verifies the services and opens the SSH tunnel. For later sessions use `cloud/connect open hub-vps`. Keep the forwarding terminal open. The browser opens the remote Hub's authenticated session. Open the n8n editor at `http://127.0.0.1:15678` and complete owner setup. The Hub tunnel uses port 4322. Both local ports must be free. In n8n create the scoped library key and, when using Studio, a separate publication key. Save them in the remote Hub's connection settings and apply the settings. To reload the provisioned unit, run `ssh hub-vps sudo systemctl restart automation-hub-remote`. Confirm that the remote inventory lists the native workflows. Use [the engine guide](../engine/README.md) for scopes and native MCP setup.
 5. For the first automation, publish a harmless native Schedule Trigger connected to an Edit Fields node returning a recognizable value. Close the tunnel and disconnect the Mac. After the interval, reconnect and check the **execution ID, published revision, finish time and returned value** in n8n and the Hub. Reboot the VPS during a maintenance window and repeat `cloud/connect verify hub-vps`. For an API write, check the destination's saved object and idempotency key before treating a run as delivered.
 
 ### Workers, agents and models

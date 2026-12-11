@@ -22,8 +22,11 @@ export default function CloudSetup() {
     </label>
     {!validZone && <p role="alert">Enter an IANA timezone such as Europe/London.</p>}
     {validHost && validZone && <>
-      <p>From the matching Automation Hub checkout on your Mac, run each command after the previous one succeeds.</p>
-      <pre><code>{'cloud/connect install ' + host + ' ' + zone + '\ncloud/connect verify ' + host + '\ncloud/connect open ' + host}</code></pre>
+      <p>Run this from the matching Hub checkout on your Mac. It installs the cloud workspace, checks its services and opens your secure connection.</p>
+      <pre><code>{'cloud/connect setup ' + host + ' ' + zone}</code></pre>
+      <details><summary>Reconnect or check an existing host</summary>
+        <pre><code>{'cloud/connect open ' + host + '\ncloud/connect verify ' + host}</code></pre>
+      </details>
       <p>Keep the SSH tunnel open to finish n8n account setup and connect the remote Hub. The services continue on the server when you close the tunnel.</p>
     </>}
     <p>The installer creates a separate workspace. Before moving a schedule, reconcile pending destination actions, retire its source trigger, then activate and verify the destination copy. Bind credentials and replace any workers or models that require your Mac.</p>
