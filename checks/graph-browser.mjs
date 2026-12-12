@@ -186,6 +186,7 @@ test('the production graph preserves execution topology, safe node evidence, and
     browser = await chromium.launch(env.HUB_UI_CHANNEL ? { channel: env.HUB_UI_CHANNEL } : {});
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
     const page = await context.newPage();
+    await page.clock.install();
     const pageErrors = [];
     const contrastErrors = [];
     page.on('pageerror', error => pageErrors.push(error.message));
@@ -288,12 +289,31 @@ test('the production graph preserves execution topology, safe node evidence, and
     await page.goto(route('tickets', '44'));
     await exact(inspector(page), 'n8n redacted execution data').waitFor();
     assert.equal(await exact(inspector(page), 'Output items').count(), 0);
+    const reads = [];
+    const countDetails = req => {
+      const path = new URL(req.url()).pathname;
+      if (path.startsWith('/api/n8n/workflows/tickets')) reads.push(path);
+    };
+    page.on('request', countDetails);
+    const tick = page.waitForResponse(response => new URL(response.url()).pathname === '/api/n8n');
+    await page.clock.fastForward(11_000);
+    await tick;
+    assert.deepEqual(reads, [], 'A finished execution and its workflow history should stay idle between refreshes');
+    const manual = page.waitForResponse(res => res.url().endsWith('/executions/44'));
+    await page.getByRole('button', { name: 'Refresh snapshot' }).click();
+    await manual;
+    assert.equal(reads.length, 1, 'Manual refresh reads just the selected snapshot');
+    page.off('request', countDetails);
     await page.goto(route('tickets', '45'));
     await exact(inspector(page), 'Execution evidence is unavailable.').waitFor();
     await page.goto(route('tickets', '46'));
     await exact(page.locator('.hub-graph-toolbar-meta'), 'Running in n8n').waitFor();
     await exact(inspector(page), 'n8n has not supplied progress for this node.').waitFor();
     assert.equal(await viewport(page).locator('.hub-graph-node[data-active="true"]').count(), 0);
+
+    const activeRefresh = page.waitForResponse(res => res.url().endsWith('/executions/46'));
+    await page.clock.fastForward(5_500);
+    assert.ok((await activeRefresh).ok(), 'Running executions still refresh on the fast interval');
 
     await page.goto(route('batch'));
     await nodeButton(page, 'Batch stage 001').waitFor();

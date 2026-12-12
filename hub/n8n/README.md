@@ -2,6 +2,8 @@
 
 Automation Hub observes the configured n8n instance automatically, even when the interface is closed and the Hub service is running. It polls the Public API every 15 seconds under normal conditions, backs off on failed reads, and projects workflow/version/run records and native schedules. Open a workflow or execution in n8n to see data behind n8n's own access controls.
 
+While the window is visible, a selected active execution refreshes every five seconds. A finished execution refreshes once a minute, with its workflow history refreshed every 30 seconds. Use **Refresh** to check immediately. The window pauses that polling when hidden and refreshes on return. Closing the window leaves the independent n8n observer running.
+
 ## Configure the Hub process
 
 | Environment setting | Purpose |

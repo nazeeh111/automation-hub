@@ -78,20 +78,36 @@ export function useResource(api, path, pollMs = 0) {
       if (request.current === controller) request.current = null;
     }
   }, [api, path]);
+  const current = state.api === api && state.path === path ? state : null;
+  const delay = path === null ? 0 : typeof pollMs === 'function' ? pollMs(current?.data) : pollMs;
   useEffect(() => {
     if (path === null) return;
     refresh();
-    const wake = () => { if (!document.hidden) refresh({ quiet: true }); };
     window.addEventListener('online', refresh);
-    if (pollMs) document.addEventListener('visibilitychange', wake);
-    const poll = pollMs ? window.setInterval(wake, pollMs) : null;
     return () => {
       request.current?.abort();
-      if (poll !== null) window.clearInterval(poll);
-      document.removeEventListener('visibilitychange', wake);
       window.removeEventListener('online', refresh);
     };
-  }, [refresh, pollMs]);
+  }, [path, refresh]);
+  // Changing cadence after a response must not trigger a second immediate read.
+  useEffect(() => {
+    if (!delay) return;
+    let timer;
+    const poll = () => { if (!document.hidden) refresh({ quiet: true }); };
+    const visibility = () => {
+      window.clearInterval(timer);
+      if (!document.hidden) {
+        poll();
+        timer = window.setInterval(poll, delay);
+      }
+    };
+    if (!document.hidden) timer = window.setInterval(poll, delay);
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', visibility);
+    };
+  }, [delay, refresh]);
   if (path === null) return { data:null,error:'',loading:false,refresh };
-  return state.api===api && state.path===path ? { ...state, refresh } : { data:null,error:'',loading:true,refresh };
+  return current ? { ...current, refresh } : { data:null,error:'',loading:true,refresh };
 }

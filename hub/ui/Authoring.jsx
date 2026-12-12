@@ -246,7 +246,7 @@ function BuildReceipts({ detail }) {
 
 function RequestDetail({ api, id, capabilities, back, onChanged }) {
   const route = `/api/author/${encodeURIComponent(id)}`;
-  const { data, loading, error, refresh } = useResource(api, route);
+  const { data, loading, error, refresh } = useResource(api, route, request => activeBuild(request?.operation) ? 1200 : 0);
   const [pending, setPending] = useState('');
   const [failure, setFailure] = useState('');
   const [confirmation, setConfirmation] = useState(null);
@@ -256,13 +256,6 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
   const command = useRef(null);
   const heading = useRef(null);
   useEffect(() => { heading.current?.focus(); }, []);
-  useEffect(() => {
-    if (!building) return;
-    const poll = window.setInterval(() => {
-      if (!document.hidden) refresh({ quiet: true });
-    }, 1200);
-    return () => window.clearInterval(poll);
-  }, [building, refresh]);
 
   async function action(operation, body) {
     setFailure('');

@@ -10,6 +10,20 @@ const workflowRoute = id => `/api/n8n/workflows/${encodeURIComponent(id)}`;
 const executionRoute = (id, run) => `${workflowRoute(id)}/executions/${encodeURIComponent(run)}`;
 const publishedVersion = workflow => workflow?.active === true && !workflow.archived ? workflow.activeVersionId : null;
 
+const activeRun = run => ['new', 'queued', 'running', 'waiting'].includes(run?.status);
+
+function pollExecution(data) {
+  if (data?.observationState === 'offline') return 15_000;
+  const terminal = ['success', 'error', 'crashed', 'canceled'].includes(data?.execution?.status);
+  return terminal && !data.unresolved?.length ? 60_000 : 5_000;
+}
+
+function pollWorkflow(data) {
+  if (data?.observationState === 'offline') return 15_000;
+  return data?.executions?.some(activeRun) || data?.workflow?.publication === 'in_progress' ||
+    data?.unresolved?.length ? 5_000 : 15_000;
+}
+
 function versionRole(workflow, versionId) {
   const current = workflow?.versionId && workflow.versionId === versionId;
   const published = publishedVersion(workflow) === versionId;
@@ -264,7 +278,7 @@ function SnapshotSelector({workflowId,history,value}) {
 function Snapshot({ api, id, item, type, close, onChanged, workflowName,history,instanceId,sample }) {
   const route = type === 'execution' ? executionRoute(id, item.id)
     : `${workflowRoute(id)}/versions/${encodeURIComponent(item.versionId)}`;
-  const { data, error, loading, refresh } = useResource(api, route, type === 'execution' && !sample ? 5_000 : 0);
+  const { data, error, loading, refresh } = useResource(api, route, type === 'execution' && !sample ? pollExecution : 0);
   const [operation, setOperation] = useState('');
   const [actionItem, setActionItem] = useState(null);
   const [accepted, setAccepted] = useState('');
@@ -395,7 +409,8 @@ function ProviderAccess({ api, workflowId, instanceId, versionId, openByDefault 
 
 function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChanged, instanceId,sample,openProviderAccess }) {
   const route = workflowRoute(id);
-  const { data, loading, error, refresh } = useResource(api, route, sample ? 0 : 5_000);
+  const historyPoll = executionId || versionId ? 30_000 : pollWorkflow;
+  const { data, loading, error, refresh } = useResource(api, route, sample ? 0 : historyPoll);
   const snapshot = executionId ? { type: 'execution', item: { id: executionId } } :
     versionId ? {type:'version',item:{versionId}} : null;
   const [operation, setOperation] = useState('');
@@ -513,7 +528,7 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
 function LatestRunBrief({api, history, sample, instanceId}) {
   const {workflow} = history;
   const latest = workflow.latestExecution;
-  const active = ['new','queued','running','waiting'].includes(latest.status);
+  const active = activeRun(latest);
   const snapshot = useResource(api, executionRoute(workflow.id, latest.id), active && !sample ? 5_000 : 0);
   return <RunBrief history={history} data={snapshot.data} sample={sample}>
     {snapshot.error && <p className="viz-brief-note">Run details could not be refreshed.</p>}
@@ -563,7 +578,7 @@ export default function Workflows({ api, resource, workflowId, workflowName, exe
           <details className="hub-disclosure">
           <summary>Accounts and keys</summary>
           <dl className="hub-facts">
-            {local ? <div><dt>Draft with Codex</dt><dd>In Terminal, install the Codex CLI with <code>npm install -g @openai/codex</code>, then run <code>codex login</code> and sign in with ChatGPT. Studio uses that sign-in for local drafts. No OpenAI or n8n API key is needed for this path.</dd></div> : <div><dt>Draft with an agent</dt><dd>Connect a compatible MCP client to n8n. Studio’s built-in Codex action needs its own CLI installation and sign-in on the Hub host.</dd></div>}
+            {local ? <div><dt>Draft with Codex</dt><dd>Studio uses your existing Codex CLI sign-in. If the CLI is missing, install it with <code>npm install -g @openai/codex</code>. To sign in with ChatGPT, run <code>codex login</code>. No OpenAI or n8n API key is needed for a local draft.</dd></div> : <div><dt>Draft with an agent</dt><dd>Connect a compatible MCP client to n8n. Studio’s built-in Codex action needs its own CLI installation and sign-in on the Hub host.</dd></div>}
             <div><dt>Read or publish in n8n</dt><dd>Create an n8n read key to load workflows and runs. Use a separate n8n publication key when you’re ready to publish.</dd></div>
             <div><dt>Credentials used by a workflow</dt><dd>Add a service credential in n8n only when the workflow calls that service, such as OpenAI.</dd></div>
           </dl>
