@@ -33,6 +33,20 @@ export function readSettings(directory) {
   }
 }
 
+// Only the startup loader can establish which values came from this file.
+// A matching value inherited from launchd still wins on the next restart.
+const fileKeys = new WeakMap();
+export function applyServiceEnvironment(env, values) {
+  const loaded = new Set();
+  for (const [key, value] of Object.entries(values)) {
+    if (Object.hasOwn(env, key)) continue;
+    env[key] = value;
+    loaded.add(key);
+  }
+  fileKeys.set(env, loaded);
+  return env;
+}
+
 export function connectionState({ values }, env, engine) {
   if (values.HUB_N8N_API_KEY && values.HUB_N8N_API_KEY !== env.HUB_N8N_API_KEY) return 'restart_required';
   if (env.HUB_N8N_API_KEY) return 'configured';
@@ -64,7 +78,7 @@ const mcpSetting = 'HUB_N8N_MCP_TOKEN';
 export function canReplaceKey({ text, values }, env, engine, name) {
   const publisher = name === 'HUB_AUTHOR_N8N_API_KEY';
   const url = publisher ? 'HUB_AUTHOR_N8N_URL' : 'HUB_N8N_URL';
-  if (!engine?.scheduleVersion || !values[name] || values[name] !== env[name]) return false;
+  if (!fileKeys.get(env)?.has(name) || !engine?.scheduleVersion || !values[name] || values[name] !== env[name]) return false;
   if (![env, values].every(source => source[url]?.replace(/\/$/, '') === engine.origin &&
     (!publisher || source.HUB_AUTHOR_N8N_CONTAINER === `${managedProject}-n8n-1`))) return false;
   const assignments = text.split('\n').filter(line => new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`).test(line));

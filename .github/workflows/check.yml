@@ -42,6 +42,9 @@ jobs:
       - name: Verify native scheduling, execution controls, MCP and offline recovery
         if: ${{ !cancelled() }}
         run: node checks/n8n-live.mjs
+      - name: Save scoped credentials and reconnect to native MCP after service restart
+        if: ${{ !cancelled() }}
+        run: node checks/connect-live.mjs --browser
       - name: Verify credential binding and operator approval
         if: ${{ !cancelled() }}
         run: node checks/author-credentials-live.mjs --browser

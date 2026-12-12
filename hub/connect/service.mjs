@@ -35,6 +35,9 @@ export function createConnectRoute({ project = managedProject, env = process.env
     const canReplace = state === 'configured' && canReplaceKey(settings, env, engine, name);
     const status = { state, revision, ...(engine && { editorUrl: engine.origin }), ...(state === 'configured' && { canReplace }) };
     if (method === 'GET') return status;
+    if (typeof isReservedCredential !== 'function') {
+      throw problem(503, 'connect_guard_unavailable', 'Reopen Automation Hub to verify local credentials before connecting.');
+    }
     const keyField = mcp ? 'mcpToken' : publication ? 'publicationKey' : 'readKey';
     const fields = new Set(['revision', keyField]);
     if (!mcp && body?.replace === true) fields.add('replace');
@@ -55,7 +58,7 @@ export function createConnectRoute({ project = managedProject, env = process.env
         throw problem(422, 'connect_mcp_token', 'Paste the full native n8n MCP access token without surrounding text.');
       }
       const otherKeys = [env, settings.values].flatMap(source => [source.HUB_N8N_API_KEY, source.HUB_AUTHOR_N8N_API_KEY]);
-      if (otherKeys.includes(token) || await isReservedCredential?.(token)) {
+      if (otherKeys.includes(token) || await isReservedCredential(token)) {
         throw problem(422, 'connect_mcp_separate_key', 'Use the native MCP access token from n8n Instance-level MCP settings.');
       }
       await checkReadKey(engine.origin, settings.values.HUB_N8N_API_KEY || env.HUB_N8N_API_KEY);
@@ -83,7 +86,7 @@ export function createConnectRoute({ project = managedProject, env = process.env
     if (typeof readKey !== 'string' || !credential.test(readKey)) {
       throw problem(422, 'connect_credentials', publication ? 'Paste the full n8n publication key without spaces or surrounding text.' : 'Paste the full n8n read key without spaces or surrounding text.');
     }
-    if (await isReservedCredential?.(readKey)) {
+    if (await isReservedCredential(readKey)) {
       throw problem(422, 'connect_credentials', 'Use an n8n API key, separate from the Hub’s local access tokens.');
     }
     if (publication) {

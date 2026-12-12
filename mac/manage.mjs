@@ -216,7 +216,7 @@ function stageBundle(bundle, settings) {
     },
   });
   cpSync(join(project, 'dist'), join(resources, 'dist'), { recursive: true });
-  cpSync(join(mac, 'service-environment.mjs'), join(resources, 'service-environment.mjs'));
+  cpSync(join(mac, 'service-environment.mjs'), join(resources, 'mac', 'service-environment.mjs'));
   for (const file of ['package.json', 'package-lock.json', 'LICENSE']) {
     cpSync(join(project, file), join(resources, file));
   }
@@ -248,7 +248,7 @@ function stageAgent(path, settings) {
   <key>ProgramArguments</key><array>
     <string>${xml(process.execPath)}</string>
     <string>--import</string>
-    <string>${xml(pathToFileURL(join(resources, 'service-environment.mjs')).href)}</string>
+    <string>${xml(pathToFileURL(join(resources, 'mac', 'service-environment.mjs')).href)}</string>
     <string>${xml(join(resources, 'hub', 'service.mjs'))}</string>
   </array>
   <key>WorkingDirectory</key><string>${xml(resources)}</string>

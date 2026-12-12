@@ -123,7 +123,7 @@ function startService(engineOrigin, serviceBundle = bundle) {
     ['ProgramArguments', 'array'],
     ['ProgramArguments.0', 'string', process.execPath],
     ['ProgramArguments.1', 'string', '--import'],
-    ['ProgramArguments.2', 'string', pathToFileURL(join(resources, 'service-environment.mjs')).href],
+    ['ProgramArguments.2', 'string', pathToFileURL(join(resources, 'mac', 'service-environment.mjs')).href],
     ['ProgramArguments.3', 'string', join(resources, 'hub', 'service.mjs')],
     ['WorkingDirectory', 'string', resources],
     ['EnvironmentVariables', 'dictionary'],
