@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import {
   closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync,
-  readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
+  readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -348,11 +348,11 @@ function installedValue(path, key) {
   return run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).replace(/\n$/, '');
 }
 
-async function snapshot(directory) {
+async function snapshot(directory, options) {
   const folder = directory + ' Backups';
   privateDirectory(folder);
   const destination = join(folder, 'hub-' + new Date().toISOString().replaceAll(':', '-'));
-  await backupHub(directory, destination);
+  await backupHub(directory, destination, options);
   console.log(`Verified private Hub backup: ${destination}`);
 }
 
@@ -384,7 +384,6 @@ async function install() {
   const wasLoaded = loaded();
   if (wasLoaded && !hadPlist) throw new Error(`LaunchAgent label already in use: ${target}`);
   privateDirectory(settings.dataDirectory);
-  prepareLogs(settings.dataDirectory);
   buildWeb();
   const bundleStage = stageIn(applications);
   let agentStage;
@@ -402,9 +401,12 @@ async function install() {
       await bootout();
       stopped = true;
     }
-    if ((hadBundle || hadPlist) && existsSync(join(settings.dataDirectory, 'service-lock.sqlite'))) {
-      await snapshot(settings.dataDirectory);
+    // A restored data tree intentionally has no lease. A retained tree may
+    // also outlive both the LaunchAgent and the app. Protect either before swap.
+    if (readdirSync(settings.dataDirectory).length) {
+      await snapshot(settings.dataDirectory, { initializeLease: true });
     }
+    prepareLogs(settings.dataDirectory);
     undoBundle = publish(bundle, installedBundle, hadBundle);
     undoAgent = publish(agent, installedPlist, hadPlist);
     await bootstrap();
