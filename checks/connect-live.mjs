@@ -203,6 +203,10 @@ async function main() {
     await editor('mcp/settings', 'PATCH', { mcpAccessEnabled: true });
     const { apiKey: mcpToken } = await editor('mcp/api-key', 'GET');
     assert.equal(typeof mcpToken, 'string');
+    if (process.argv.includes('--codex')) {
+      const { verifyEngineClients } = await import('./engine-clients.mjs');
+      await verifyEngineClients(port, mcpToken, { codexOnly: true });
+    }
     if (process.argv.includes('--browser')) {
       const { chromium } = await import('playwright');
       const browser = await chromium.launch();
@@ -219,11 +223,12 @@ async function main() {
       }
     }
     const mcpRoute = createConnectRoute({ project, env: { ...ambient, ...values } });
-    const mcpArgs = { path: '/api/connect/mcp', directory, role: 'ui' };
-    const mcpStatus = await mcpRoute({ ...mcpArgs, method: 'GET' });
+    hub = await startHub({ directory, port: 0, modules: { connect: { connectRoute: mcpRoute } } });
+    const mcpStatus = await send('mcp', 200);
     assert.equal(mcpStatus.state, 'ready');
-    assert.deepEqual(await mcpRoute({ ...mcpArgs, method: 'POST',
-      body: { revision: mcpStatus.revision, mcpToken } }), { state: 'restart_required' });
+    assert.deepEqual(await send('mcp', 200, { revision: mcpStatus.revision, mcpToken }), { state: 'restart_required' });
+    await hub.close();
+    hub = undefined;
     const mcpSaved = parseEnv(await readFile(settings, 'utf8'));
     assert.ok(mcpSaved.HUB_N8N_MCP_TOKEN === mcpToken);
     assert.deepEqual(Object.keys(mcpSaved).filter(key => !Object.hasOwn(values, key)), ['HUB_N8N_MCP_TOKEN']);

@@ -114,6 +114,14 @@ test('a quiescent Hub snapshot restores workflow preferences and redacted n8n ob
     await restoreHub(snapshot, restored);
     await assert.rejects(restoreHub(snapshot, restored), { code: 'EEXIST' });
     assert.equal((await lstat(join(restored, 'ui.token'))).mode & 0o777, 0o600);
+    const beforeUpgrade = join(root, 'before-upgrade');
+    await assert.rejects(backupHub(restored, beforeUpgrade), BusyHub);
+    await backupHub(restored, beforeUpgrade, { initializeLease: true });
+    assert.deepEqual(JSON.parse(await readFile(join(beforeUpgrade, 'manifest.json'))).files,
+      JSON.parse(await readFile(join(snapshot, 'manifest.json'))).files);
+    assert.equal((await lstat(join(restored, 'service-lock.sqlite'))).mode & 0o777, 0o600);
+    await assert.rejects(lstat(join(beforeUpgrade, 'data', 'service-lock.sqlite')), { code: 'ENOENT' });
+    await backupHub(restored, join(root, 'retained-data'), { initializeLease: true });
     delete process.env.HUB_N8N_API_KEY;
     hub = await startHub({ directory: restored, port: 0, modules: { n8n } });
     assert.equal((await request('health', token)).status, 200);

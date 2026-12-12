@@ -186,6 +186,7 @@ test('the production graph preserves execution topology, safe node evidence, and
     browser = await chromium.launch(env.HUB_UI_CHANNEL ? { channel: env.HUB_UI_CHANNEL } : {});
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' });
     const page = await context.newPage();
+    await page.clock.install();
     const pageErrors = [];
     const contrastErrors = [];
     page.on('pageerror', error => pageErrors.push(error.message));
@@ -195,6 +196,15 @@ test('the production graph preserves execution topology, safe node evidence, and
     const graphWorkflow = rail.getByRole('link', { name: graphName, exact: true });
     await graphWorkflow.waitFor();
     await page.getByRole('heading', { name: 'Workflow library' }).waitFor();
+    const inbox = rail.getByRole('link', { name: 'Needs you 2', exact: true });
+    await capture(page, 'automation-hub-library');
+    await inbox.click();
+    const failed = page.getByRole('link', { name: /Route incoming tickets.*Inspect failure/ });
+    assert.match(await failed.getAttribute('href'), /workflow=tickets&execution=43&instance=n8n-/);
+    await failed.click();
+    await page.getByRole('heading', { name: 'Route incoming tickets', exact: true }).waitFor();
+    assert.match(page.url(), /execution=43/);
+    await rail.getByRole('link', { name: 'Automation Hub', exact: true }).click();
     await rail.getByRole('button', { name: `Favorite ${graphName}` }).click();
     await rail.getByRole('button', { name: `Unfavorite ${graphName}` }).waitFor();
     await page.reload();
@@ -211,7 +221,7 @@ test('the production graph preserves execution topology, safe node evidence, and
     const progress = page.getByRole('region', { name: 'Related worker batches' });
     await progress.getByRole('heading', { name: 'Needs you' }).waitFor();
     await exact(page.getByRole('region', { name: 'Automation summary' }), 'Projected from n8n schedule').waitFor();
-    await rail.getByRole('link', { name: 'Needs you 1', exact: true }).waitFor();
+    await inbox.waitFor();
     const action = progress.getByRole('link', { name: /queue-fixture \/ second/ });
     assert.equal(await action.getAttribute('href'), '#automations?view=workers&run=queue-fixture&item=second');
     await setTheme(page, 'light');
@@ -279,12 +289,31 @@ test('the production graph preserves execution topology, safe node evidence, and
     await page.goto(route('tickets', '44'));
     await exact(inspector(page), 'n8n redacted execution data').waitFor();
     assert.equal(await exact(inspector(page), 'Output items').count(), 0);
+    const reads = [];
+    const countDetails = req => {
+      const path = new URL(req.url()).pathname;
+      if (path.startsWith('/api/n8n/workflows/tickets')) reads.push(path);
+    };
+    page.on('request', countDetails);
+    const tick = page.waitForResponse(response => new URL(response.url()).pathname === '/api/n8n');
+    await page.clock.fastForward(11_000);
+    await tick;
+    assert.deepEqual(reads, [], 'A finished execution and its workflow history should stay idle between refreshes');
+    const manual = page.waitForResponse(res => res.url().endsWith('/executions/44'));
+    await page.getByRole('button', { name: 'Refresh snapshot' }).click();
+    await manual;
+    assert.equal(reads.length, 1, 'Manual refresh reads just the selected snapshot');
+    page.off('request', countDetails);
     await page.goto(route('tickets', '45'));
     await exact(inspector(page), 'Execution evidence is unavailable.').waitFor();
     await page.goto(route('tickets', '46'));
     await exact(page.locator('.hub-graph-toolbar-meta'), 'Running in n8n').waitFor();
     await exact(inspector(page), 'n8n has not supplied progress for this node.').waitFor();
     assert.equal(await viewport(page).locator('.hub-graph-node[data-active="true"]').count(), 0);
+
+    const activeRefresh = page.waitForResponse(res => res.url().endsWith('/executions/46'));
+    await page.clock.fastForward(5_500);
+    assert.ok((await activeRefresh).ok(), 'Running executions still refresh on the fast interval');
 
     await page.goto(route('batch'));
     await nodeButton(page, 'Batch stage 001').waitFor();

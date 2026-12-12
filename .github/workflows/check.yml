@@ -12,7 +12,7 @@ concurrency:
 jobs:
   local-service:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -26,11 +26,54 @@ jobs:
       - run: npx --no-install playwright install --with-deps chromium
       - run: docker pull docker.n8n.io/n8nio/n8n:2.50.9@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573
       - run: npm test
+        if: github.event_name != 'workflow_dispatch'
+      - name: Run the complete Studio, worker and previous-image recovery suite
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          HUB_CHECK_N8N_UPGRADE: '1'
+          HUB_STUDIO_PROOF: '1'
+          HUB_STUDIO_PROOF_BROWSER: '1'
+          HUB_STUDIO_CONTEXT_PROOF: '1'
+          HUB_CHECK_PROVIDER_NATIVE: '1'
+          HUB_CHECK_PROVIDER_BROWSER: '1'
+        run: |
+          docker pull docker.n8n.io/n8nio/n8n:2.49.8@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33
+          npm run build
+          npm exec --yes --package=@openai/codex@0.177.1 -- bash -ec 'HUB_WORKER_CODEX_EXECUTABLE="$(command -v codex)" npm test'
       - run: node checks/engine-switchback.mjs
       - run: npm run test:e2e
+        env:
+          GRAPH_CAPTURE: '1'
+      - name: Keep synthetic UI checks for visual review
+        if: github.event_name == 'pull_request' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: operator-screens
+          retention-days: 1
+          path: |
+            test-results/first-use.png
+            test-results/graph/automation-hub-*.png
+      - name: Verify native scheduling, execution controls, MCP and offline recovery
+        if: ${{ !cancelled() }}
+        run: node checks/n8n-live.mjs
+      - name: Save scoped credentials and reconnect to native MCP after service restart
+        if: ${{ !cancelled() }}
+        run: npm exec --yes --package=@openai/codex@0.177.1 -- node checks/connect-live.mjs --browser --codex
+      - name: Verify credential binding and operator approval
+        if: ${{ !cancelled() }}
+        run: node checks/author-credentials-live.mjs --browser
+      - name: Exercise the Codex CLI against a local response fixture and publish to disposable n8n
+        if: ${{ !cancelled() }}
+        run: npm exec --yes --package=@openai/codex@0.177.1 -- node checks/author-proof.mjs --fixture-codex --browser
+      - name: Verify native ingress, delivery, batch recovery and provider-neutral endpoints
+        if: github.event_name == 'workflow_dispatch' && !cancelled()
+        run: npm exec --yes --package=@openai/codex@0.177.1 -- npm run acceptance -- ingress artifacts batch models
+      - name: Verify isolated remote workers, reporting and authoring
+        if: github.event_name == 'workflow_dispatch' && !cancelled()
+        run: npm run acceptance -- remote
   macos-bundle:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -39,7 +82,30 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Check out the previous Mac release for upgrade verification
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 63baf7aeb71c786f9ec2113a4706747d49868818
+          path: .work/previous-release
+      - name: Build the previous signed app with its own lockfile
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: .work/previous-release
+        run: |
+          bash mac/hub build
+          echo "HUB_MAC_PREVIOUS_BUNDLE=$PWD/mac/.build/Automation Hub Next.app" >> "$GITHUB_ENV"
       - run: bash mac/hub build
+      - name: Test signed application, persistent preferences and n8n snapshots in WKWebView
+        run: node checks/mac-smoke.mjs
+      - name: Verify actual install, backup, recovery and upgrades in a disposable home
+        if: github.event_name == 'workflow_dispatch' && !cancelled()
+        run: node checks/mac-upgrade.mjs
+      - name: Exercise sandboxed sign-in, handoff and receipt recovery on a disposable site
+        if: ${{ !cancelled() }}
+        run: |
+          npx --no-install playwright install chromium
+          node checks/browser-session-live.mjs
       - run: codesign --verify --deep --strict "mac/.build/Automation Hub Next.app"
       - name: Verify the bundled cloud installer revision
         run: |

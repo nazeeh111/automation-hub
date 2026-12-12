@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -45,6 +47,18 @@ async function request(origin, path, { method = 'GET', headers = {}, body, statu
     throw error;
   }
   return { response, data };
+}
+
+// Docker Desktop routes a container to the Mac's loopback over
+// host.docker.internal. Native Linux Docker needs its own loopback ports.
+async function linuxPorts() {
+  const sockets = [createServer(), createServer()];
+  try {
+    await Promise.all(sockets.map(socket => once(socket.listen(0, '127.0.0.1'), 'listening')));
+    return sockets.map(socket => socket.address().port);
+  } finally {
+    await Promise.all(sockets.map(socket => new Promise(resolve => socket.close(resolve))));
+  }
 }
 
 export async function startInstance() {
@@ -144,13 +158,18 @@ export async function startInstance() {
   try {
     const context = await docker('context', 'inspect', '--format', '{{.Endpoints.docker.Host}}');
     assert.ok(context.startsWith('unix://') && (!process.env.DOCKER_HOST || process.env.DOCKER_HOST.startsWith('unix://')),
-      'Use a local Docker Desktop Unix socket for the macOS path proof');
-    await docker('run', '--detach', '--rm', '--pull=never', '--name', name, '-p', '127.0.0.1::5678',
+      'Use a local Docker Unix socket for the batch rehearsal');
+    const [port, broker] = process.platform === 'linux' ? await linuxPorts() : [];
+    const network = port
+      ? ['--network=host', '-e', 'N8N_LISTEN_ADDRESS=127.0.0.1', '-e', 'N8N_PORT=' + port,
+        '-e', 'N8N_RUNNERS_BROKER_LISTEN_ADDRESS=127.0.0.1', '-e', 'N8N_RUNNERS_BROKER_PORT=' + broker]
+      : ['-p', '127.0.0.1::5678'];
+    await docker('run', '--detach', '--rm', '--pull=never', '--name', name, ...network,
       '--tmpfs', '/home/node/.n8n:uid=1000,gid=1000,mode=0700',
       '-e', 'N8N_SECURE_COOKIE=false', '-e', 'N8N_DIAGNOSTICS_ENABLED=false',
       '-e', 'N8N_VERSION_NOTIFICATIONS_ENABLED=false', '-e', 'N8N_TEMPLATES_ENABLED=false', image);
     launched = true;
-    n8nOrigin = `http://${await docker('port', name, '5678/tcp')}`;
+    n8nOrigin = port ? 'http://127.0.0.1:' + port : `http://${await docker('port', name, '5678/tcp')}`;
     await eventually('disposable n8n readiness', async () => {
       const response = await fetch(`${n8nOrigin}/healthz/readiness`, { signal: AbortSignal.timeout(2_000) }).catch(() => null);
       return response?.ok;
@@ -179,7 +198,7 @@ export async function startInstance() {
       'Install the repository Chromium with npm run browser:install');
     return {
       hubOrigin, worker, n8n, stop, codex: Boolean(codex),
-      dockerHubOrigin: `http://host.docker.internal:${new URL(hubOrigin).port}`,
+      dockerHubOrigin: port ? hubOrigin : `http://host.docker.internal:${new URL(hubOrigin).port}`,
       async restartHub() {
         const previous = hubOrigin;
         assert.equal((await stopHub('SIGKILL')).signal, 'SIGKILL');

@@ -1,6 +1,6 @@
 # Reporting from the local service
 
-Run `node hub/report.mjs summary` or `node hub/report.mjs events` from this checkout while the Hub service is running. Closing the macOS window does not end the feed. The client reads the private endpoint file, verifies a fresh challenge, and uses **only the reporter credential**. Set `HUB_DATA_DIR` for a non-default installation.
+Run `node hub/report.mjs summary` for counts, `node hub/report.mjs outbound` for the receiver projection, or `node hub/report.mjs events` from this checkout while the Hub service is running. Closing the macOS window does not end the feed. The client reads the private endpoint file, verifies a fresh challenge, and uses **only the reporter credential**. Set `HUB_DATA_DIR` for a non-default installation.
 
 For a separate local client, provision the contents of `reporter.token` using a private secret source. Send it in `Authorization: Bearer …` to these endpoints. It cannot access workflow bodies, run items, or mutation endpoints.
 

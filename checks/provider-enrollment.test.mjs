@@ -52,6 +52,7 @@ test('local operator enrolls a neutral author client without browser credentials
       if (path === '/api/n8n') return { connection, workflows: [sample] };
       if (path === '/api/n8n/workflows/heartbeat') return {
         connection, workflow: sample, executions: [], versions: [], observationState: 'observed',
+        observations: { graph: { observationState: 'observed' } }, graph: { nodes: [], edges: [] },
       };
       return { runs: [] };
     } },

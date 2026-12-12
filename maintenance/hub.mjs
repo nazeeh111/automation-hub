@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { lstat, mkdir, readFile, readdir } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -36,7 +36,7 @@ async function separate(source, destination) {
   if (contains(source, targetParent)) throw new BackupError('Choose a destination outside the source tree.');
 }
 
-export async function backupHub(source, destination) {
+export async function backupHub(source, destination, { initializeLease = false } = {}) {
   source = await privateDirectory(source);
   await separate(source, destination);
   await assertQuiescent(source);
@@ -46,7 +46,12 @@ export async function backupHub(source, destination) {
     lockStat = await lstat(lock);
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    throw new BusyHub('Hub backup skipped: the new private service has not initialized its lease.');
+    if (!initializeLease) throw new BusyHub('Hub backup skipped: the new private service has not initialized its lease.');
+    // Restore omits this machine-local SQLite lease. Reserve it exclusively
+    // for the installer, then use the same lock and quiescence checks as usual.
+    const fresh = await open(lock, 'wx', 0o600);
+    await fresh.close();
+    lockStat = await lstat(lock);
   }
   if (!lockStat.isFile() || lockStat.nlink !== 1 || lockStat.uid !== process.getuid() || (lockStat.mode & 0o022)) {
     throw new BackupError('The Hub service lease is not an owner-controlled regular file.');

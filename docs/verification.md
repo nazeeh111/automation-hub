@@ -4,6 +4,8 @@ For workflow-specific acceptance, start with the [criteria map](automation-accep
 
 Run with Node 24.14+ from this repository. The browser checks use the production build and fresh local state. Docker checks create their own disposable n8n instances and synthetic credentials; do not configure them with a personal workspace.
 
+Use **Actions → Check → Run workflow** for the extended release checks. This adds Studio HTTP and polling fixtures, author grants, the Codex worker CLI with a local response fixture, a prior-image n8n restore, transfer and batch recovery, and isolated remote workers. On macOS it also boots the signed 1.2.2 service before the candidate and tests the installer with a disposable home. The routine pull-request checks use the current release only. Neither path signs in to a model account or deploys to a rented host.
+
 ```sh
 npm ci
 npm run browser:install

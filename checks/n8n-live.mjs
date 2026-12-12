@@ -81,6 +81,7 @@ try {
   ];
   const intervalCases = [
     { field: 'minutes', minutesInterval: 5 },
+    { field: 'seconds', secondsInterval: 7 },
     { field: 'hours' },
     { field: 'days' },
     { field: 'weeks', triggerAtDay: [2, 4] },
@@ -116,6 +117,12 @@ try {
     const from = Date.parse(start);
     const ours = occurrences(cronFields(expression), timezone, from, from + 7 * 86400000, count);
     assert.deepEqual(ours.map(instant => new Date(instant).toISOString()), nativeDST[index]);
+    if (expression === '30 1 * * *') {
+      const split = Date.parse('2026-11-01T06:05:00Z');
+      const first = occurrences(cronFields(expression), timezone, from, split, count);
+      const next = occurrences(cronFields(expression), timezone, split, from + 7 * 86400000, count - first.length);
+      assert.deepEqual([...first, ...next].map(instant => new Date(instant).toISOString()), nativeDST[index]);
+    }
   });
   intervalCases.forEach((rule, index) => {
     const schedule = { state: 'active', timezone, triggers: [{ ...trigger, rules: [rule] }] };

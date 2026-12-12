@@ -2,12 +2,13 @@ import { spawnSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import {
   closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync,
-  readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
+  readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { backupHub } from '../maintenance/hub.mjs';
 
 const mac = dirname(fileURLToPath(import.meta.url));
 const project = dirname(mac);
@@ -118,7 +119,8 @@ function trustedExecutable(path) {
 
 function serviceTools() {
   const search = ['/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin',
-    '/Applications/Docker.app/Contents/Resources/bin', dirname(process.execPath)];
+    '/Applications/Docker.app/Contents/Resources/bin', '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin',
+    '/Applications/Codex.app/Contents/Resources', dirname(process.execPath)];
   const path = [...new Set(search)].filter(directory => {
     if (!existsSync(directory)) return false;
     const entry = statSync(directory);
@@ -200,20 +202,21 @@ function stageBundle(bundle, settings) {
   <key>HubNodeDirectory</key><string>${xml(dirname(process.execPath))}</string>
   <key>HubDataDirectory</key><string>${xml(settings.dataDirectory)}</string>
   <key>HubN8NEditorPort</key><integer>${settings.editorPort}</integer>`);
-  const iconset = join(dirname(bundle), 'AutomationHubNext.iconset');
-  mkdirSync(iconset);
-  run('/usr/bin/swift', [join(mac, 'Icon.swift'), iconset]);
-  run('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'AutomationHubNext.icns')]);
+  cpSync(join(mac, 'AutomationHubNext.icns'), join(resources, 'AutomationHubNext.icns'));
   run('/usr/bin/swiftc', [
     '-O', '-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos13.0`,
     '-o', join(executables, 'AutomationHubNext'),
     join(mac, 'Endpoint.swift'), join(mac, 'main.swift'),
   ]);
   cpSync(join(project, 'hub'), join(resources, 'hub'), {
-    recursive: true, filter: source => basename(source) !== 'node_modules',
+    recursive: true, filter: source => {
+      const file = lstatSync(source);
+      if (file.isDirectory()) return basename(source) !== 'node_modules' && !basename(source).startsWith('.');
+      return file.isFile() && (/\.(?:mjs|cjs|md)$/.test(source) || source === join(project, 'hub', 'sample', 'evidence.json'));
+    },
   });
   cpSync(join(project, 'dist'), join(resources, 'dist'), { recursive: true });
-  cpSync(join(mac, 'service-environment.mjs'), join(resources, 'service-environment.mjs'));
+  cpSync(join(mac, 'service-environment.mjs'), join(resources, 'mac', 'service-environment.mjs'));
   for (const file of ['package.json', 'package-lock.json', 'LICENSE']) {
     cpSync(join(project, file), join(resources, file));
   }
@@ -245,7 +248,7 @@ function stageAgent(path, settings) {
   <key>ProgramArguments</key><array>
     <string>${xml(process.execPath)}</string>
     <string>--import</string>
-    <string>${xml(pathToFileURL(join(resources, 'service-environment.mjs')).href)}</string>
+    <string>${xml(pathToFileURL(join(resources, 'mac', 'service-environment.mjs')).href)}</string>
     <string>${xml(join(resources, 'hub', 'service.mjs'))}</string>
   </array>
   <key>WorkingDirectory</key><string>${xml(resources)}</string>
@@ -280,20 +283,34 @@ function stageIn(parent) {
   return mkdtempSync(join(parent, '.automation-hub-next-'));
 }
 
+// An optional cleanup warning must never replace the actual build or
+// rollback error. Only private stages created by this process are removed.
+function cleanStage(directory) {
+  try { rmSync(directory, { recursive: true, force: true }); }
+  catch { console.warn(`Could not remove the temporary build directory at ${directory}`); }
+}
+
 function build() {
   const settings = configuration();
   mkdirSync(buildRoot, { recursive: true });
-  const stage = stageIn(buildRoot);
-  try {
-    const bundle = join(stage, `${name}.app`);
-    const destination = join(buildRoot, `${name}.app`);
-    buildWeb();
-    stageBundle(bundle, settings);
-    publish(bundle, destination, requireManaged(destination, 'CFBundleIdentifier', identifier));
-    console.log(destination);
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
+  const destination = join(buildRoot, `${name}.app`);
+  const existed = requireManaged(destination, 'CFBundleIdentifier', identifier);
+  buildWeb();
+  // Reserve a fresh output exclusively. When replacing a prior signed build,
+  // keep it available until its replacement has passed signature verification.
+  if (!existed) {
+    mkdirSync(destination, { mode: 0o700 });
+    try { stageBundle(destination, settings); }
+    catch (error) { cleanStage(destination); throw error; }
+  } else {
+    const stage = stageIn(buildRoot);
+    try {
+      const bundle = join(stage, `${name}.app`);
+      stageBundle(bundle, settings);
+      publish(bundle, destination, true);
+    } finally { cleanStage(stage); }
   }
+  console.log(destination);
 }
 
 async function waitForService({ dataDirectory, port }) {
@@ -331,6 +348,30 @@ function installedValue(path, key) {
   return run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).replace(/\n$/, '');
 }
 
+async function snapshot(directory, options) {
+  const folder = directory + ' Backups';
+  privateDirectory(folder);
+  const destination = join(folder, 'hub-' + new Date().toISOString().replaceAll(':', '-'));
+  await backupHub(directory, destination, options);
+  console.log(`Verified private Hub backup: ${destination}`);
+}
+
+async function backupInstalled() {
+  if (!requireManaged(installedPlist, 'Label', label)) throw new Error('Install Automation Hub first.');
+  const dataDirectory = installedValue(installedPlist, 'EnvironmentVariables.HUB_DATA_DIR');
+  const port = installedValue(installedPlist, 'EnvironmentVariables.HUB_PORT');
+  const running = loaded();
+  if (running) await bootout();
+  try {
+    await snapshot(dataDirectory);
+  } finally {
+    if (running) {
+      await bootstrap();
+      await waitForService({ dataDirectory, port });
+    }
+  }
+}
+
 async function install() {
   const hadBundle = requireManaged(installedBundle, 'CFBundleIdentifier', identifier);
   const hadPlist = requireManaged(installedPlist, 'Label', label);
@@ -343,7 +384,6 @@ async function install() {
   const wasLoaded = loaded();
   if (wasLoaded && !hadPlist) throw new Error(`LaunchAgent label already in use: ${target}`);
   privateDirectory(settings.dataDirectory);
-  prepareLogs(settings.dataDirectory);
   buildWeb();
   const bundleStage = stageIn(applications);
   let agentStage;
@@ -361,6 +401,12 @@ async function install() {
       await bootout();
       stopped = true;
     }
+    // A restored data tree intentionally has no lease. A retained tree may
+    // also outlive both the LaunchAgent and the app. Protect either before swap.
+    if (readdirSync(settings.dataDirectory).length) {
+      await snapshot(settings.dataDirectory, { initializeLease: true });
+    }
+    prepareLogs(settings.dataDirectory);
     undoBundle = publish(bundle, installedBundle, hadBundle);
     undoAgent = publish(agent, installedPlist, hadPlist);
     await bootstrap();
@@ -379,8 +425,8 @@ async function install() {
     throw error;
   } finally {
     if (!keepStaging) {
-      rmSync(bundleStage, { recursive: true, force: true });
-      if (agentStage) rmSync(agentStage, { recursive: true, force: true });
+      cleanStage(bundleStage);
+      if (agentStage) cleanStage(agentStage);
     }
   }
 }
@@ -418,9 +464,10 @@ try {
     throw new Error('Run the app tools as your regular user in macOS.');
   }
   const [command = 'open', ...args] = process.argv.slice(2);
-  if (args.length) throw new Error('Usage: mac/hub {build|install|open|stop}');
+  if (args.length) throw new Error('Usage: mac/hub {build|install|open|stop|backup}');
   switch (command) {
     case 'build': build(); break;
+    case 'backup': await withInstallationLock(backupInstalled); break;
     case 'install': await withInstallationLock(install); break;
     case 'open': await withInstallationLock(openApp); break;
     case 'stop':
@@ -428,7 +475,7 @@ try {
         if (requireManaged(installedPlist, 'Label', label) && loaded()) await bootout();
       });
       break;
-    default: throw new Error('Usage: mac/hub {build|install|open|stop}');
+    default: throw new Error('Usage: mac/hub {build|install|open|stop|backup}');
   }
 } catch (error) {
   console.error(`Automation Hub Next: ${error.message}`);

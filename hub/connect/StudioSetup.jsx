@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Failure, Loading, Status, useResource } from '../ui/AutomationParts.jsx';
-import PublicationKey from './PublicationKey.jsx';
+import ManagedKey from './ManagedKey.jsx';
 import Icon from '../ui/Icon.jsx';
 import { automationLink } from '../ui/routes.mjs';
 
@@ -63,6 +63,6 @@ export default function StudioSetup({ api, remote = false }) {
       <p>New requests without an existing workflow target can build and test before the publication connection is set up. To publish a local draft later, select <strong>Bind and retest for publication</strong> in its request detail and review the new revision.</p>
       <a className="hub-button" href={automationLink('authoring')}>Open Studio <Icon name="arrow" /></a>
     </details>
-    <PublicationKey api={api} remote={remote} />
+    <ManagedKey api={api} remote={remote} publication />
   </section>;
 }

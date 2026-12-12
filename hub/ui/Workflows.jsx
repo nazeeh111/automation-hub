@@ -10,6 +10,20 @@ const workflowRoute = id => `/api/n8n/workflows/${encodeURIComponent(id)}`;
 const executionRoute = (id, run) => `${workflowRoute(id)}/executions/${encodeURIComponent(run)}`;
 const publishedVersion = workflow => workflow?.active === true && !workflow.archived ? workflow.activeVersionId : null;
 
+const activeRun = run => ['new', 'queued', 'running', 'waiting'].includes(run?.status);
+
+function pollExecution(data) {
+  if (data?.observationState === 'offline') return 15_000;
+  const terminal = ['success', 'error', 'crashed', 'canceled'].includes(data?.execution?.status);
+  return terminal && !data.unresolved?.length ? 60_000 : 5_000;
+}
+
+function pollWorkflow(data) {
+  if (data?.observationState === 'offline') return 15_000;
+  return data?.executions?.some(activeRun) || data?.workflow?.publication === 'in_progress' ||
+    data?.unresolved?.length ? 5_000 : 15_000;
+}
+
 function versionRole(workflow, versionId) {
   const current = workflow?.versionId && workflow.versionId === versionId;
   const published = publishedVersion(workflow) === versionId;
@@ -44,8 +58,11 @@ function Schedules({ schedules }) {
     </ul>
     {schedules.upcoming?.entries?.length > 0 && <details className="hub-disclosure">
       <summary>Upcoming projected starts</summary>
-      <ul className="hub-compact-rows">{schedules.upcoming.entries.map(({ start, nodeId }, index) => (
-        <li key={`${start}-${nodeId}-${index}`}><Timestamp value={start} /></li>
+      <ul className="hub-compact-rows">{schedules.upcoming.entries.map(({ start, nodeId, nodeName }, index) => (
+        <li key={`${start}-${nodeId}-${index}`}><time dateTime={start}>{new Date(start).toLocaleString(undefined, {
+          timeZone: schedules.timezone, timeZoneName: 'short', month: 'short', day: 'numeric',
+          hour: 'numeric', minute: '2-digit', second: '2-digit',
+        })}</time>{schedules.triggers.length > 1 && nodeName && <> · {nodeName}</>}</li>
       ))}</ul>
     </details>}
     {schedules.upcoming?.state === 'partial' && <p className="hub-muted">Some n8n schedule rules couldn’t be projected.</p>}
@@ -75,6 +92,8 @@ function ActionButtons({ controls, actions, select, disabled }) {
 }
 
 function WorkflowAction({ api, route, item, operation, close, onAccepted, onConflict }) {
+  const [mode, setMode] = useState(item.runTriggers?.manual.length ? 'manual' : 'production');
+  const triggers = item.runTriggers?.[mode] ?? [];
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
@@ -90,7 +109,7 @@ function WorkflowAction({ api, route, item, operation, close, onAccepted, onConf
       const body = { confirmed: true };
       if (operation === 'run') {
         body.executionMode = fields.get('executionMode');
-        const trigger = fields.get('triggerNodeName')?.trim();
+        const trigger = fields.get('triggerNodeName');
         if (trigger) body.triggerNodeName = trigger;
       }
       if (operation === 'run' || operation === 'retry') {
@@ -119,18 +138,23 @@ function WorkflowAction({ api, route, item, operation, close, onAccepted, onConf
 
   return <form className="hub-auto-form hub-confirm" ref={form} tabIndex={-1} onSubmit={submit}>
     <h3>Confirm {actionNames[operation].toLowerCase()}</h3>
-    <p>{item.name ? item.name : `Execution ${item.id}`}{operation === 'publish' && item.versionId && (
-      <> · Version <code>{item.versionId}</code></>
+    <p>{item.name ? item.name : `Execution ${item.id}`}{['publish', 'unpublish'].includes(operation) && (
+      <> · Version <code>{operation === 'publish' ? item.versionId : item.activeVersionId}</code></>
     )}</p>
     {operation === 'run' && <>
-      <label>Execution mode<select name="executionMode" disabled={pending || sent}>
-        <option value="manual">Manual</option>{item.active && <option value="production">Production</option>}
+      <label>Execution mode<select name="executionMode" value={mode} onChange={event => setMode(event.target.value)} disabled={pending || sent}>
+        {!!item.runTriggers?.manual.length && <option value="manual">Manual · Current draft</option>}
+        {!!item.runTriggers?.production.length && <option value="production">Production · Published version</option>}
       </select></label>
-      <label>Trigger node name (optional)<input name="triggerNodeName" disabled={pending || sent} /></label>
+      <label>Trigger<select key={mode} name="triggerNodeName" required disabled={pending || sent}>
+        {triggers.length > 1 && <option value="">Choose a trigger</option>}
+        {triggers.map(name => <option key={name}>{name}</option>)}
+      </select></label>
+      <p>Version <code>{mode === 'manual' ? item.versionId : item.activeVersionId}</code> · This run can affect connected services.</p>
     </>}
     {error && <Failure error={error} />}
     <div className="hub-actions">
-      <button className="hub-button hub-button-primary" disabled={pending}>
+      <button className="hub-button hub-button-primary" disabled={pending || (operation === 'run' && !triggers.length)}>
         {pending ? 'Waiting for n8n…' : sent ? 'Check command receipt' : 'Confirm action'}
       </button>
       <button className="hub-button" type="button" onClick={close} disabled={pending}>Cancel</button>
@@ -201,9 +225,34 @@ function ExecutionResult({ result, execution }) {
 
 function commandNotice(result, workflowId, instanceId) {
   if (result.status === 'needs_reconciliation') {
-    return 'n8n might have received this command. Check the workflow’s execution history before sending it again.';
+    return 'n8n might have received this command. No automatic retry was sent.';
   }
   return <>Accepted by n8n. {result.executionId ? <a href={automationLink(null, {workflow:workflowId, execution:result.executionId, instance:instanceId})}>View accepted execution</a> : 'Refresh to check the outcome.'}</>;
+}
+
+function ReceiptReview({ api, route, receipt, instanceId, onReviewed }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function review(event) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api(`${route}/actions/review`, { method: 'POST',
+        body: { instanceId, commandId: receipt.commandId, confirmed: true } });
+      onReviewed();
+    } catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
+  return <form className="hub-auto-form viz-blocked" onSubmit={review}>
+    <h3>Check an uncertain {receipt.sourceId ? 'retry' : 'run'}</h3>
+    <p>n8n did not confirm the request from <Timestamp value={receipt.requestedAt} />. Check the execution history and destination before running again.</p>
+    <details><summary>Command ID</summary><code>{receipt.commandId}</code></details>
+    <label className="hub-review-check"><input type="checkbox" required disabled={busy} /> I checked for duplicate work and understand that a new run could repeat the action.</label>
+    <div className="hub-actions"><button className="hub-button" disabled={busy}>Mark reviewed</button>
+      <small>This only records your review. Nothing runs.</small></div>
+    {error && <Failure error={error} />}
+  </form>;
 }
 
 function SnapshotSelector({workflowId,history,value}) {
@@ -229,7 +278,7 @@ function SnapshotSelector({workflowId,history,value}) {
 function Snapshot({ api, id, item, type, close, onChanged, workflowName,history,instanceId,sample }) {
   const route = type === 'execution' ? executionRoute(id, item.id)
     : `${workflowRoute(id)}/versions/${encodeURIComponent(item.versionId)}`;
-  const { data, error, loading, refresh } = useResource(api, route, type === 'execution' && !sample ? 5_000 : 0);
+  const { data, error, loading, refresh } = useResource(api, route, type === 'execution' && !sample ? pollExecution : 0);
   const [operation, setOperation] = useState('');
   const [actionItem, setActionItem] = useState(null);
   const [accepted, setAccepted] = useState('');
@@ -255,6 +304,8 @@ function Snapshot({ api, id, item, type, close, onChanged, workflowName,history,
     <LastKnown data={data} error={error} refresh={refresh} />
     {accepted && <p className="hub-notice" role="status">{accepted}</p>}
     {data && <>
+      {data.unresolved?.map(receipt => <ReceiptReview key={receipt.commandId} api={api} route={route} receipt={receipt}
+        instanceId={instanceId} onReviewed={() => { setAccepted('Review recorded. No retry was sent.'); refresh(); onChanged(); }} />)}
       {data.execution && <RunBrief history={history} data={data} sample={sample}>
         {!sample && <BatchProgress api={api} instanceId={instanceId} workflowId={id} executionId={data.execution.id} />}
       </RunBrief>}
@@ -275,7 +326,7 @@ function Snapshot({ api, id, item, type, close, onChanged, workflowName,history,
           {data.execution.retryOf && <div><dt>Retry of</dt><dd>{data.execution.retryOf}</dd></div>}
           {data.execution.versionId && <div><dt>Version</dt><dd><code>{data.execution.versionId}</code></dd></div>}
          </dl></details>
-        <ActionButtons controls={data.execution.controls} actions={['retry', 'stop']} select={action => {
+        <ActionButtons controls={data.execution.controls} actions={data.unresolved?.length ? ['stop'] : ['retry', 'stop']} select={action => {
           setActionItem(data.execution);
           setOperation(action);
         }}
@@ -358,7 +409,8 @@ function ProviderAccess({ api, workflowId, instanceId, versionId, openByDefault 
 
 function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChanged, instanceId,sample,openProviderAccess }) {
   const route = workflowRoute(id);
-  const { data, loading, error, refresh } = useResource(api, route, sample ? 0 : 5_000);
+  const historyPoll = executionId || versionId ? 30_000 : pollWorkflow;
+  const { data, loading, error, refresh } = useResource(api, route, sample ? 0 : historyPoll);
   const snapshot = executionId ? { type: 'execution', item: { id: executionId } } :
     versionId ? {type:'version',item:{versionId}} : null;
   const [operation, setOperation] = useState('');
@@ -373,6 +425,8 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
     refresh(); onChanged();
   }} />;
   const workflow = data?.workflow;
+  const currentGraph = data?.graph && data.observationState === 'observed' &&
+    data.observations?.graph?.observationState === 'observed' && !error;
   const external = safeLink(workflow?.url);
   const hasDraft = publishedVersion(workflow) && workflow.versionId && workflow.activeVersionId !== workflow.versionId;
   return <div className="hub-detail-stack">
@@ -386,8 +440,7 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
         </div>}
       </div>
       <div className="hub-actions">
-        {!sample && instanceId && workflow?.versionId && data?.observationState==='observed' &&
-          data.observations?.graph?.observationState !== 'offline' && <a
+        {!sample && instanceId && workflow?.versionId && currentGraph && <a
             href={automationLink('authoring',{new:'1',workflow:id,instance:instanceId,baseVersion:workflow.versionId})}
             className="hub-button">Propose revision</a>}
         <button className="hub-button hub-icon-button" aria-label="Refresh details" title="Refresh details"
@@ -400,14 +453,22 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
     <LastKnown data={data} error={error} refresh={refresh} />
     {accepted && <p className="hub-notice" role="status">{accepted}</p>}
     {workflow && <>
+      {workflow.publication && <p className="hub-notice" role="status">{workflow.publication === 'in_progress'
+        ? 'n8n is activating triggers. Wait for publication to finish.'
+        : workflow.publication === 'partial' ? 'Only some triggers activated. Check the workflow in n8n.'
+          : 'The last publication failed. Check trigger settings in n8n.'}</p>}
+      {data.unresolved?.map(receipt => <ReceiptReview key={receipt.commandId} api={api} route={route} receipt={receipt}
+        instanceId={instanceId} onReviewed={() => { setAccepted('Review recorded. No run was sent.'); refresh(); onChanged(); }} />)}
       <div className="hub-workflow-actions">
-        <ActionButtons controls={workflow.controls} actions={['run', 'publish', 'unpublish']} select={action => {
+        <ActionButtons controls={currentGraph ? workflow.controls : []} actions={data.unresolved?.length ? ['publish', 'unpublish'] : ['run', 'publish', 'unpublish']} select={action => {
           setActionItem(workflow);
           setOperation(action);
         }}
           disabled={Boolean(operation || error || loading || data.observationState === 'offline')} />
       </div>
-      {operation && <WorkflowAction key={operation} api={api} route={route} item={actionItem} operation={operation}
+      {operation && (!currentGraph || actionItem.revision !== workflow.revision)
+        ? <div className="hub-notice" role="status">Review the current graph before continuing. <button type="button" className="hub-button" onClick={() => setOperation('')}>Close confirmation</button></div>
+        : operation && <WorkflowAction key={operation} api={api} route={route} item={actionItem} operation={operation}
         onConflict={message => { setOperation(''); setAccepted(message); refresh(); onChanged(); }}
         close={() => setOperation('')} onAccepted={result => {
           setOperation('');
@@ -420,11 +481,12 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
         <RunBrief history={data} sample={sample}>
           {!sample && <BatchProgress api={api} instanceId={instanceId} workflowId={id}/>}
         </RunBrief>}
-      <section className="hub-evidence hub-graph-section"><div className="viz-snapshot-bar"><h2>Current graph</h2>
-        <SnapshotSelector workflowId={id} history={data} value="current"/></div><WorkflowGraph graph={data.graph} versionId={workflow.versionId} snapshotLabel="Current"
+      <section className="hub-evidence hub-graph-section"><div className="viz-snapshot-bar"><h2>{currentGraph || sample ? 'Current graph' : data.graph ? 'Last known graph' : 'Graph unavailable'}</h2>
+        <SnapshotSelector workflowId={id} history={data} value="current"/></div>
+        {!sample && !currentGraph && data.graph && <p className="hub-muted">Last observed <Timestamp value={data.observations?.graph?.observedAt} />. Refresh before editing or publishing.</p>}
+        <WorkflowGraph graph={data.graph} versionId={data.graphVersionId ?? workflow.versionId} snapshotLabel={currentGraph || sample ? 'Current' : 'Last known'}
           schedules={data.schedules?.versionId===workflow.versionId ? data.schedules : null}/></section>
-      {!sample && instanceId && workflow.versionId && data.observationState === 'observed' &&
-        data.observations?.graph?.observationState !== 'offline' &&
+      {!sample && instanceId && workflow.versionId && currentGraph &&
         <ProviderAccess key={`${instanceId}:${id}:${workflow.versionId}`} api={api} workflowId={id}
           instanceId={instanceId} versionId={workflow.versionId} openByDefault={openProviderAccess} />}
       <details className="viz-disclosure"><summary>Triggers &amp; schedule</summary>
@@ -466,7 +528,7 @@ function WorkflowDetail({ api, id, executionId, versionId, workflowName, onChang
 function LatestRunBrief({api, history, sample, instanceId}) {
   const {workflow} = history;
   const latest = workflow.latestExecution;
-  const active = ['new','queued','running','waiting'].includes(latest.status);
+  const active = activeRun(latest);
   const snapshot = useResource(api, executionRoute(workflow.id, latest.id), active && !sample ? 5_000 : 0);
   return <RunBrief history={history} data={snapshot.data} sample={sample}>
     {snapshot.error && <p className="viz-brief-note">Run details could not be refreshed.</p>}
@@ -493,9 +555,9 @@ export default function Workflows({ api, resource, workflowId, workflowName, exe
         <h1>No sample workflows visible</h1>
       </header> : <div className="viz-library-home">
         <header className="hub-desk-heading">
-          <h1>{ready ? 'No workflows visible' : 'Create an automation'}</h1>
-          <p>{ready ? 'Start a draft or check the read permissions for this workspace.'
-            : local ? 'Build and test a new draft locally with Codex before connecting an n8n workspace.' : 'Connect n8n to see workflows and executions from this workspace.'}</p>
+          <h1>Create an automation</h1>
+          <p>{ready ? 'n8n returned no workflows. Start with a brief or check the read permissions for this workspace.'
+            : local ? 'Describe the trigger and the result you want. Codex can draft and test it locally before you connect n8n.' : 'Connect n8n to see workflows and executions from this workspace.'}</p>
           {connection.state==='unavailable' && <p>n8n is unavailable.{current.observedAt &&
             <> Last observed <Timestamp value={current.observedAt}/>.</>}</p>}
           <div className="hub-actions">
@@ -506,14 +568,22 @@ export default function Workflows({ api, resource, workflowId, workflowName, exe
             <a className="hub-button hub-button-plain" href={automationLink(null,{source:'sample'})}>Explore sample run <Icon name="arrow"/></a>
           </div>
         </header>
-        <section aria-labelledby="creation-setup">
-          <h2 id="creation-setup">Accounts and keys</h2>
+        <section aria-labelledby="creation-setup" className="hub-first-steps">
+          <h2 id="creation-setup">From brief to first run</h2>
+          <ol>
+            <li><strong>Describe the result</strong><span>Include the trigger, time zone and what should happen with a matching item.</span></li>
+            <li><strong>Review the test</strong><span>Inspect the sample inputs, outputs and any steps that still need a live check.</span></li>
+            <li><strong>Publish in n8n</strong><span>Approve the tested version, then open the run monitor to see its execution.</span></li>
+          </ol>
+          <details className="hub-disclosure">
+          <summary>Accounts and keys</summary>
           <dl className="hub-facts">
-            {local ? <div><dt>Draft with Codex</dt><dd>In Terminal, install the Codex CLI with <code>npm install -g @openai/codex</code>, then run <code>codex login</code> and sign in with ChatGPT. Studio uses that sign-in for local drafts. No OpenAI or n8n API key is needed for this path.</dd></div> : <div><dt>Draft with an agent</dt><dd>Connect a compatible MCP client to n8n. Studio’s built-in Codex action needs its own CLI installation and sign-in on the Hub host.</dd></div>}
+            {local ? <div><dt>Draft with Codex</dt><dd>Studio uses your existing Codex CLI sign-in. If the CLI is missing, install it with <code>npm install -g @openai/codex</code>. To sign in with ChatGPT, run <code>codex login</code>. No OpenAI or n8n API key is needed for a local draft.</dd></div> : <div><dt>Draft with an agent</dt><dd>Connect a compatible MCP client to n8n. Studio’s built-in Codex action needs its own CLI installation and sign-in on the Hub host.</dd></div>}
             <div><dt>Read or publish in n8n</dt><dd>Create an n8n read key to load workflows and runs. Use a separate n8n publication key when you’re ready to publish.</dd></div>
             <div><dt>Credentials used by a workflow</dt><dd>Add a service credential in n8n only when the workflow calls that service, such as OpenAI.</dd></div>
           </dl>
-          <p className="hub-muted">Enrolled GrokBot and other CLI authors can submit drafts for review in Studio.</p>
+          <p className="hub-muted">An enrolled author can submit a draft for your review in Studio.</p>
+          </details>
         </section>
       </div>)}
     </>}

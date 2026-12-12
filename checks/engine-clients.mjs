@@ -94,7 +94,7 @@ async function withOpenCode(cwd, env, inspect) {
   });
 }
 
-export async function verifyEngineClients(port, token) {
+export async function verifyEngineClients(port, token, { codexOnly = false } = {}) {
   const scratch = await realpath(await mkdtemp(join(engine, '.authoring-bootstrap-check-')));
   try {
     const workspace = join(scratch, 'project');
@@ -148,6 +148,10 @@ export async function verifyEngineClients(port, token) {
     const rejected = await codexCatalog(workspace, wrongEnv);
     assert.ok(rejected.server && !rejected.server.tools?.search_workflows, 'Codex discovered tools using the wrong bearer');
 
+    if (codexOnly) {
+      console.log('Codex discovered the pinned project skills and native n8n MCP tools, and rejected an invalid bearer.');
+      return;
+    }
     const status = cli => waitFor(async () => {
       const listing = await cli(workspace);
       return /automation_hub_n8n\s+(?:connected|failed|needs authentication)/.test(listing) && listing;

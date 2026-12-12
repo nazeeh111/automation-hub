@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import { createAuthor } from '../hub/author/service.mjs';
 import { startHub } from '../hub/service.mjs';
 import { configuration as observerConfig } from '../hub/n8n/client.mjs';
+import { graph } from '../hub/n8n/projection.mjs';
 import * as nativeStudio from '../hub/studio/service.mjs';
 
 const workflow = {
@@ -232,6 +233,8 @@ test('Grokbot and Codex CLI author, inspect, edit, test and maintain under isola
         const data = url.pathname === '/api/n8n' ? { connection, workflows: [observedFlow], observedAt } :
           url.pathname === '/api/n8n/workflows/existing' ? {
             workflow: observedFlow, executions: [], versions: [], observedAt, observationState: 'observed',
+            graph: graph(original), graphVersionId: original.versionId,
+            observations: { graph: { observationState: 'observed', observedAt } },
           } : { executions: [], runs: [] };
         return route.fulfill({ json: data });
       });

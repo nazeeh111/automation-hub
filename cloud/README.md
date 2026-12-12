@@ -2,9 +2,9 @@
 
 Use a fresh, dedicated Ubuntu 24.04 LTS host (amd64 or arm64), Docker Engine on persistent storage and SSH key access with passwordless sudo. The installer can install Docker on a fresh Ubuntu image. The Hub service account receives access to the local Docker socket for sandboxed jobs. Treat this account as an administrator of the VPS. Use a different host for unrelated workloads.
 
-### Activate after purchasing OVHcloud VPS-3
+### Connect a dedicated Ubuntu host
 
-1. In the OVHcloud US control panel, select Ubuntu 24.04 LTS and your SSH public key. Record the primary IP and the login supplied by OVH. Restrict incoming SSH to your management network. Outbound DNS and HTTPS must reach Ubuntu, Node, npm, Docker registries, the Playwright browser CDN and your chosen workflow destinations.
+1. Use an existing dedicated host or select Ubuntu 24.04 LTS and your SSH public key in your provider’s control panel. Record the primary IP and the login supplied by OVH. Restrict incoming SSH to your management network. Outbound DNS and HTTPS must reach Ubuntu, Node, npm, Docker registries, the Playwright browser CDN and your chosen workflow destinations.
 2. In the VPS console, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. On the Mac add an SSH host alias such as the one below. Connect once with `ssh hub-vps`, compare the presented fingerprint to the console and accept the matching key. Run `sudo -n true`, then exit. Use the new VPS's actual login and an existing private-key path.
 
    ```sshconfig

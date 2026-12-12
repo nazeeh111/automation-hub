@@ -129,20 +129,28 @@ final class NativeAcceptance {
     }
 
     private func click(_ view: WKWebView, window: NSWindow, element: String) async throws {
-        let box = try await view.evaluateJavaScript("""
-            (() => {
-              const element = \(element);
-              if (!element) return null;
-              element.scrollIntoView({ block: 'center' });
-              const rect = element.getBoundingClientRect();
-              const x = rect.x + rect.width / 2;
-              const y = rect.y + rect.height / 2;
-              return element.contains(document.elementFromPoint(x, y)) ? [x, y] : null;
-            })()
-            """) as? [CGFloat]
-        guard let box, box.count == 2 else { throw Failure("Native test click did not have a visible target: \(element)") }
-        let location = view.convert(NSPoint(x: box[0], y: view.isFlipped ? box[1] : view.bounds.height - box[1]), to: nil)
         window.makeKeyAndOrderFront(nil)
+        // A scroll or a just-mounted graph can still be moving in WebKit's
+        // compositor after the document reports its new layout. Wait for the
+        // same visible hit target on two ticks before sending one native click.
+        var previous: [CGFloat]?
+        let box: [CGFloat] = try await wait("stationary click target \(element)") {
+            let point = try await view.evaluateJavaScript("""
+                (() => {
+                  const element = \(element);
+                  if (!element) return null;
+                  element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+                  const rect = element.getBoundingClientRect();
+                  const x = rect.x + rect.width / 2;
+                  const y = rect.y + rect.height / 2;
+                  return rect.width && rect.height && element.contains(document.elementFromPoint(x, y)) ? [x, y] : null;
+                })()
+                """) as? [CGFloat]
+            defer { previous = point }
+            guard let point, point.count == 2, point == previous else { return nil }
+            return point
+        }
+        let location = view.convert(NSPoint(x: box[0], y: view.isFlipped ? box[1] : view.bounds.height - box[1]), to: nil)
         for kind: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
             if let event = NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [],
                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
@@ -195,16 +203,23 @@ final class NativeAcceptance {
                 """) == "ready" ? true : nil
         }
         try await click(view, window: window, element: graphNode)
-        _ = try await wait("current node inspector") {
-            try await self.text(view, """
-                (() => {
-                  const inspector = document.querySelector('.hub-graph-inspector');
-                  const outgoing = [...(inspector?.querySelectorAll('dt') ?? [])].find(term => term.textContent === 'Outgoing');
-                  return (\(graphNode))?.getAttribute('aria-pressed') === 'true' &&
-                    inspector?.querySelector('h3')?.textContent.trim() === 'Prepare report' &&
-                    outgoing?.nextElementSibling?.textContent === '1' ? 'ready' : '';
-                })()
-                """) == "ready" ? true : nil
+        var state = ""
+        do {
+            _ = try await wait("current node inspector") {
+                state = try await self.text(view, """
+                    (() => {
+                      const node = \(graphNode);
+                      const inspector = document.getElementById(node?.getAttribute('aria-controls'));
+                      const outgoing = [...(inspector?.querySelectorAll('dt') ?? [])].find(term => term.textContent === 'Outgoing');
+                      if (node?.getAttribute('aria-pressed') !== 'true') return 'node was not selected';
+                      if (inspector?.querySelector('h3')?.textContent.trim() !== 'Prepare report') return 'selection and detail differ';
+                      return outgoing?.nextElementSibling?.textContent === '1' ? 'ready' : 'missing outgoing connection';
+                    })()
+                    """)
+                return state == "ready" ? true : nil
+            }
+        } catch {
+            throw Failure("Current node inspector: \(state.isEmpty ? String(describing: error) : state)")
         }
         try await click(view, window: window, element: """
             document.querySelector('main [aria-label="Automation summary"] a[aria-label^="Latest execution 42:"]')
@@ -227,7 +242,7 @@ final class NativeAcceptance {
         _ = try await wait("node outcome in the execution inspector") {
             try await self.text(view, """
                 (() => {
-                  const inspector = document.querySelector('.hub-graph-inspector');
+                  const inspector = document.getElementById((\(graphNode))?.getAttribute('aria-controls'));
                   return (\(graphNode))?.getAttribute('aria-pressed') === 'true' &&
                     inspector?.querySelector('h3')?.textContent.trim() === 'Prepare report' &&
                     inspector.querySelector('[data-completed="true"]')?.textContent === 'Completed' &&

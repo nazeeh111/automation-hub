@@ -156,14 +156,14 @@ export async function withMCP(config, operation) {
     if (method === 'initialize') sessionId = responseHeaders['mcp-session-id'];
     return envelope.result;
   };
-  const initialized = await rpc('initialize', {
-    protocolVersion: VERSION, capabilities: {}, clientInfo: { name: 'Automation Hub', version: '1.0.0' },
-  });
-  protocol = initialized.protocolVersion;
-  if (![VERSION, '2025-06-18', '2025-03-26'].includes(protocol)) {
-    throw fault('N8N_MCP', 'n8n negotiated an unsupported MCP protocol version.');
-  }
   try {
+    const initialized = await rpc('initialize', {
+      protocolVersion: VERSION, capabilities: {}, clientInfo: { name: 'Automation Hub', version: '1.3.0' },
+    });
+    if (![VERSION, '2025-06-18', '2025-03-26'].includes(initialized.protocolVersion)) {
+      throw fault('N8N_MCP', 'n8n negotiated an unsupported MCP protocol version.');
+    }
+    protocol = initialized.protocolVersion;
     await rpc('notifications/initialized', undefined, true);
     return await operation(rpc);
   } finally {
@@ -173,6 +173,7 @@ export async function withMCP(config, operation) {
 
 export async function mcpTools(rpc) {
   const tools = new Map();
+  const cursors = new Set();
   let cursor;
   for (let page = 0; page < 10; page++) {
     const result = await rpc('tools/list', cursor ? { cursor } : {});
@@ -181,7 +182,11 @@ export async function mcpTools(rpc) {
       if (typeof tool?.name === 'string' && /^[a-z][a-z_]{0,80}$/.test(tool.name)) tools.set(tool.name, tool.inputSchema);
     }
     cursor = result.nextCursor;
-    if (!cursor) return tools;
+    if (cursor == null || cursor === '') return tools;
+    if (typeof cursor !== 'string' || cursor.length > 8192 || cursors.has(cursor)) {
+      throw fault('N8N_MCP', 'The n8n MCP tool list returned an invalid page cursor.');
+    }
+    cursors.add(cursor);
   }
   throw fault('N8N_MCP', 'The n8n MCP tool list exceeded the page limit.');
 }

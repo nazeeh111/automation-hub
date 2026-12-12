@@ -19,6 +19,7 @@ const actions = new Set(['build', 'cancel', 'draft', 'test', 'stage', 'verify-bi
 const replayWindow = 11 * 60 * 60 * 1000;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const locks = new Map();
+const activity = new Map();
 const now = () => new Date().toISOString();
 const same = (left, right) => canonical(left) === canonical(right);
 const publicationSetupIncomplete = () =>
@@ -60,6 +61,7 @@ function persistence(directory, emit) {
       const temporary = join(directory, `${record.id}.${randomUUID()}.tmp`);
       await writeFile(temporary, JSON.stringify(record), { mode: 0o600 });
       await rename(temporary, path(record.id));
+      activity.delete(directory);
       const operation = currentOperation(record);
       const operationStatus = { queued: 'queued', running: 'running', canceling: 'running',
         succeeded: 'tested', failed: 'failed', canceled: 'canceled', interrupted: 'uncertain' }[operation?.state];
@@ -69,12 +71,42 @@ function persistence(directory, emit) {
         record.publication?.revision, record.rollback?.revision, record.monitor?.checkedAt, operation?.id,
         operation?.state, operation?.phase].join(':');
       if (status && !record.pending) {
-        try { emit?.({ key, status: record.rollback ? 'restored' : record.publication ? 'published' : status }); } catch {
+        try { emit?.({ key, requestId: record.id, status: record.rollback ? 'restored' : record.publication ? 'published' : status }); } catch {
           // A detached build can finish while the Hub is closing its event feed.
         }
       }
     },
   };
+}
+
+// Only compact operator links live in memory. The source record is re-read
+// after a save or service restart, without polling Docker or contacting Codex.
+export async function studioActivity(directory) {
+  const root = resolve(directory, 'author');
+  if (!activity.has(root)) {
+    const read = persistence(root).list().then(records => {
+      const rows = [];
+      for (const record of records) {
+        const operation = currentOperation(record);
+        let status;
+        if (record.pending) status = 'recovery_required';
+        else if (activeOperation(operation)) status = operation.phase === 'test' ? 'testing' : 'building';
+        else if (record.publication || record.rollback) continue;
+        else if (record.status === 'test_failed') status = 'test_failed';
+        else if (['failed', 'interrupted'].includes(operation?.state)) status = operation.state;
+        else if (record.credentialStage && !record.bindingReviews?.length) status = 'credentials';
+        else if (record.status === 'tested') status = 'tested';
+        else continue;
+        rows.push({ id: record.id, title: (record.draft?.workflow?.name || record.request.split('\n', 1)[0]).slice(0, 140),
+          status, updatedAt: record.updatedAt ?? record.createdAt });
+      }
+      rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return { requests: rows.slice(0, 100), truncated: rows.length > 100 };
+    });
+    activity.set(root, read);
+    read.catch(() => { if (activity.get(root) === read) activity.delete(root); });
+  }
+  return activity.get(root);
 }
 
 function detail(record, operation = currentOperation(record)) {
@@ -556,6 +588,14 @@ async function checkBase(record, native) {
   return current;
 }
 
+const triggerFailure = current => ['failed', 'partial'].includes(current?.publicationStatus?.status);
+
+function checkActivation(current) {
+  if (triggerFailure(current)) {
+    fail(409, 'native_trigger_error', 'n8n could not activate all triggers. Inspect the workflow in n8n before reconciling.');
+  }
+}
+
 async function completePublication(record, native, store, recovering = false) {
   const operation = record.pending;
   const definition = record.draft.workflow;
@@ -594,6 +634,7 @@ async function completePublication(record, native, store, recovering = false) {
     await store.save(record);
   }
   let current = await read();
+  checkActivation(current);
   if (current.versionId !== operation.nativeVersionId) conflict('The n8n draft changed after it was created.');
   const readOnlyRecovery = recovering && operation.phase === 'publish' && current.active &&
     current.activeVersionId === operation.nativeVersionId && (!operation.original || operation.publishAcknowledged === true);
@@ -663,6 +704,7 @@ async function completePublication(record, native, store, recovering = false) {
       await store.save(record);
     }
     current = operation.original ? await readReplacement(record, native, operation) : await read();
+    checkActivation(current);
     if (!current.active || current.activeVersionId !== operation.nativeVersionId || current.versionId !== operation.nativeVersionId) {
       conflict('n8n did not report the reviewed version as published.');
     }
@@ -853,7 +895,7 @@ async function monitor(record, native, store) {
       : inactive(workflow) ? 'inactive' : 'active';
   }
   const binding = record.bindingReviews?.find(review => review.revision === record.publication.bindingRevision);
-  const drifted = !current || nativeRevision(current) !== revision || (originalState !== undefined && originalState !== 'inactive') ||
+  const drifted = !current || triggerFailure(current) || nativeRevision(current) !== revision || (originalState !== undefined && originalState !== 'inactive') ||
     (record.publication.bindingRevision != null && boundNativeRevision(current) !== binding?.definitionRevision);
   const lastFinished = executions.find(run => failedExecution(run) || run.status === 'success');
   const health = drifted ? 'drifted' : !lastFinished ? 'no_executions' :
@@ -953,10 +995,13 @@ export function createAuthor(injectedStudio, getNative = isolatedN8n) {
     },
   });
   return {
+    studioActivity,
     startAuthor: async ({ directory, emit }) => {
       const context = await authorContext(directory, emit);
       await runner.open(context.root, context, true);
-      return () => runner.close(context.root);
+      return async () => {
+        try { await runner.close(context.root); } finally { activity.delete(context.root); }
+      };
     },
     authorRoute: args => route(args, { runner, loadStudio, nativeFor, draftNative, testNative, bindTarget, localDraft }),
   };

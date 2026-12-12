@@ -2,6 +2,8 @@
 
 Automation Hub observes the configured n8n instance automatically, even when the interface is closed and the Hub service is running. It polls the Public API every 15 seconds under normal conditions, backs off on failed reads, and projects workflow/version/run records and native schedules. Open a workflow or execution in n8n to see data behind n8n's own access controls.
 
+While the window is visible, a selected active execution refreshes every five seconds. A finished execution refreshes once a minute, with its workflow history refreshed every 30 seconds. Use **Refresh** to check immediately. The window pauses that polling when hidden and refreshes on return. Closing the window leaves the independent n8n observer running.
+
 ## Configure the Hub process
 
 | Environment setting | Purpose |
@@ -24,7 +26,7 @@ Inject credentials through a private process environment. Tokens are not read fr
 - Draft, published version, execution snapshot, and retained history are distinct. A workflow's schedules use the live version when available. Projected calendar dates aren't execution evidence. Computation supports five- or six-field static cron with named months and weekdays, time zones, seconds, lists/ranges/steps, plus supported fixed intervals. Dynamic values, unknown time zones, legacy trigger formats, and intervals requiring n8n's private recurrence state produce unavailable or partial coverage.
 - The authenticated execution view uses the execution snapshot and saved node attempts: native timestamps, durations, output counts, redacted errors and observed input provenance. While a run is active, n8n may return no node data. The workflow's structure alone does not identify which nodes ran or branches were taken. Binary bytes, raw HTTP data, credentials, and private provider URLs stay in n8n. Execution and workflow labels never enter the reporter ledger.
 - A bounded local cache retains the last verified inventory, run observations, and recently viewed workflow, version and execution projections. Workflow graph, execution history, and version history keep separate observation times, so a failed history request does not erase the last successful one. Offline restart retains those times and disables controls; native 404s do not fall back to cached details. The cache does not store raw workflow/execution bodies. Upgrade removes legacy output previews and artifact metadata whose snapshot identity cannot be reverified from the cached projection.
-- Run and Retry save an intent fingerprint before calling n8n. Retry also sends the command ID to n8n as `Idempotency-Key`. Hub receipts are retained beyond n8n's 12-hour idempotency window. A repeated command ID replays the Hub receipt, and a transport failure or interrupted dispatch leaves `needs_reconciliation`. Review the native execution history before deciding whether to execute again.
+- Run and Retry save an intent fingerprint before calling n8n. Retry also sends the command ID to n8n as `Idempotency-Key`. Hub receipts are retained beyond n8n's 12-hour idempotency window. A repeated command ID replays the Hub receipt, and a transport failure or interrupted dispatch leaves `needs_reconciliation`. Open **Needs you** and check the native execution history and destination. **Mark reviewed** records that check without changing the recorded outcome or replaying the request. The same target stays blocked until review.
 
 ## Verification
 

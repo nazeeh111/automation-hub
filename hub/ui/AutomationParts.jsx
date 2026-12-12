@@ -10,7 +10,8 @@ const states = {
   queued: 'warn', waiting: 'warn', running: 'progress', drifted: 'warn', stale: 'warn',
   waiting_input: 'warn', needs_reconciliation: 'warn', retryable: 'warn', finished: 'good',
   error: 'bad', failing: 'bad', failed: 'bad', crashed: 'bad', offline: 'bad',
-  test_failed: 'bad', recovery_required: 'bad', unavailable: 'bad',
+  test_failed: 'bad', recovery_required: 'bad', unavailable: 'bad', interrupted: 'bad', partial: 'warn',
+  building: 'progress', testing: 'progress', credentials: 'warn', in_progress: 'progress',
 };
 
 export function label(value) {
@@ -77,19 +78,36 @@ export function useResource(api, path, pollMs = 0) {
       if (request.current === controller) request.current = null;
     }
   }, [api, path]);
+  const current = state.api === api && state.path === path ? state : null;
+  const delay = path === null ? 0 : typeof pollMs === 'function' ? pollMs(current?.data) : pollMs;
   useEffect(() => {
     if (path === null) return;
     refresh();
     window.addEventListener('online', refresh);
-    const poll = pollMs ? window.setInterval(() => {
-      if (!document.hidden) refresh({ quiet: true });
-    }, pollMs) : null;
     return () => {
       request.current?.abort();
-      if (poll !== null) window.clearInterval(poll);
       window.removeEventListener('online', refresh);
     };
-  }, [refresh, pollMs]);
+  }, [path, refresh]);
+  // Changing cadence after a response must not trigger a second immediate read.
+  useEffect(() => {
+    if (!delay) return;
+    let timer;
+    const poll = () => { if (!document.hidden) refresh({ quiet: true }); };
+    const visibility = () => {
+      window.clearInterval(timer);
+      if (!document.hidden) {
+        poll();
+        timer = window.setInterval(poll, delay);
+      }
+    };
+    if (!document.hidden) timer = window.setInterval(poll, delay);
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', visibility);
+    };
+  }, [delay, refresh]);
   if (path === null) return { data:null,error:'',loading:false,refresh };
-  return state.api===api && state.path===path ? { ...state, refresh } : { data:null,error:'',loading:true,refresh };
+  return current ? { ...current, refresh } : { data:null,error:'',loading:true,refresh };
 }

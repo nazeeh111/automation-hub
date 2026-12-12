@@ -323,7 +323,8 @@ async function proof() {
       source: {
         n8n: 'native disposable Docker instance, public execution API with native node run data',
         hub: 'real macOS Hub service, scoped worker API and rendered UI in Chromium',
-        dockerToMac: 'direct host.docker.internal with runtime Header Auth',
+        ...(process.platform === 'linux' ? { dockerToHost: 'Linux loopback with runtime Header Auth' }
+          : { dockerToMac: 'direct host.docker.internal with runtime Header Auth' }),
         image,
       },
       workflowId: workflow.id,

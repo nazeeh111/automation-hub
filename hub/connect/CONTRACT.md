@@ -2,9 +2,14 @@
 
 Import `connectRoute` from `hub/connect/service.mjs`. Dispatch the existing
 authenticated `/api/connect/*` routes with `{ path, method, body, directory,
-role }`; `directory` is the Hub data directory and `role` must be `ui`. The
+role, isReservedCredential }`; `directory` is the Hub data directory and `role` must be `ui`. The
 function returns a JSON-compatible object or throws a public `{ status, code }`
 error in the Hub service convention. Unknown operations return `undefined`.
+For every write the dispatcher must supply an async `isReservedCredential(token)`
+check covering all Hub roles and enrolled providers. Missing checks block writes
+before any credential is sent. The Mac startup loader records which entries it
+loaded from the private file. An inherited key remains operator-managed even if
+its value matches that file.
 
 - `GET /api/connect/status` discovers the managed Compose engine and returns an
   opaque `revision`, `state`, and (only after Docker verification) `editorUrl`.
@@ -76,7 +81,7 @@ interval projections.
 Any operator value is preserved; unknown versions leave the setting unset.
 The native app’s install-time editor port must match the Compose port to open
 the owner setup link in the browser.
-Observer and publication setup preserve existing credentials. Explicit native MCP token replacement updates only that setting.
+Initial setup preserves existing credentials. For an already loaded read or publication key, a status reply with `canReplace: true` allows an explicit `replace: true` alongside its key and revision. Key replacement requires the same verified managed target in the service and its owner-only settings. Unverified targets, externally supplied keys, duplicate assignments, changed settings and local Hub tokens are refused. Only the selected entry changes. Verify after restarting, then revoke the old key in n8n. MCP token replacement uses the existing MCP form.
 
 Verification:
 

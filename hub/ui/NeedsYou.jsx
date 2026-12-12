@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import Icon from './Icon.jsx';
 import { Empty, Failure, Loading, Status, Timestamp, useResource } from './AutomationParts.jsx';
 import { Handoff, itemPath, localBrowserNotice, pagePath, PageButtons, useCursor } from './Workers.jsx';
-import { workerLink } from './routes.mjs';
+import { automationLink, workerLink } from './routes.mjs';
+import ActivityRows from './ActivityRows.jsx';
 
 function Action({ api, item, onChanged }) {
   const [expanded, setExpanded] = useState(false);
@@ -54,22 +55,37 @@ function Action({ api, item, onChanged }) {
   </li>;
 }
 
-export default function NeedsYou({ api }) {
+export default function NeedsYou({ api, attention, inventory, overview }) {
   const pager = useCursor();
-  const { data, loading, error, refresh } = useResource(api, pagePath('/api/workers/needs-you', pager.after), 5000);
+  const page = useResource(api, pager.after ? pagePath('/api/workers/needs-you?limit=100', pager.after) : null, 5000);
+  const { data, loading, error } = pager.after ? page : attention;
+  function refresh() {
+    attention.refresh();
+    inventory.refresh();
+    if (pager.after) page.refresh();
+  }
   const [notice, setNotice] = useState('');
   return <section className="hub-auto-section" aria-label="Needs you">
     <div className="hub-section-heading">
-      <div className="hub-desk-heading"><h1>Needs you</h1><p>Answer worker checkpoints and check uncertain receipts.</p></div>
+      <div className="hub-desk-heading"><h1>Needs you</h1><p>Check a run, review a draft or answer a checkpoint.</p></div>
       <button className="hub-button" disabled={loading} onClick={refresh}><Icon name="refresh" /> Refresh inbox</button>
     </div>
     {notice && <p className="hub-notice" role="status">{notice}</p>}
     {loading && !data && <Loading>Loading items…</Loading>}
     {error && <Failure error={error} retry={refresh} />}
-    {!error && data && (data.items.length
+    {attention.data?.studioError && <Failure error="Studio requests could not be checked." retry={refresh} />}
+    {data?.workerError && <Failure error="Worker checkpoints could not be checked." retry={refresh} />}
+    {inventory.error && <Failure error="The workflow library could not be refreshed." retry={refresh} />}
+    {!pager.after && !!overview.decisions.length && <ActivityRows rows={overview.decisions} />}
+    {attention.data?.truncated && <p>Showing the latest 100 Studio items. <a href={automationLink('authoring')}>All requests</a></p>}
+    {!error && data && !data.workerError && (data.items.length
       ? <ul className="hub-object-list">{data.items.map(item => <Action key={`${item.runId}/${item.id}`} api={api} item={item}
         onChanged={message => { setNotice(message); refresh(); }} />)}</ul>
-      : <Empty title={pager.after ? 'No remaining items on this page' : 'Nothing needs your attention'}>Worker checkpoints and uncertain receipts will appear here.</Empty>)}
+      : pager.after ? <Empty title="No remaining items on this page">Return to earlier checkpoints.</Empty>
+        : !overview.decisions.length && !data.studioError && !inventory.error && !inventory.loading &&
+          <Empty title="No open reviews">{inventory.data?.observationState === 'observed' && inventory.data.coverage?.executions === 'complete'
+            ? 'No failed latest runs, outstanding receipts or pending reviews.'
+            : 'No decisions in the available records. Current n8n execution coverage is incomplete.'}</Empty>)}
     <PageButtons pager={pager} nextCursor={data?.nextCursor} disabled={loading || Boolean(error)} />
   </section>;
 }
