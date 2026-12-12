@@ -133,7 +133,7 @@ async function verifyWizard() {
             }
             if (path.endsWith('/status')) {
               observerStatusChecks += 1;
-              if (observerLoaded) return { state: 'configured', revision };
+              if (observerLoaded) return { state: 'configured', revision, canReplace: true, editorUrl };
               return engineRunning ? { state: 'ready', editorUrl, revision } : { state: 'unavailable', revision };
             }
             assert.deepEqual(Object.keys(body).sort(), ['readKey', 'revision']);
@@ -206,6 +206,15 @@ async function verifyWizard() {
     await wizard.waitFor({ state: 'detached' });
     assert.ok(observerStatusChecks <= observerSettled + 1, 'Settings entry may confirm once, but stops polling');
     assert.equal(await workspace.getByRole('link', { name: 'Open n8n editor' }).getAttribute('href'), `${editorUrl}/`);
+    await workspace.getByText('Replace the n8n read key', { exact: true }).click();
+    await workspace.getByRole('button', { name: 'Check read connection' }).click();
+    const replacement = workspace.getByLabel('n8n API read key', { exact: true });
+    await replacement.waitFor();
+    assert.equal(await replacement.inputValue(), '', 'the current key is never displayed');
+    await replacement.fill('fixture-canceled-change');
+    await workspace.getByRole('button', { name: 'Cancel', exact: true }).click();
+    assert.equal(await replacement.count(), 0);
+    assert.equal(submissions, 1);
     await workspace.getByText('Review or change private settings', { exact: true }).click();
     await workspace.getByText('HUB_N8N_API_KEY', { exact: true }).waitFor();
     await workspace.getByRole('button', { name: 'Refresh n8n' }).click();
@@ -289,11 +298,12 @@ async function verifyWizard() {
     assert.equal(authorChecks, 3);
     await page.waitForTimeout(3000);
     assert.equal(publicationStatusChecks, publicationSettled, 'Publication status stops refreshing after configuration');
-    assert.ok(observerStatusChecks <= observerSettled + 1, 'Observer status stops refreshing after configuration');
+    assert.ok(observerStatusChecks <= observerSettled + 2, 'Observer status stops refreshing after configuration');
 
     const backup = page.getByRole('region', { name: 'Backup and restore' });
-    await backup.getByText(/does not report whether a snapshot exists/).waitFor();
+    await backup.getByText(/Back up Hub state and the n8n engine separately/).waitFor();
     await backup.getByText('Back up and rehearse a Hub restore', { exact: true }).click();
+    await backup.getByText('bash mac/hub backup', { exact: true }).waitFor();
     await backup.getByText(/restore-hub "\$SNAPSHOT" "\$REHEARSAL"/).waitFor();
     await backup.getByText('Back up and rehearse an n8n restore', { exact: true }).click();
     await backup.getByText(/restore-n8n "\$SNAPSHOT"/).waitFor();

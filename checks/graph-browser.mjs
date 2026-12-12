@@ -196,6 +196,7 @@ test('the production graph preserves execution topology, safe node evidence, and
     await graphWorkflow.waitFor();
     await page.getByRole('heading', { name: 'Workflow library' }).waitFor();
     const inbox = rail.getByRole('link', { name: 'Needs you 2', exact: true });
+    await capture(page, 'automation-hub-library');
     await inbox.click();
     const failed = page.getByRole('link', { name: /Route incoming tickets.*Inspect failure/ });
     assert.match(await failed.getAttribute('href'), /workflow=tickets&execution=43&instance=n8n-/);

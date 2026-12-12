@@ -28,13 +28,28 @@ jobs:
       - run: npm test
       - run: node checks/engine-switchback.mjs
       - run: npm run test:e2e
+        env:
+          GRAPH_CAPTURE: '1'
+      - name: Keep synthetic UI checks for visual review
+        if: github.event_name == 'pull_request' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: operator-screens
+          retention-days: 1
+          path: |
+            test-results/first-use.png
+            test-results/graph/automation-hub-*.png
       - name: Verify native scheduling, execution controls, MCP and offline recovery
+        if: ${{ !cancelled() }}
         run: node checks/n8n-live.mjs
       - name: Verify credential binding and operator approval
+        if: ${{ !cancelled() }}
         run: node checks/author-credentials-live.mjs --browser
       - name: Exercise sign-in, handoff and receipt recovery on a disposable site
+        if: ${{ !cancelled() }}
         run: xvfb-run -a node checks/browser-session-live.mjs
       - name: Exercise the Codex CLI against a local response fixture and publish to disposable n8n
+        if: ${{ !cancelled() }}
         run: npm exec --yes --package=@openai/codex@0.177.1 -- node checks/author-proof.mjs --fixture-codex --browser
   macos-bundle:
     runs-on: macos-15
