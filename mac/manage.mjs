@@ -283,20 +283,34 @@ function stageIn(parent) {
   return mkdtempSync(join(parent, '.automation-hub-next-'));
 }
 
+// An optional cleanup warning must never replace the actual build or
+// rollback error. Only private stages created by this process are removed.
+function cleanStage(directory) {
+  try { rmSync(directory, { recursive: true, force: true }); }
+  catch { console.warn(`Could not remove the temporary build directory at ${directory}`); }
+}
+
 function build() {
   const settings = configuration();
   mkdirSync(buildRoot, { recursive: true });
-  const stage = stageIn(buildRoot);
-  try {
-    const bundle = join(stage, `${name}.app`);
-    const destination = join(buildRoot, `${name}.app`);
-    buildWeb();
-    stageBundle(bundle, settings);
-    publish(bundle, destination, requireManaged(destination, 'CFBundleIdentifier', identifier));
-    console.log(destination);
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
+  const destination = join(buildRoot, `${name}.app`);
+  const existed = requireManaged(destination, 'CFBundleIdentifier', identifier);
+  buildWeb();
+  // Reserve a fresh output exclusively. When replacing a prior signed build,
+  // keep it available until its replacement has passed signature verification.
+  if (!existed) {
+    mkdirSync(destination, { mode: 0o700 });
+    try { stageBundle(destination, settings); }
+    catch (error) { cleanStage(destination); throw error; }
+  } else {
+    const stage = stageIn(buildRoot);
+    try {
+      const bundle = join(stage, `${name}.app`);
+      stageBundle(bundle, settings);
+      publish(bundle, destination, true);
+    } finally { cleanStage(stage); }
   }
+  console.log(destination);
 }
 
 async function waitForService({ dataDirectory, port }) {
@@ -409,8 +423,8 @@ async function install() {
     throw error;
   } finally {
     if (!keepStaging) {
-      rmSync(bundleStage, { recursive: true, force: true });
-      if (agentStage) rmSync(agentStage, { recursive: true, force: true });
+      cleanStage(bundleStage);
+      if (agentStage) cleanStage(agentStage);
     }
   }
 }
