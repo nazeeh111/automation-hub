@@ -118,12 +118,15 @@ async function waitFor(check, description, timeout = 25_000) {
 
 function startService(engineOrigin, serviceBundle = bundle) {
   const resources = join(serviceBundle, 'Contents', 'Resources');
+  const startup = join(resources, 'mac', 'service-environment.mjs');
+  const loader = serviceBundle === previousBundle && !existsSync(startup)
+    ? join(resources, 'service-environment.mjs') : startup;
   const entries = [
     ['Label', 'string', agent],
     ['ProgramArguments', 'array'],
     ['ProgramArguments.0', 'string', process.execPath],
     ['ProgramArguments.1', 'string', '--import'],
-    ['ProgramArguments.2', 'string', pathToFileURL(join(resources, 'mac', 'service-environment.mjs')).href],
+    ['ProgramArguments.2', 'string', pathToFileURL(loader).href],
     ['ProgramArguments.3', 'string', join(resources, 'hub', 'service.mjs')],
     ['WorkingDirectory', 'string', resources],
     ['EnvironmentVariables', 'dictionary'],
