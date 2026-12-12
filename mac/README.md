@@ -9,18 +9,19 @@ bash mac/hub open
 
 Or double-click **Start Hub.command** to install on first use and open the native window. After saving connection settings, choose **Automation Hub Next → Restart Background Service** in the Mac menu. Wait for active Studio and worker steps to finish before confirming.
 
-After installation, **Automation Hub Next** in `~/Applications` also opens it. The locally signed bundle opens on the n8n workflow canvas and includes the local service for the secondary authoring and worker views. It ships the locked production npm dependencies and uses the Node executable found at install time; reinstall if that executable moves.
+After installation, **Automation Hub Next** in `~/Applications` also opens it. The locally signed bundle opens the workflow library. The app uses the local service for Studio, observation and worker checkpoints. It ships the locked production npm dependencies and uses the Node executable found at install time; reinstall if that executable moves.
 
 | Command | Result |
 | --- | --- |
 | `bash mac/hub build` | Runs `npm run build` and creates `mac/.build/Automation Hub Next.app` without installing it. |
 | `bash mac/hub install` | Builds and installs the bundle and restarts its per-user LaunchAgent with the selected settings. Quit the old Next window before upgrading. |
 | `bash mac/hub open` | Opens the installed app, installing or loading its LaunchAgent if needed. |
+| `bash mac/hub backup` | Pauses the installed Hub, verifies a snapshot in its private sibling Backups folder and restarts the service if it was running. Finish any active worker and Studio steps first. |
 | `bash mac/hub stop` | Unloads the LaunchAgent for this login session; the next Start Hub command loads it again. To keep it stopped across logins, move the Next LaunchAgent plist out of `~/Library/LaunchAgents` after stopping it. |
 
 Closing the window or quitting the app leaves `local.automationhub.next.service` running in the current graphical login session. The LaunchAgent starts at login and runs `hub/service.mjs` independently. No administrator access is required. The older `Automation Hub.app` is a separate installation.
 
-Before an upgrade, [back up the stopped service](../maintenance/README.md#automation-hub-next). Reinstallation reuses the managed state directory, service port and editor port. Set their environment overrides when you intend to change them. The installer checks service identity and health and can roll back the staged bundle and LaunchAgent; the separate backup is the recovery source for state.
+When upgrading an initialized installation, the installer stops the Hub and verifies a snapshot before replacing the app or LaunchAgent. If capture fails, the replacement is withheld and the installer attempts to bring the previous service back. Keep an independent [n8n backup](../maintenance/README.md) of its database and encryption material. Reinstallation reuses the managed state directory, service port and editor port. Set their environment overrides when you intend to change them. The installer checks service identity and health and can roll back the staged bundle and LaunchAgent; the separate backup is the recovery source for state.
 
 ## Connect an always-on host
 
@@ -37,6 +38,10 @@ A build from a clean release checkout includes that Git revision’s tracked fil
 - If the window cannot connect, check `service.err.log` and `service.out.log` in the configured data directory. Confirm the port is free and reopen through **Start Hub.command** if the LaunchAgent was stopped.
 
 The native window checks the private service’s signed identity challenge and authenticated health response before it opens the n8n workflow visualizer. User-clicked links to the configured local n8n editor and approved n8n support sites open in the default browser.
+
+## Bundle inputs
+
+The app uses the checked-in `AutomationHubNext.icns`. To regenerate it after changing the icon, create an empty `AutomationHubNext.iconset` directory, run `swift mac/Icon.swift AutomationHubNext.iconset` and compile the icon set with the Apple icon utility. The installer packages compiled UI assets and the service runtime. React is bundled into the frontend at build time.
 
 ## Disposable native check
 

@@ -4,7 +4,9 @@ Use `maintenance/backup.mjs` from the local rebuild worktree with Node 24.14 or 
 
 ## Automation Hub Next
 
-Backups are opt-in. Quit the native window, run `bash mac/hub stop` to unload its LaunchAgent, and keep other clients closed during capture. Closing the window alone leaves the service running. Use the existing `HUB_DATA_DIR` if the installation was configured with a custom state directory:
+For an installed Mac, finish active work, quit the window and run `bash mac/hub backup`. The command pauses the service if needed, verifies the snapshot and restores the prior running state. The installer also takes a snapshot before replacing an initialized Hub. The default folder is `~/Library/Application Support/Automation Hub Next Backups`. No recurring service or external storage is required.
+
+For a manual snapshot to a destination of your choice, quit the native window, run `bash mac/hub stop` to unload its LaunchAgent, and keep other clients closed during capture. Closing the window alone leaves the service running. Use the existing `HUB_DATA_DIR` if the installation was configured with a custom state directory:
 
 ```sh
 ROOT="$HOME/Library/Application Support/Automation Hub Next Backups"

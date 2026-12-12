@@ -45,15 +45,12 @@ jobs:
       - name: Verify credential binding and operator approval
         if: ${{ !cancelled() }}
         run: node checks/author-credentials-live.mjs --browser
-      - name: Exercise sign-in, handoff and receipt recovery on a disposable site
-        if: ${{ !cancelled() }}
-        run: xvfb-run -a node checks/browser-session-live.mjs
       - name: Exercise the Codex CLI against a local response fixture and publish to disposable n8n
         if: ${{ !cancelled() }}
         run: npm exec --yes --package=@openai/codex@0.177.1 -- node checks/author-proof.mjs --fixture-codex --browser
   macos-bundle:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -63,6 +60,13 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: bash mac/hub build
+      - name: Test signed application, persistent preferences and n8n snapshots in WKWebView
+        run: node checks/mac-smoke.mjs
+      - name: Exercise sandboxed sign-in, handoff and receipt recovery on a disposable site
+        if: ${{ !cancelled() }}
+        run: |
+          npx --no-install playwright install chromium
+          node checks/browser-session-live.mjs
       - run: codesign --verify --deep --strict "mac/.build/Automation Hub Next.app"
       - name: Verify the bundled cloud installer revision
         run: |

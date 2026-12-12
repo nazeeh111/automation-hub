@@ -76,7 +76,7 @@ interval projections.
 Any operator value is preserved; unknown versions leave the setting unset.
 The native app’s install-time editor port must match the Compose port to open
 the owner setup link in the browser.
-Observer and publication setup preserve existing credentials. Explicit native MCP token replacement updates only that setting.
+Initial setup preserves existing credentials. For an already loaded read or publication key, a status reply with `canReplace: true` allows an explicit `replace: true` alongside its key and revision. Key replacement requires the same verified managed target in the service and its owner-only settings. Unverified targets, externally supplied keys, duplicate assignments, changed settings and local Hub tokens are refused. Only the selected entry changes. Verify after restarting, then revoke the old key in n8n. MCP token replacement uses the existing MCP form.
 
 Verification:
 
