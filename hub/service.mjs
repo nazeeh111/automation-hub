@@ -170,6 +170,15 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
         const source = path.split('/')[2];
         const args = {method,path,role,provider,directory,workerRecovery,query:url.searchParams,body:await readBody(req),
           emit:event=>ledger.emit(source,event)};
+        if (path === '/api/attention' && method === 'GET' && role === 'ui') {
+          const [workers, studio] = await Promise.allSettled([
+            routes.workers?.({ ...args, path:'/api/workers/needs-you', query:new URLSearchParams('limit=100') }),
+            modules.author?.studioActivity?.(directory),
+          ]);
+          return json(200, { items:workers.value?.items ?? [], nextCursor:workers.value?.nextCursor ?? null,
+            workerError:workers.status === 'rejected', studioError:studio.status === 'rejected',
+            requests:studio.value?.requests ?? [], truncated:studio.value?.truncated ?? false });
+        }
         const enrollment = path==='/api/connect/author-providers';
         const result = enrollment
           ? (providerTokenDirectory && modules.author?.authorRoute ? await authorEnrollmentRoute({ ...args,

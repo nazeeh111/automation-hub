@@ -1,9 +1,31 @@
 import { fail, fingerprint, run, workflowBody } from './support.mjs';
+import { setTimeout as pause } from 'node:timers/promises';
 import { attestEngine, managedProject } from '../connect/engine.mjs';
 import { hasVerifiedScheduleVersion, n8nRelease, releaseImage } from '../n8n/release.mjs';
 
 const engineContainer = `${managedProject}-n8n-1`;
 export const verifiedImage = releaseImage(n8nRelease);
+
+// Native activation can outlive the HTTP write. Poll only its readback, never
+// the write. A pending receipt is left intact if n8n still hasn't settled.
+export async function readPublishedState(read, wait = pause) {
+  let current = await read();
+  for (const delay of [200, 400, 800, 1600]) {
+    if (current?.publicationStatus?.status !== 'in_progress') break;
+    await wait(delay);
+    current = await read();
+  }
+  const status = current?.publicationStatus;
+  if (!status) return current;
+  if (status.status === 'in_progress') {
+    fail(409, 'native_publication_pending', 'n8n is still applying the publication. Check the workflow in n8n before reconciling.');
+  }
+  if (!Object.hasOwn(status, 'liveVersionId') || !(status.liveVersionId === null ||
+      (typeof status.liveVersionId === 'string' && status.liveVersionId))) {
+    fail(409, 'native_publication_unknown', 'n8n did not identify the live version. Inspect publication in n8n.');
+  }
+  return { ...current, active: Boolean(status.liveVersionId), activeVersionId: status.liveVersionId };
+}
 
 export function authorConfig(env = process.env) {
   let url;
@@ -91,7 +113,11 @@ export async function isolatedN8n(config) {
   }
 
   const workflowPath = id => `workflows/${encodeURIComponent(id)}`;
-  const get = id => api('GET', workflowPath(id));
+  const get = id => readPublishedState(async () => {
+    const record = await api('GET', workflowPath(id));
+    if (record?.id !== id) fail(409, 'native_conflict', 'n8n returned a different workflow. Check the publication target.');
+    return record;
+  });
   const getOrNull = async id => {
     try { return await get(id); } catch (error) {
       if (error.code === 'native_not_found') return null;

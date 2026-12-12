@@ -18,7 +18,7 @@ const output = { summary: 'Synthetic fixture', accountNumber: 123456789, pin: 12
 const history = 'workflows/fixture';
 const run = `${history}/executions/52`;
 
-async function fixture(t, respond) {
+async function fixture(t, respond, controls = false) {
   const server = createServer((request, response) => {
     assert.equal(request.method, 'GET');
     const url = new URL(request.url, 'http://127.0.0.1');
@@ -38,7 +38,8 @@ async function fixture(t, respond) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const directory = await mkdtemp(join(tmpdir(), 'hub-telemetry-review-'));
   const settings = { HUB_N8N_URL: `http://127.0.0.1:${server.address().port}`,
-    HUB_N8N_API_KEY: 'review-fixture-key', HUB_N8N_INSTANCE_ID: 'review-fixture', HUB_N8N_MCP_TOKEN: '' };
+    HUB_N8N_API_KEY: 'review-fixture-key', HUB_N8N_INSTANCE_ID: 'review-fixture', HUB_N8N_MCP_TOKEN: '',
+    HUB_N8N_CONTROLS: controls ? '1' : '0' };
   const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
   Object.assign(process.env, settings);
   const config = configuration(settings);
@@ -121,6 +122,28 @@ test('unbound workflow snapshots cannot authorize output or artifact previews; l
   assert.equal(offline.observationState, 'offline');
   assert.deepEqual(offline.result, verified.result);
   assert.doesNotMatch(await readFile(file, 'utf8'), /123456789|"pin"/);
+});
+
+test('a changed version without a readable graph never borrows an older graph or its publication control', async t => {
+  let changed = false;
+  const { request, restart } = await fixture(t, (url, { json }) => {
+    if (url.pathname === '/api/v1/discover') return json({ data: { scopes: ['workflow:activate'], resources: {
+      workflows: { endpoints: [{ operationId: 'publishWorkflow' }] },
+    } } });
+    if (changed && url.pathname === '/api/v1/workflows/fixture') {
+      return json({ ...workflow, versionId: 'new-draft', nodes: null });
+    }
+  }, true);
+  await restart();
+  await request('refresh', 'POST');
+  const first = await request(history);
+  assert.ok(first.graph && first.workflow.controls.includes('publish'));
+  changed = true;
+  const next = await request(history);
+  assert.equal(next.workflow.versionId, 'new-draft');
+  assert.equal(next.graph, null);
+  assert.equal(next.observations.graph.observationState, 'unavailable');
+  assert.deepEqual(next.workflow.controls, []);
 });
 
 test('a positive terminal read supersedes retained active state, while absence cannot', async t => {

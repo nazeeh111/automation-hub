@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { backupHub } from '../maintenance/hub.mjs';
 
 const mac = dirname(fileURLToPath(import.meta.url));
 const project = dirname(mac);
@@ -118,7 +119,8 @@ function trustedExecutable(path) {
 
 function serviceTools() {
   const search = ['/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin',
-    '/Applications/Docker.app/Contents/Resources/bin', dirname(process.execPath)];
+    '/Applications/Docker.app/Contents/Resources/bin', '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin',
+    '/Applications/Codex.app/Contents/Resources', dirname(process.execPath)];
   const path = [...new Set(search)].filter(directory => {
     if (!existsSync(directory)) return false;
     const entry = statSync(directory);
@@ -200,17 +202,18 @@ function stageBundle(bundle, settings) {
   <key>HubNodeDirectory</key><string>${xml(dirname(process.execPath))}</string>
   <key>HubDataDirectory</key><string>${xml(settings.dataDirectory)}</string>
   <key>HubN8NEditorPort</key><integer>${settings.editorPort}</integer>`);
-  const iconset = join(dirname(bundle), 'AutomationHubNext.iconset');
-  mkdirSync(iconset);
-  run('/usr/bin/swift', [join(mac, 'Icon.swift'), iconset]);
-  run('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'AutomationHubNext.icns')]);
+  cpSync(join(mac, 'AutomationHubNext.icns'), join(resources, 'AutomationHubNext.icns'));
   run('/usr/bin/swiftc', [
     '-O', '-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos13.0`,
     '-o', join(executables, 'AutomationHubNext'),
     join(mac, 'Endpoint.swift'), join(mac, 'main.swift'),
   ]);
   cpSync(join(project, 'hub'), join(resources, 'hub'), {
-    recursive: true, filter: source => basename(source) !== 'node_modules',
+    recursive: true, filter: source => {
+      const file = lstatSync(source);
+      if (file.isDirectory()) return basename(source) !== 'node_modules' && !basename(source).startsWith('.');
+      return file.isFile() && (/\.(?:mjs|cjs|md)$/.test(source) || source === join(project, 'hub', 'sample', 'evidence.json'));
+    },
   });
   cpSync(join(project, 'dist'), join(resources, 'dist'), { recursive: true });
   cpSync(join(mac, 'service-environment.mjs'), join(resources, 'service-environment.mjs'));
@@ -331,6 +334,30 @@ function installedValue(path, key) {
   return run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).replace(/\n$/, '');
 }
 
+async function snapshot(directory) {
+  const folder = directory + ' Backups';
+  privateDirectory(folder);
+  const destination = join(folder, 'hub-' + new Date().toISOString().replaceAll(':', '-'));
+  await backupHub(directory, destination);
+  console.log(`Verified private Hub backup: ${destination}`);
+}
+
+async function backupInstalled() {
+  if (!requireManaged(installedPlist, 'Label', label)) throw new Error('Install Automation Hub first.');
+  const dataDirectory = installedValue(installedPlist, 'EnvironmentVariables.HUB_DATA_DIR');
+  const port = installedValue(installedPlist, 'EnvironmentVariables.HUB_PORT');
+  const running = loaded();
+  if (running) await bootout();
+  try {
+    await snapshot(dataDirectory);
+  } finally {
+    if (running) {
+      await bootstrap();
+      await waitForService({ dataDirectory, port });
+    }
+  }
+}
+
 async function install() {
   const hadBundle = requireManaged(installedBundle, 'CFBundleIdentifier', identifier);
   const hadPlist = requireManaged(installedPlist, 'Label', label);
@@ -360,6 +387,9 @@ async function install() {
     if (wasLoaded) {
       await bootout();
       stopped = true;
+    }
+    if ((hadBundle || hadPlist) && existsSync(join(settings.dataDirectory, 'service-lock.sqlite'))) {
+      await snapshot(settings.dataDirectory);
     }
     undoBundle = publish(bundle, installedBundle, hadBundle);
     undoAgent = publish(agent, installedPlist, hadPlist);
@@ -418,9 +448,10 @@ try {
     throw new Error('Run the app tools as your regular user in macOS.');
   }
   const [command = 'open', ...args] = process.argv.slice(2);
-  if (args.length) throw new Error('Usage: mac/hub {build|install|open|stop}');
+  if (args.length) throw new Error('Usage: mac/hub {build|install|open|stop|backup}');
   switch (command) {
     case 'build': build(); break;
+    case 'backup': await withInstallationLock(backupInstalled); break;
     case 'install': await withInstallationLock(install); break;
     case 'open': await withInstallationLock(openApp); break;
     case 'stop':
@@ -428,7 +459,7 @@ try {
         if (requireManaged(installedPlist, 'Label', label) && loaded()) await bootout();
       });
       break;
-    default: throw new Error('Usage: mac/hub {build|install|open|stop}');
+    default: throw new Error('Usage: mac/hub {build|install|open|stop|backup}');
   }
 } catch (error) {
   console.error(`Automation Hub Next: ${error.message}`);

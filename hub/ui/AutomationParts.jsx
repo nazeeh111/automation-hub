@@ -10,7 +10,8 @@ const states = {
   queued: 'warn', waiting: 'warn', running: 'progress', drifted: 'warn', stale: 'warn',
   waiting_input: 'warn', needs_reconciliation: 'warn', retryable: 'warn', finished: 'good',
   error: 'bad', failing: 'bad', failed: 'bad', crashed: 'bad', offline: 'bad',
-  test_failed: 'bad', recovery_required: 'bad', unavailable: 'bad',
+  test_failed: 'bad', recovery_required: 'bad', unavailable: 'bad', interrupted: 'bad', partial: 'warn',
+  building: 'progress', testing: 'progress', credentials: 'warn', in_progress: 'progress',
 };
 
 export function label(value) {
@@ -80,13 +81,14 @@ export function useResource(api, path, pollMs = 0) {
   useEffect(() => {
     if (path === null) return;
     refresh();
+    const wake = () => { if (!document.hidden) refresh({ quiet: true }); };
     window.addEventListener('online', refresh);
-    const poll = pollMs ? window.setInterval(() => {
-      if (!document.hidden) refresh({ quiet: true });
-    }, pollMs) : null;
+    if (pollMs) document.addEventListener('visibilitychange', wake);
+    const poll = pollMs ? window.setInterval(wake, pollMs) : null;
     return () => {
       request.current?.abort();
       if (poll !== null) window.clearInterval(poll);
+      document.removeEventListener('visibilitychange', wake);
       window.removeEventListener('online', refresh);
     };
   }, [refresh, pollMs]);

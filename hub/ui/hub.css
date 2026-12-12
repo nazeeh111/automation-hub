@@ -136,7 +136,7 @@ a { color: var(--hub-accent); }
   grid-template-columns: 16px minmax(0, 1fr) 12px;
   align-items: center;
   gap: 10px;
-  min-height: 52px;
+  min-height: 48px;
   padding: 6px 16px 6px 14px;
   border-inline-start: 2px solid transparent;
   color: var(--hub-rail-ink);
@@ -184,16 +184,15 @@ a { color: var(--hub-accent); }
 .hub-index-utilities a:last-child { margin-inline-start: auto; }
 .hub-index-stamp { margin: 4px 0 0; color: var(--hub-rail-muted); font-size: 11px; }
 
-.hub-sheet { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--hub-surface); }
+.hub-sheet { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--hub-rail); }
 .hub-sheet:focus { outline: none; }
 .hub-desk-top {
   display: flex;
-  min-height: 52px;
+  min-height: 48px;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 0 clamp(24px, 4vw, 64px);
-  border-bottom: 1px solid var(--hub-line);
 }
 .hub-desk-label, .hub-desk-attention, .hub-desk-back {
   display: inline-flex;
@@ -207,7 +206,18 @@ a { color: var(--hub-accent); }
 .hub-desk-attention:hover, .hub-desk-back:hover { text-decoration: underline; }
 .hub-desk-attention span { color: var(--hub-accent); }
 .hub-desk-back { display: none; }
-.hub-content { max-width: 1360px; padding: 32px clamp(24px, 4vw, 64px) 56px; margin-inline: auto; }
+.hub-content {
+  min-height: calc(100% - 56px);
+  margin: 0 8px 8px 0;
+  background: var(--hub-surface);
+  border: 1px solid var(--hub-line);
+  border-radius: 16px;
+}
+.hub-content > section { max-width: 1360px; margin-inline: auto; }
+.hub-content > section:is([aria-label="Connection settings"], [aria-label="Needs you"], [aria-label="Authoring"]) {
+  max-width: 840px;
+}
+.hub-content > section[aria-label="Authoring"] > .hub-auto-form { max-width: none; }
 .hub-notice { margin: 0; padding: 12px; border-inline-start: 2px solid var(--hub-accent); background: var(--hub-raised); }
 
 @media (max-width: 1024px) {
@@ -226,7 +236,7 @@ a { color: var(--hub-accent); }
   .hub-desk-top { padding-inline: 16px; }
   .hub-desk-label { display: none; }
   .hub-desk-back { display: inline-flex; }
-  .hub-content { padding: 20px 16px 40px; }
+  .hub-content { margin: 0; border: 0; border-radius: 0; min-height: calc(100% - 48px); padding: 20px 16px 40px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

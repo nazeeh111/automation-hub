@@ -9,6 +9,7 @@ import BackupGuide from './BackupGuide.jsx';
 import CloudSetup from './CloudSetup.jsx';
 import ConnectN8n from './ConnectN8n.jsx';
 import McpConnection from './McpConnection.jsx';
+import ManagedKey from './ManagedKey.jsx';
 import DeploymentDiagnostics from './DeploymentDiagnostics.jsx';
 import ReportingSetup from './ReportingSetup.jsx';
 import { readScopeOperations, readScopes } from './scopes.mjs';
@@ -179,6 +180,7 @@ export default function ConnectionSettings({ api, resource }) {
       {connection && !unconfigured && <button type="button" className="hub-button" onClick={observe} disabled={loading || observing}>
         <Icon name="refresh" /> {observing ? 'Refreshing n8n…' : 'Refresh n8n'}
       </button>}
+      {(local || managedRemote) && connection && !unconfigured && <ManagedKey api={api} remote={managedRemote} />}
       {local && <CloudSetup />}
       <AgentConnection baseUrl={connection?.baseUrl} managedRemote={managedRemote} gatewayUrl={deployment.data?.hostedMcpUrl} />
       {(local || managedRemote) && <McpConnection remote={managedRemote} api={api} onConfigured={refresh} />}

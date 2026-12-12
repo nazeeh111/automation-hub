@@ -23,6 +23,7 @@ try {
   assert(!page.url().includes(token),'Launch credential should be consumed before use.');
   const main=page.getByRole('main');
   await main.getByRole('heading',{name:'Create an automation',exact:true}).waitFor();
+  await main.getByText('Accounts and keys',{exact:true}).click();
   await main.getByText('npm install -g @openai/codex',{exact:true}).waitFor();
   await main.getByText('codex login',{exact:true}).waitFor();
   await main.getByText(/No OpenAI or n8n API key is needed/).waitFor();

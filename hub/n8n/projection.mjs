@@ -16,9 +16,11 @@ const type = value => typeof value === 'string' && /^[@./\w-]{1,160}$/.test(valu
 export function workflow(row, config) {
   if (!id(row?.id)) throw fault('N8N_IDENTITY', 'n8n did not supply a valid workflow identity.');
   const archived = typeof row.isArchived === 'boolean' ? row.isArchived : null;
-  const activeVersionId = id(row.publicationStatus?.liveVersionId ?? row.activeVersionId ?? row.activeVersion?.versionId);
-  const active = row.publicationStatus && 'liveVersionId' in row.publicationStatus
+  const hasLiveVersion = row.publicationStatus != null && Object.hasOwn(row.publicationStatus, 'liveVersionId');
+  const activeVersionId = id(hasLiveVersion ? row.publicationStatus.liveVersionId : row.activeVersionId ?? row.activeVersion?.versionId);
+  const active = hasLiveVersion
     ? Boolean(activeVersionId) : typeof row.active === 'boolean' ? row.active : null;
+  const publication = row.publicationStatus?.status;
   const tags = Array.isArray(row.tags) ? [...new Set(row.tags.slice(0, 100)
     .map(tag => text(typeof tag === 'string' ? tag : tag?.name)?.trim()).filter(Boolean))].sort() : [];
   return {
@@ -27,6 +29,7 @@ export function workflow(row, config) {
     active, archived, createdAt: time(row.createdAt), updatedAt: time(row.updatedAt),
     versionId: id(row.versionId), activeVersionId, latestExecution: null, latestExecutionState: 'unavailable',
     controls: [], scheduleOwner: 'n8n',
+    ...(['in_progress', 'failed', 'partial'].includes(publication) && { publication }),
   };
 }
 
@@ -104,8 +107,13 @@ function rules(node) {
     if (scheduleFields.has(field)) output.field = field;
     for (const name of scheduleNumbers) {
       if (Number.isSafeInteger(rule?.[name])) output[name] = rule[name];
+      else if (rule?.[name] != null) output.invalid = true;
     }
-    if (Array.isArray(rule?.triggerAtDay)) output.triggerAtDay = rule.triggerAtDay.filter(day => Number.isInteger(day) && day >= 0 && day <= 6);
+    if (rule?.triggerAtDay != null) {
+      if (Array.isArray(rule.triggerAtDay) &&
+          rule.triggerAtDay.every(day => Number.isInteger(day) && day >= 0 && day <= 6)) output.triggerAtDay = rule.triggerAtDay;
+      else output.invalid = true;
+    }
     const expression = cleanCron(rule?.expression ?? rule?.cronExpression);
     if (expression) output.expression = expression;
     if (Object.values(rule ?? {}).some(value => typeof value === 'string' && value.startsWith('='))) output.dynamic = true;
@@ -125,7 +133,7 @@ export function schedules(row, { active, versionId, timezoneFallback }) {
       : []) : [];
   const state = !Array.isArray(row?.nodes) ? 'unknown' : !triggers.length ? 'none'
     : active === true ? 'active' : active === false ? 'inactive' : 'unknown';
-  return { owner: 'n8n', state, timezone: timezone(row?.settings?.timezone) ?? timezone(timezoneFallback),
+  return { owner: 'n8n', state, timezone: timezone(row?.settings?.timezone || timezoneFallback),
     versionId: id(versionId), triggers };
 }
 

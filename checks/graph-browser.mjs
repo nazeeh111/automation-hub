@@ -195,6 +195,14 @@ test('the production graph preserves execution topology, safe node evidence, and
     const graphWorkflow = rail.getByRole('link', { name: graphName, exact: true });
     await graphWorkflow.waitFor();
     await page.getByRole('heading', { name: 'Workflow library' }).waitFor();
+    const inbox = rail.getByRole('link', { name: 'Needs you 2', exact: true });
+    await inbox.click();
+    const failed = page.getByRole('link', { name: /Route incoming tickets.*Inspect failure/ });
+    assert.match(await failed.getAttribute('href'), /workflow=tickets&execution=43&instance=n8n-/);
+    await failed.click();
+    await page.getByRole('heading', { name: 'Route incoming tickets', exact: true }).waitFor();
+    assert.match(page.url(), /execution=43/);
+    await rail.getByRole('link', { name: 'Automation Hub', exact: true }).click();
     await rail.getByRole('button', { name: `Favorite ${graphName}` }).click();
     await rail.getByRole('button', { name: `Unfavorite ${graphName}` }).waitFor();
     await page.reload();
@@ -211,7 +219,7 @@ test('the production graph preserves execution topology, safe node evidence, and
     const progress = page.getByRole('region', { name: 'Related worker batches' });
     await progress.getByRole('heading', { name: 'Needs you' }).waitFor();
     await exact(page.getByRole('region', { name: 'Automation summary' }), 'Projected from n8n schedule').waitFor();
-    await rail.getByRole('link', { name: 'Needs you 1', exact: true }).waitFor();
+    await inbox.waitFor();
     const action = progress.getByRole('link', { name: /queue-fixture \/ second/ });
     assert.equal(await action.getAttribute('href'), '#automations?view=workers&run=queue-fixture&item=second');
     await setTheme(page, 'light');

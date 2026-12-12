@@ -5,7 +5,9 @@ import Authoring from './Authoring.jsx';
 import Workers from './Workers.jsx';
 import {Failure,Loading,Status,Timestamp,useResource} from './AutomationParts.jsx';
 import Icon from './Icon.jsx';
-import {automationLink,workerLink} from './routes.mjs';
+import {automationLink} from './routes.mjs';
+import {activityRows} from './activity.mjs';
+import ActivityRows from './ActivityRows.jsx';
 import NeedsYou from './NeedsYou.jsx';
 import ConnectionSettings from '../connect/ConnectionSettings.jsx';
 import {applyTheme} from './preferences.mjs';
@@ -41,41 +43,48 @@ function RunMonitor({api,sample,active}) {
   </section>;
 }
 
-function LibraryHome({ inventory, active, attention, sample, workflowCount }) {
-  const instance=inventory.data.connection.instanceId;
-  const blocked=attention.data?.items ?? [];
-  const runs=active.data?.runs ?? [];
+function LibraryHome({ inventory, active, attention, sample, overview }) {
+  const instance = inventory.data.connection.instanceId;
+  const count = inventory.data.workflows.length;
+  const decisions = [...overview.workers, ...overview.decisions];
+  const runs = [...overview.builds, ...(active.data?.runs ?? []).map(run => ({
+    key: 'run/' + run.id, title: run.workflowName ?? run.workflowId, detail: 'Execution ' + run.id,
+    at: run.startedAt, status: run.observationState === 'offline' ? 'offline' : run.status,
+    action: run.observationState === 'offline' ? 'Last known' : null,
+    href: automationLink(null, { workflow: run.workflowId, execution: run.id, instance: active.data?.instanceId ?? instance }),
+  }))];
+  const unavailable = inventory.error || inventory.data.observationState !== 'observed';
   return <section className="viz-library-home" aria-labelledby="library-title">
-    <header className="hub-desk-heading">
-      <h1 id="library-title">Workflow library</h1>
-      <p>{workflowCount} {workflowCount===1?'workflow':'workflows'} · {sample?'Recorded sample':'n8n workspace'}</p>
+    <header className="hub-section-heading hub-desk-heading">
+      <div><h1 id="library-title">Workflow library</h1>
+        <p className="hub-muted">{count} {count === 1 ? 'workflow' : 'workflows'} · {sample ? 'Recorded sample' :
+          unavailable ? 'Last observed' : 'Updated'} <Timestamp compact value={inventory.data.observedAt} fallback="time unavailable" /></p></div>
+      {!sample && <a className="hub-button hub-button-primary" href={automationLink('authoring', { new: '1' })}>
+        <Icon name="plus" />Create with Codex</a>}
     </header>
+    {!sample && unavailable && <p className="hub-notice">The latest n8n state is unavailable. <a href={automationLink('setup')}>Check connection</a></p>}
     {!sample && <section aria-labelledby="library-attention">
-      <h2 id="library-attention">Needs you</h2>
-      {attention.error ? <Failure error="Could not refresh checkpoints." retry={attention.refresh}/> : !attention.data ?
-        <Loading>Checking for open checkpoints…</Loading> : blocked.length===0 ? <p className="hub-muted">No open checkpoints or uncertain receipts.</p> :
-        <ul className="viz-run-list">{blocked.slice(0,3).map(item=><li key={JSON.stringify([item.runId,item.id])}>
-          <a href={workerLink(item.runId,item.id)}><span><strong>{item.request?.prompt || 'Verify a pending receipt'}</strong>
-            <small>{item.worker} · <Timestamp value={item.updatedAt}/></small></span>
-            <Status value={item.status}/><Icon name="arrow"/></a>
-        </li>)}</ul>}
-      <a className="viz-brief-link" href={automationLink('attention')}>Open inbox <Icon name="arrow"/></a>
+      <div className="hub-section-heading"><h2 id="library-attention">Needs you</h2>
+        <a className="viz-brief-link" href={automationLink('attention')}>Open inbox <Icon name="arrow" /></a></div>
+      {(attention.error || attention.data?.studioError || attention.data?.workerError) &&
+        <Failure error="Some checkpoints could not be refreshed." retry={attention.refresh} />}
+      {decisions.length ? <ActivityRows rows={decisions.slice(0, 4)} /> : !attention.data && attention.loading ?
+        <Loading>Checking for decisions…</Loading> : !attention.error && !attention.data?.workerError && !attention.data?.studioError &&
+          <p className="hub-muted">No open checkpoints or reviews in the available records.</p>}
     </section>}
     <section aria-labelledby="library-running">
-      <h2 id="library-running">In progress</h2>
-      {active.error ? <Failure error="Could not refresh executions." retry={active.refresh}/> : !active.data ?
-        <Loading>Checking for active executions…</Loading> : runs.length===0 ?
-        <p className="hub-muted">{active.data.coverage==='complete' && active.data.observationState==='observed'
-          ? 'No executions in progress.' : 'No active executions in the available observations.'}</p> :
-        <ul className="viz-run-list">{runs.slice(0,5).map(run=><li key={run.id}>
-          <a href={automationLink(null,{workflow:run.workflowId,execution:run.id,instance})}>
-            <span><strong>{run.workflowName ?? run.workflowId}</strong><small>Execution {run.id} · <Timestamp value={run.startedAt}/></small></span>
-            <span><Status value={run.status}/>{!sample && run.observationState==='offline' && <small>Last known</small>}</span>
-            <Icon name="arrow"/>
-          </a>
-        </li>)}</ul>}
-      <a className="viz-brief-link" href={automationLink('runs')}>Open run monitor <Icon name="arrow"/></a>
+      <div className="hub-section-heading"><h2 id="library-running">In progress</h2>
+        <a className="viz-brief-link" href={automationLink('runs')}>Run monitor <Icon name="arrow" /></a></div>
+      {active.error && <Failure error="Could not refresh executions." retry={active.refresh} />}
+      {runs.length ? <ActivityRows rows={runs.slice(0, 5)} /> : !active.data && active.loading ?
+        <Loading>Checking for active executions…</Loading> : !active.error &&
+        <p className="hub-muted">{active.data?.coverage === 'complete' && active.data?.observationState === 'observed'
+          ? 'No executions in progress.' : 'No active executions in the available observations.'}</p>}
     </section>
+    {overview.recent.length > 0 && <section aria-labelledby="library-recent">
+      <h2 id="library-recent">Latest results</h2>
+      <ActivityRows rows={overview.recent.slice(0, 5)} />
+    </section>}
   </section>;
 }
 
@@ -88,8 +97,8 @@ export default function Automations({api,route}) {
   },[api,sample]);
   const inventory=useResource(scopedApi,'/api/n8n',sample?0:4000);
   const active=useResource(scopedApi,'/api/n8n/runs?state=active',sample?0:4000);
-  const needsApi=useCallback((path,options)=>sample?Promise.resolve({items:[]}):api(path,options),[api,sample]);
-  const attention=useResource(needsApi,'/api/workers/needs-you?limit=100',sample?0:5000);
+  const attention=useResource(api,sample?null:'/api/attention',5000);
+  const overview=activityRows(inventory.data,attention.data);
   const settings=useResource(api,'/api/preferences');
   const [saved,setSaved]=useState(null);
   const [demo,setDemo]=useState({favorites:[],collapsedGroups:[]});
@@ -135,7 +144,7 @@ export default function Automations({api,route}) {
     }}>{explicit?"Skip to content":"Skip to workflows"}</a>
     <AutomationIndex workflows={workflows} inventory={inventory} current={!view?chosen:null} sample={sample}
       preferences={visiblePref} change={change} liveRuns={active.data?.runs?.filter(run=>run.observationState==='observed')} view={view}
-      attentionCount={attention.data?.nextCursor ? `${attention.data.items.length}+` : attention.data?.items.length}/>
+      attentionCount={overview.count}/>
     <main ref={main} className="hub-sheet" id="hub-main" tabIndex="-1">
       <header className="hub-desk-top">
         <a className="hub-desk-back" href={automationLink('library')}><Icon name="back"/> Workflows</a>
@@ -153,10 +162,10 @@ export default function Automations({api,route}) {
           <p>This link belongs to another instance. <a href={automationLink()}>Open the current library</a></p></section>:
           !sample && view==='authoring'?<Studio api={api} route={route}/>:
           !sample && view==='workers'?<Workers api={api} runId={route.get('run')} itemId={route.get('item')}/>:
-          !sample && view==='attention'?<NeedsYou api={api}/>:
+          !sample && view==='attention'?<NeedsYou api={api} attention={attention} inventory={inventory} overview={overview}/>:
           !sample && view==='setup'?<ConnectionSettings api={api} resource={inventory}/>:
-          view==='runs'?<RunMonitor api={scopedApi} sample={sample} active={active}/>:library && workflows.length>0 ?
-          <LibraryHome inventory={inventory} active={active} attention={attention} sample={sample} workflowCount={workflows.length}/> :
+          view==='runs'?<RunMonitor api={scopedApi} sample={sample} active={active}/>:library && inventory.data && (workflows.length || overview.count || overview.builds.length) ?
+          <LibraryHome inventory={inventory} active={active} attention={attention} sample={sample} overview={overview}/> :
            <Workflows key={`${sample}:${chosen}:${view}`} api={scopedApi} resource={inventory} workflowId={chosen} executionId={selectedExecution} versionId={route.get('version')}
              workflowName={workflow?.name} sample={sample} openProviderAccess={route.get('providerAccess')==='1'}/>}
       </div>

@@ -116,7 +116,7 @@ async function verifyWizard() {
           connectRoute({ path, body, role, method }) {
             assert.equal(role, 'ui');
             if (path === '/api/connect/mcp') {
-              if (method === 'GET') return { state: mcpLoaded ? 'configured' : 'ready', editorUrl, revision };
+              if (method === 'GET') return { state: mcpLoaded ? 'configured' : 'ready', canReplace: mcpLoaded, editorUrl, revision };
               assert.equal(method, 'POST');
               assert.deepEqual(body, { revision, mcpToken: 'disposable-native-mcp-token' });
               mcpSaves += 1;

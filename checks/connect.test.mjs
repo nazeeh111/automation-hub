@@ -362,3 +362,87 @@ test('native MCP setup attests the observer and uses discovery only before savin
   assert.equal(await readFile(path, 'utf8'), `${previous}HUB_N8N_MCP_TOKEN=${replacement}\n`);
   assert.deepEqual(calls, ['initialize', 'notifications/initialized', 'tools/list', 'close-session']);
 });
+
+test('managed credential replacement is target-specific and exact, never inferred from configured status', async t => {
+  const fixture = fakeDocker(5678);
+  const { canReplaceKey, connectionState, publicationState } = await import('../hub/connect/settings.mjs');
+  const engine = { origin: fixture.origin, scheduleVersion: n8nRelease.version };
+  const values = { HUB_N8N_URL: fixture.origin, HUB_N8N_API_KEY: readKey,
+    HUB_AUTHOR_N8N_URL: fixture.origin, HUB_AUTHOR_N8N_API_KEY: 'dedicated-publisher',
+    HUB_AUTHOR_N8N_CONTAINER: 'automation-hub-engine-local-n8n-1' };
+  const saved = { values, text: Object.entries(values).map(([name, value]) => name + '=' + value).join('\r\n') };
+  for (const [name, url, state] of [
+    ['HUB_N8N_API_KEY', 'HUB_N8N_URL', connectionState],
+    ['HUB_AUTHOR_N8N_API_KEY', 'HUB_AUTHOR_N8N_URL', publicationState],
+  ]) {
+    const allowed = (data = saved, env = values, target = engine) => canReplaceKey(data, env, target, name);
+    assert.equal(allowed(), true);
+    assert.equal(allowed(saved, values, null), false);
+    assert.equal(allowed(saved, values, { origin: fixture.origin }), false);
+    assert.equal(allowed(saved, { ...values, [url]: 'https://operator.invalid' }), false);
+    assert.equal(allowed({ ...saved, values: { ...values, [url]: 'https://operator.invalid' } }), false);
+    assert.equal(allowed({ ...saved, text: saved.text + '\nexport ' + name + '=another-key' }), false);
+    assert.equal(allowed({ ...saved, text: saved.text.replace(name + '=', name + ' = ') }), false);
+    assert.equal(allowed(saved, { ...values, [name]: 'a-different-key' }), false);
+    assert.equal(state(saved, { ...values, [name]: 'a-different-key' }, engine), 'restart_required');
+    assert.equal(state(saved, values, engine), 'configured');
+  }
+  assert.equal(canReplaceKey(saved, { ...values, HUB_AUTHOR_N8N_CONTAINER: 'another' }, engine, 'HUB_AUTHOR_N8N_API_KEY'), false);
+});
+
+test('rotate read and publication keys in place, protect role secrets, fence stale forms and retain unrelated bytes', async t => {
+  let reads = 0;
+  const port = await listener(t, (req, response) => {
+    reads++;
+    assert.equal(req.headers['x-n8n-api-key'], 'replacement-observer');
+    const data = req.url.endsWith('/discover') ? { scopes: readScopes } : [];
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data }));
+  });
+  const fixture = fakeDocker(port);
+  fixture.config.container.Config.Image = releaseImage(n8nRelease);
+  fixture.config.container.Image = 'verified-image';
+  fixture.config.image = { Id: 'verified-image', RepoDigests: [n8nRepository + '@' + n8nRelease.digest] };
+  const env = { HUB_N8N_URL: fixture.origin, HUB_N8N_API_KEY: readKey, HUB_AUTHOR_N8N_URL: fixture.origin,
+    HUB_AUTHOR_N8N_API_KEY: 'old-studio-key', HUB_AUTHOR_N8N_CONTAINER: 'automation-hub-engine-local-n8n-1' };
+  const directory = await scratch(t);
+  const path = join(directory, 'service.env');
+  const original = '# owner comment\r\n' + Object.entries(env).map(entry => entry.join('=')).join('\r\n') +
+    '\r\nHUB_N8N_CONTROLS=0\r\nHUB_N8N_TIMEZONE=Asia/Tokyo';
+  await writeFile(path, original, { mode: 0o600 });
+  let studioChecks = 0;
+  const route = createConnectRoute({ project, env, docker: fixture.docker, async verifyPublisher({ key }) {
+    studioChecks++;
+    assert.equal(key, 'new-studio-key');
+  } });
+  const connect = client(route, directory);
+  const first = await connect('status');
+  const studio = await connect('publication');
+  assert.ok(first.canReplace && studio.canReplace);
+  assert.notEqual(first.revision, studio.revision);
+  const body = { revision: first.revision, readKey: 'replacement-observer' };
+  await assert.rejects(connect('save', body), { code: 'connect_configured' });
+  for (const [operation, revision, key] of [['save', first.revision, 'readKey'], ['publication', studio.revision, 'publicationKey']]) {
+    await assert.rejects(route({ path: '/api/connect/' + operation, method: 'POST', directory, role: 'ui',
+      body: { revision, replace: true, [key]: 'fixture-hub-secret' }, isReservedCredential: () => true }),
+    { code: 'connect_credentials' });
+  }
+  assert.equal(reads + studioChecks, 0);
+  assert.equal(await readFile(path, 'utf8'), original);
+  assert.equal((await connect('save', { ...body, replace: true })).state, 'restart_required');
+  assert.equal(reads, 3);
+  assert.equal((await connect('status')).state, 'restart_required');
+  assert.equal(env.HUB_N8N_API_KEY, readKey);
+  const publish = { revision: studio.revision, replace: true, publicationKey: 'new-studio-key' };
+  await assert.rejects(connect('publication', publish), { code: 'connect_stale' });
+  assert.equal(studioChecks, 0);
+  publish.revision = (await connect('publication')).revision;
+  assert.equal((await connect('publication', publish)).state, 'restart_required');
+  assert.equal(studioChecks, 1);
+  assert.equal((await connect('publication')).state, 'restart_required');
+  assert.equal(await readFile(path, 'utf8'), original.replace(readKey, body.readKey).replace('old-studio-key', publish.publicationKey));
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  env.HUB_N8N_API_KEY = body.readKey;
+  env.HUB_AUTHOR_N8N_API_KEY = publish.publicationKey;
+  assert.equal((await connect('status')).canReplace, true);
+  assert.equal((await connect('publication')).canReplace, true);
+});

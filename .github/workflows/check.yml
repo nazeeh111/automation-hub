@@ -28,6 +28,14 @@ jobs:
       - run: npm test
       - run: node checks/engine-switchback.mjs
       - run: npm run test:e2e
+      - name: Verify native scheduling, execution controls, MCP and offline recovery
+        run: node checks/n8n-live.mjs
+      - name: Verify credential binding and operator approval
+        run: node checks/author-credentials-live.mjs --browser
+      - name: Exercise sign-in, handoff and receipt recovery on a disposable site
+        run: xvfb-run -a node checks/browser-session-live.mjs
+      - name: Exercise the Codex CLI against a local response fixture and publish to disposable n8n
+        run: npm exec --yes --package=@openai/codex@0.177.1 -- node checks/author-proof.mjs --fixture-codex --browser
   macos-bundle:
     runs-on: macos-15
     timeout-minutes: 15
