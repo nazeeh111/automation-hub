@@ -58,7 +58,7 @@ jobs:
         run: node checks/n8n-live.mjs
       - name: Save scoped credentials and reconnect to native MCP after service restart
         if: ${{ !cancelled() }}
-        run: node checks/connect-live.mjs --browser
+        run: npm exec --yes --package=@openai/codex@0.177.1 -- node checks/connect-live.mjs --browser --codex
       - name: Verify credential binding and operator approval
         if: ${{ !cancelled() }}
         run: node checks/author-credentials-live.mjs --browser
@@ -67,7 +67,7 @@ jobs:
         run: npm exec --yes --package=@openai/codex@0.177.1 -- node checks/author-proof.mjs --fixture-codex --browser
       - name: Verify native ingress, delivery, batch recovery and provider-neutral endpoints
         if: github.event_name == 'workflow_dispatch' && !cancelled()
-        run: npm run acceptance -- ingress artifacts batch models
+        run: npm exec --yes --package=@openai/codex@0.177.1 -- npm run acceptance -- ingress artifacts batch models
       - name: Verify isolated remote workers, reporting and authoring
         if: github.event_name == 'workflow_dispatch' && !cancelled()
         run: npm run acceptance -- remote

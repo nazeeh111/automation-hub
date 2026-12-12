@@ -203,6 +203,10 @@ async function main() {
     await editor('mcp/settings', 'PATCH', { mcpAccessEnabled: true });
     const { apiKey: mcpToken } = await editor('mcp/api-key', 'GET');
     assert.equal(typeof mcpToken, 'string');
+    if (process.argv.includes('--codex')) {
+      const { verifyEngineClients } = await import('./engine-clients.mjs');
+      await verifyEngineClients(port, mcpToken, { codexOnly: true });
+    }
     if (process.argv.includes('--browser')) {
       const { chromium } = await import('playwright');
       const browser = await chromium.launch();
