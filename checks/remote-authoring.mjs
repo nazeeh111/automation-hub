@@ -90,6 +90,10 @@ try {
   host = await startRemoteWorkerHost(options);
   const operator = (await readFile(join(directory, 'ui.token'), 'utf8')).trim();
   const auth = token => ({ headers: { authorization: 'Bearer ' + token } });
+  const sample = '/api/sample/n8n';
+  const inventory = await fetch(host.operatorOrigin + sample, auth(operator));
+  assert.equal(inventory.status, 200);
+  assert.equal((await inventory.json()).sample, true);
   assert.equal((await fetch(host.operatorOrigin + '/api/author?view=library', auth(operator))).status, 404);
   assert.equal((await fetch(host.operatorOrigin + challenge)).status, 400);
   await host.close();
@@ -102,6 +106,12 @@ try {
   const ca = await readFile(certFile);
   const deployment = await (await fetch(host.operatorOrigin + '/api/deployment', auth(operator))).json();
   assert.equal(deployment.managedSetup, true);
+  const recent = await fetch(host.operatorOrigin + sample + '/runs?state=recent', auth(operator));
+  assert.equal((await recent.json()).runs.length, 4);
+  assert.equal((await fetch(host.operatorOrigin + sample, { ...auth(operator), method: 'POST' })).status, 405);
+  assert.equal((await fetch(host.operatorOrigin + sample, auth(runtime))).status, 403);
+  assert.equal((await fetch(host.operatorOrigin + sample, auth(provider))).status, 403);
+  assert.equal(await tlsStatus(host.origin, sample, runtime, ca), 404);
   assert.equal((await fetch(host.operatorOrigin + '/api/connect/status', auth(runtime))).status, 403);
   assert.equal(await tlsStatus(host.origin, '/api/workers/health', runtime, ca), 200);
   for (const token of [provider, operator, runtime]) {

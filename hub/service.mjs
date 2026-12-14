@@ -60,7 +60,6 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
     modules = {
       n8n,author,workers,
       connect:{connectRoute:async args=>(await import('./connect/service.mjs')).connectRoute(args)},
-      sample:{sampleRoute:async args=>(await import('./sample/service.mjs')).sampleRoute(args)},
       knowledge:{knowledgeRoute},
     };
   }
@@ -104,7 +103,9 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
     const reporting = await managedReporting(directory, async token => [
       process.env.HUB_N8N_API_KEY, process.env.HUB_AUTHOR_N8N_API_KEY, process.env.HUB_N8N_MCP_TOKEN,
     ].includes(token) || await isReservedCredential(token));
-    const routes = {reporting:reporting.route,n8n:modules.n8n?.n8nRoute,connect:modules.connect?.connectRoute,sample:modules.sample?.sampleRoute,
+    const routes = {reporting:reporting.route,n8n:modules.n8n?.n8nRoute,connect:modules.connect?.connectRoute,
+      // Both operator workspaces offer the same read-only recording, independent of live providers.
+      sample:async args=>(await import('./sample/service.mjs')).sampleRoute(args),
       author:modules.author?.authorRoute,workers:modules.workers?.workerRoute,
       knowledge:modules.knowledge?.knowledgeRoute,
       deployment:modules.deployment?.deploymentRoute ?? localDeploymentRoute};

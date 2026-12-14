@@ -134,7 +134,6 @@ test('private Hub sample requests cannot reach the live provider or alter Hub st
   let hub;
   try {
     hub = await startHub({ directory, port: 0, modules: {
-      sample: { sampleRoute },
       n8n: { n8nRoute: () => { realReads++; return { instance: 'live-fixture' }; } },
       connect: { connectRoute: () => assert.fail('Sample request must not reach settings.') },
     } });
