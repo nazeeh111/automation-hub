@@ -1,123 +1,123 @@
 {
   "schemaVersion": 1,
-  "observedAt": "2026-12-08T05:06:32.626Z",
+  "observedAt": "2026-12-14T19:24:44.591Z",
   "defaultWorkflowId": "sample-dispatch",
   "defaultExecutionId": "1",
   "source": {
     "instanceId": "sample:warehouse-operations",
-    "image": "docker.n8n.io/n8nio/n8n:2.49.8",
-    "version": "2.49.8",
-    "imageId": "sha256:3d3bfb245ba83549f1cacd24b7798daae1364008162d32efa40b5adfe5a8646e",
+    "image": "docker.n8n.io/n8nio/n8n:2.50.9@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573",
+    "version": "2.50.9",
+    "imageId": "sha256:681eafb0b210ad065fc3d58ba9971e10ebb07e0e35790b95c39a90664884fd0e",
     "repositoryDigests": [
-      "docker.n8n.io/n8nio/n8n@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33"
+      "docker.n8n.io/n8nio/n8n@sha256:04712e5f2308a6c102ac7ae8eaa733eafae2ef4270fc2333593da615ec4cc573"
     ],
     "platform": "linux/arm64",
-    "projectionSha256": "101e20939b11dcd1631490de563d4bbe9a581b95fcbacf7b9a4fa742a3a52d00",
+    "projectionSha256": "297b4eb873cfe414428d63f0fb3c321b4fb760824c1c65bff411673f9af73c9f",
     "responses": [
       {
         "path": "/api/v1/workflows/sample-dispatch?excludePinnedData=true",
-        "observedAt": "2026-12-08T05:06:29.963Z",
-        "sha256": "c7a8fe54c8986d75c44d88d06a9242120f21c5220816f4ca7fdc013d1bdd9fca"
+        "observedAt": "2026-12-14T19:24:41.900Z",
+        "sha256": "b8aa720232888d80e116c5376626faa7f4a411e0deef6661cf405001613e932e"
       },
       {
         "path": "/api/v1/executions/1?includeData=true",
-        "observedAt": "2026-12-08T05:06:30.640Z",
-        "sha256": "94599a501f27fa90fbe839f6d042e4e10d9cda3f4e55bf8f8a0087cf1441e076"
+        "observedAt": "2026-12-14T19:24:42.620Z",
+        "sha256": "3e34c4cf4649b1c14199a92e452d893743defc155a7e3ec440ce53374204aaa1"
       },
       {
         "path": "/api/v1/workflows/sample-dispatch?excludePinnedData=true",
-        "observedAt": "2026-12-08T05:06:30.671Z",
-        "sha256": "b72a39153eada557e3b95d8d82c8352fc0c11f342412f4e1aaf1ed4e4b4dcc34"
+        "observedAt": "2026-12-14T19:24:42.653Z",
+        "sha256": "0afa8d74acd636b06ab91bc737f032256e09358e32731e9dc398001df27625ca"
       },
       {
         "path": "/api/v1/executions/2?includeData=true",
-        "observedAt": "2026-12-08T05:06:31.266Z",
-        "sha256": "dca6a0917858592912d9e03f85eced89885e76e20a455a3a0a3358e9115e3976"
+        "observedAt": "2026-12-14T19:24:43.231Z",
+        "sha256": "565f079987638af329ef241e3518e3b32aae76fd2a3af57b3fabf1745999093e"
       },
       {
         "path": "/api/v1/workflows/sample-dispatch?excludePinnedData=true",
-        "observedAt": "2026-12-08T05:06:31.277Z",
-        "sha256": "b72a39153eada557e3b95d8d82c8352fc0c11f342412f4e1aaf1ed4e4b4dcc34"
+        "observedAt": "2026-12-14T19:24:43.241Z",
+        "sha256": "0afa8d74acd636b06ab91bc737f032256e09358e32731e9dc398001df27625ca"
       },
       {
         "path": "/api/v1/workflows/sample-dispatch/history",
-        "observedAt": "2026-12-08T05:06:31.285Z",
-        "sha256": "5577e938453fbc57e4cad864f1e221840c9aa34ac9ced686c8609245a7dcf1ff"
+        "observedAt": "2026-12-14T19:24:43.250Z",
+        "sha256": "29e8151611206c66ce76537aa74378a68f6efcfb0b7d2854e02f107f0756cf10"
       },
       {
-        "path": "/api/v1/workflows/sample-dispatch/versions/b2529ca9-fd1c-4579-a1b9-d4292640b65a",
-        "observedAt": "2026-12-08T05:06:31.293Z",
-        "sha256": "618495c5c2a55d0204986ffd5bddb8c5b40be4d75be52a4933503a2c2bcfe39b"
+        "path": "/api/v1/workflows/sample-dispatch/versions/fa202703-5aa5-4784-8590-a5e1807e3a4c",
+        "observedAt": "2026-12-14T19:24:43.259Z",
+        "sha256": "46a211b71f6c7602f36f5d06397e51ec2dc1ff2f9b0e37694f1d7a08ac0c18d9"
       },
       {
-        "path": "/api/v1/workflows/sample-dispatch/versions/b9a862a9-c15e-4728-bb75-2c1d5428bbc7",
-        "observedAt": "2026-12-08T05:06:31.304Z",
-        "sha256": "31490e9e761b360166fbef7943e44c103ae0af833d26ea3e4ba36828b7df757b"
+        "path": "/api/v1/workflows/sample-dispatch/versions/d50bf399-b888-4412-b2b3-1f1a9f6577e4",
+        "observedAt": "2026-12-14T19:24:43.271Z",
+        "sha256": "f1e2834f36376979e8567e8374571989f493971b3894c2964757eed19b705e42"
       },
       {
         "path": "/api/v1/executions?workflowId=sample-dispatch&includeData=false",
-        "observedAt": "2026-12-08T05:06:31.311Z",
-        "sha256": "5d5880e73e680251720cb92f53cc02f367f9f77554e31409ae8c6ff0536da2f0"
+        "observedAt": "2026-12-14T19:24:43.278Z",
+        "sha256": "84dc220a062ff9da7da0e195807360cfff7476ded985338fae83b88c3178ef1e"
       },
       {
         "path": "/api/v1/workflows/sample-shelf?excludePinnedData=true",
-        "observedAt": "2026-12-08T05:06:31.347Z",
-        "sha256": "0b3143b3e9ff16c8158f0e3a3402949656bd05a2e7f84f6dbd7bebb4a4ced381"
+        "observedAt": "2026-12-14T19:24:43.322Z",
+        "sha256": "18dd4b99eeac76a0d68192eed07a8a7ad81b3073ecc4c05225a71a7f0feb1c28"
       },
       {
         "path": "/api/v1/executions/3?includeData=true",
-        "observedAt": "2026-12-08T05:06:31.934Z",
-        "sha256": "556e1556b02ae29dcea3f2537634b9dd0e6bd77c7e6200d41c89d946f9811687"
+        "observedAt": "2026-12-14T19:24:43.909Z",
+        "sha256": "209f36938d78dd85b0d81b79bfefd3354e4e0b20468d7e92ea3a017a833f5bcc"
       },
       {
         "path": "/api/v1/workflows/sample-shelf?excludePinnedData=true",
-        "observedAt": "2026-12-08T05:06:31.947Z",
-        "sha256": "0b3143b3e9ff16c8158f0e3a3402949656bd05a2e7f84f6dbd7bebb4a4ced381"
+        "observedAt": "2026-12-14T19:24:43.921Z",
+        "sha256": "18dd4b99eeac76a0d68192eed07a8a7ad81b3073ecc4c05225a71a7f0feb1c28"
       },
       {
         "path": "/api/v1/workflows/sample-shelf/history",
-        "observedAt": "2026-12-08T05:06:31.955Z",
-        "sha256": "6c5a81fc9ef40552839ae90345ed0471b9567ac625733a2f63d126eeba28360f"
+        "observedAt": "2026-12-14T19:24:43.929Z",
+        "sha256": "e3c70407b823464df9c95ffd6ade9ecf8c1975fb8922abcb5b34f2c22cc024cd"
       },
       {
-        "path": "/api/v1/workflows/sample-shelf/versions/dd1a4951-6be7-422c-bf28-cbced00be1bb",
-        "observedAt": "2026-12-08T05:06:31.963Z",
-        "sha256": "8ec20eafa246338f64c2274dd031254fed75779a8666c3f8c9514caddadbc93e"
+        "path": "/api/v1/workflows/sample-shelf/versions/00fa6b75-55fc-4910-ab99-5030ec209758",
+        "observedAt": "2026-12-14T19:24:43.937Z",
+        "sha256": "0016937a3e0ba256e5dd0a55e151bd137e408b64375bb1ef1dd8351c167a8f1e"
       },
       {
         "path": "/api/v1/executions?workflowId=sample-shelf&includeData=false",
-        "observedAt": "2026-12-08T05:06:31.970Z",
-        "sha256": "60bb22efded7bd1c40546a8e635bb31f929478e5099d3b77f9a4bef43f4855cb"
+        "observedAt": "2026-12-14T19:24:43.944Z",
+        "sha256": "30a6e29a3b1540172cb9e8bcd4a4700c3da4a04d80cf70b7ebe837b9d0c93444"
       },
       {
         "path": "/api/v1/workflows/sample-ledger?excludePinnedData=true",
-        "observedAt": "2026-12-08T05:06:32.000Z",
-        "sha256": "d97e4132d0648e6910dd3f0484270c6890ba0cd08f4f3d424736691058c34866"
+        "observedAt": "2026-12-14T19:24:43.978Z",
+        "sha256": "07c7eb4676fe164ec53990a38ecc88d62c32811543d5789fd55f1cb8f87e414b"
       },
       {
         "path": "/api/v1/executions/4?includeData=true",
-        "observedAt": "2026-12-08T05:06:32.589Z",
-        "sha256": "3f92e55f0d232870e7287ee4b3b662d0b14f541dfb648e727eb9d35256a047b0"
+        "observedAt": "2026-12-14T19:24:44.559Z",
+        "sha256": "5dc4a2c2a89bf38fef2deba21b0581c295efa9a7797bedc5cefee01cbaf28470"
       },
       {
         "path": "/api/v1/workflows/sample-ledger?excludePinnedData=true",
-        "observedAt": "2026-12-08T05:06:32.600Z",
-        "sha256": "d97e4132d0648e6910dd3f0484270c6890ba0cd08f4f3d424736691058c34866"
+        "observedAt": "2026-12-14T19:24:44.567Z",
+        "sha256": "07c7eb4676fe164ec53990a38ecc88d62c32811543d5789fd55f1cb8f87e414b"
       },
       {
         "path": "/api/v1/workflows/sample-ledger/history",
-        "observedAt": "2026-12-08T05:06:32.608Z",
-        "sha256": "9726a5262be01157677ffdc2e57896732d5dd126bf01a3ebb26ec71e17652767"
+        "observedAt": "2026-12-14T19:24:44.574Z",
+        "sha256": "aff41b3c163718d0939012d8841f689086fd35490c67fddc14abb7509767fead"
       },
       {
-        "path": "/api/v1/workflows/sample-ledger/versions/a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
-        "observedAt": "2026-12-08T05:06:32.619Z",
-        "sha256": "3b35b01dc3dda2b5f89e7b3a5637121640f0c5f15f205a53cddedce4394aa2af"
+        "path": "/api/v1/workflows/sample-ledger/versions/eded7f37-7060-4d90-ad04-e0045ec9c494",
+        "observedAt": "2026-12-14T19:24:44.584Z",
+        "sha256": "c6800ff5132aefe5c43cd429d971ec0a65dd339cd00e6e5a6f33a904f7bb9da8"
       },
       {
         "path": "/api/v1/executions?workflowId=sample-ledger&includeData=false",
-        "observedAt": "2026-12-08T05:06:32.626Z",
-        "sha256": "81b3d22028762fbcd0bc0b36ca746587fb6d4acddc7857db9d10b6fcc5dcc743"
+        "observedAt": "2026-12-14T19:24:44.591Z",
+        "sha256": "0f841afda5564c38c0ca73245ef957a4a97c70bde56638cfae567d3d539a2b81"
       }
     ]
   },
@@ -133,29 +133,29 @@
         "state": "inactive",
         "active": false,
         "archived": false,
-        "createdAt": "2026-12-08T05:06:26.502Z",
-        "updatedAt": "2026-12-08T05:06:30.655Z",
-        "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+        "createdAt": "2026-12-14T19:24:37.220Z",
+        "updatedAt": "2026-12-14T19:24:42.636Z",
+        "versionId": "fa202703-5aa5-4784-8590-a5e1807e3a4c",
         "activeVersionId": null,
         "latestExecution": {
           "id": "2",
           "workflowId": "sample-dispatch",
           "status": "success",
           "mode": "manual",
-          "createdAt": "2026-12-08T05:06:30.706Z",
-          "startedAt": "2026-12-08T05:06:30.707Z",
-          "stoppedAt": "2026-12-08T05:06:30.732Z",
+          "createdAt": "2026-12-14T19:24:42.689Z",
+          "startedAt": "2026-12-14T19:24:42.691Z",
+          "stoppedAt": "2026-12-14T19:24:42.712Z",
           "waitTill": null,
           "retryOf": null,
           "retrySuccessId": null,
-          "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+          "versionId": "fa202703-5aa5-4784-8590-a5e1807e3a4c",
           "controls": [],
-          "revision": "db16c39f09414089e913c963986abb340061e8e8f8749aa264af10a0eae201b6"
+          "revision": "f6544cb686101747b9d6f7d905a570dbb45bdcb684098172f95e5bb32c374e29"
         },
         "latestExecutionState": "observed",
         "controls": [],
         "scheduleOwner": "n8n",
-        "revision": "7b6c0a5e2729010901dce5d87c8d326745dcd5d106e7c00d4ad8e3e04273b1ef"
+        "revision": "3e02f57f8fd2a5dd5b4b49f684712120010fbcb245533f2b06aa04cd9dd6c40a"
       },
       "graph": {
         "nodes": [
@@ -358,16 +358,16 @@
         "owner": "n8n",
         "state": "none",
         "timezone": "Etc/UTC",
-        "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+        "versionId": "fa202703-5aa5-4784-8590-a5e1807e3a4c",
         "triggers": []
       },
       "versions": [
         {
-          "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+          "versionId": "fa202703-5aa5-4784-8590-a5e1807e3a4c",
           "workflowId": "sample-dispatch",
           "name": null,
-          "createdAt": "2026-12-08T05:06:30.657Z",
-          "updatedAt": "2026-12-08T05:06:30.657Z",
+          "createdAt": "2026-12-14T19:24:42.638Z",
+          "updatedAt": "2026-12-14T19:24:42.638Z",
           "graph": {
             "nodes": [
               {
@@ -569,16 +569,16 @@
             "owner": "n8n",
             "state": "none",
             "timezone": null,
-            "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+            "versionId": "fa202703-5aa5-4784-8590-a5e1807e3a4c",
             "triggers": []
           }
         },
         {
-          "versionId": "b9a862a9-c15e-4728-bb75-2c1d5428bbc7",
+          "versionId": "d50bf399-b888-4412-b2b3-1f1a9f6577e4",
           "workflowId": "sample-dispatch",
           "name": null,
-          "createdAt": "2026-12-08T05:06:26.511Z",
-          "updatedAt": "2026-12-08T05:06:26.511Z",
+          "createdAt": "2026-12-14T19:24:37.227Z",
+          "updatedAt": "2026-12-14T19:24:37.227Z",
           "graph": {
             "nodes": [
               {
@@ -780,7 +780,7 @@
             "owner": "n8n",
             "state": "none",
             "timezone": null,
-            "versionId": "b9a862a9-c15e-4728-bb75-2c1d5428bbc7",
+            "versionId": "d50bf399-b888-4412-b2b3-1f1a9f6577e4",
             "triggers": []
           }
         }
@@ -792,15 +792,15 @@
             "workflowId": "sample-dispatch",
             "status": "success",
             "mode": "manual",
-            "createdAt": "2026-12-08T05:06:30.706Z",
-            "startedAt": "2026-12-08T05:06:30.707Z",
-            "stoppedAt": "2026-12-08T05:06:30.732Z",
+            "createdAt": "2026-12-14T19:24:42.689Z",
+            "startedAt": "2026-12-14T19:24:42.691Z",
+            "stoppedAt": "2026-12-14T19:24:42.712Z",
             "waitTill": null,
             "retryOf": null,
             "retrySuccessId": null,
-            "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+            "versionId": "fa202703-5aa5-4784-8590-a5e1807e3a4c",
             "controls": [],
-            "revision": "db16c39f09414089e913c963986abb340061e8e8f8749aa264af10a0eae201b6"
+            "revision": "f6544cb686101747b9d6f7d905a570dbb45bdcb684098172f95e5bb32c374e29"
           },
           "result": {
             "state": "available",
@@ -811,13 +811,13 @@
                 "nodeId": "start",
                 "name": "Open dispatch batch",
                 "runs": 1,
-                "startTime": 1796706390711,
+                "startTime": 1797276282693,
                 "executionTime": 0,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 0,
-                    "startTime": 1796706390711,
+                    "startTime": 1797276282693,
                     "executionTime": 0,
                     "status": "success",
                     "outputPorts": [
@@ -838,14 +838,14 @@
                 "nodeId": "load",
                 "name": "Load dispatch receipts",
                 "runs": 1,
-                "startTime": 1796706390711,
-                "executionTime": 10,
+                "startTime": 1797276282694,
+                "executionTime": 8,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 1,
-                    "startTime": 1796706390711,
-                    "executionTime": 10,
+                    "startTime": 1797276282694,
+                    "executionTime": 8,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -861,22 +861,13 @@
                 "failed": false,
                 "preview": [
                   {
-                    "receipt": 201,
-                    "label": "North depot",
-                    "expected": 14,
-                    "scanned": 11
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 202,
-                    "label": "North depot",
-                    "expected": 8,
-                    "scanned": 0
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 203,
-                    "label": "East depot",
-                    "expected": 17,
-                    "scanned": 9
+                    "label": "East depot"
                   }
                 ]
               },
@@ -884,13 +875,13 @@
                 "nodeId": "dedupe",
                 "name": "Drop duplicate scans",
                 "runs": 1,
-                "startTime": 1796706390721,
+                "startTime": 1797276282702,
                 "executionTime": 4,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 2,
-                    "startTime": 1796706390721,
+                    "startTime": 1797276282702,
                     "executionTime": 4,
                     "status": "success",
                     "outputPorts": [
@@ -907,22 +898,13 @@
                 "failed": false,
                 "preview": [
                   {
-                    "receipt": 201,
-                    "label": "North depot",
-                    "expected": 14,
-                    "scanned": 11
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 202,
-                    "label": "North depot",
-                    "expected": 8,
-                    "scanned": 0
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 203,
-                    "label": "East depot",
-                    "expected": 17,
-                    "scanned": 9
+                    "label": "East depot"
                   }
                 ]
               },
@@ -930,14 +912,14 @@
                 "nodeId": "match",
                 "name": "Receipt matches?",
                 "runs": 1,
-                "startTime": 1796706390725,
-                "executionTime": 2,
+                "startTime": 1797276282706,
+                "executionTime": 0,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 3,
-                    "startTime": 1796706390725,
-                    "executionTime": 2,
+                    "startTime": 1797276282706,
+                    "executionTime": 0,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -958,22 +940,13 @@
                 "failed": false,
                 "preview": [
                   {
-                    "receipt": 201,
-                    "label": "North depot",
-                    "expected": 14,
-                    "scanned": 11
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 202,
-                    "label": "North depot",
-                    "expected": 8,
-                    "scanned": 0
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 203,
-                    "label": "East depot",
-                    "expected": 17,
-                    "scanned": 9
+                    "label": "East depot"
                   }
                 ]
               },
@@ -981,14 +954,14 @@
                 "nodeId": "exceptions",
                 "name": "Count short receipts",
                 "runs": 1,
-                "startTime": 1796706390727,
-                "executionTime": 2,
+                "startTime": 1797276282706,
+                "executionTime": 3,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 4,
-                    "startTime": 1796706390727,
-                    "executionTime": 2,
+                    "startTime": 1797276282706,
+                    "executionTime": 3,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -1002,25 +975,19 @@
                 ],
                 "outputItemCount": 1,
                 "failed": false,
-                "preview": [
-                  {
-                    "exceptions": 6,
-                    "missing": 26,
-                    "threshold": 3
-                  }
-                ]
+                "preview": []
               },
               {
                 "nodeId": "threshold",
                 "name": "Below hold threshold?",
                 "runs": 1,
-                "startTime": 1796706390729,
+                "startTime": 1797276282709,
                 "executionTime": 0,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 5,
-                    "startTime": 1796706390729,
+                    "startTime": 1797276282709,
                     "executionTime": 0,
                     "status": "success",
                     "outputPorts": [
@@ -1040,25 +1007,19 @@
                 ],
                 "outputItemCount": 1,
                 "failed": false,
-                "preview": [
-                  {
-                    "exceptions": 6,
-                    "missing": 26,
-                    "threshold": 3
-                  }
-                ]
+                "preview": []
               },
               {
                 "nodeId": "hold",
                 "name": "Prepare dispatch hold",
                 "runs": 1,
-                "startTime": 1796706390729,
+                "startTime": 1797276282709,
                 "executionTime": 3,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 6,
-                    "startTime": 1796706390729,
+                    "startTime": 1797276282709,
                     "executionTime": 3,
                     "status": "success",
                     "outputPorts": [
@@ -1076,8 +1037,6 @@
                 "preview": [
                   {
                     "status": "Held",
-                    "exceptions": 6,
-                    "missing": 26,
                     "summary": "Pause release pending a full recount"
                   }
                 ]
@@ -1492,15 +1451,15 @@
             "workflowId": "sample-dispatch",
             "status": "success",
             "mode": "manual",
-            "createdAt": "2026-12-08T05:06:30.081Z",
-            "startedAt": "2026-12-08T05:06:30.085Z",
-            "stoppedAt": "2026-12-08T05:06:30.164Z",
+            "createdAt": "2026-12-14T19:24:42.052Z",
+            "startedAt": "2026-12-14T19:24:42.059Z",
+            "stoppedAt": "2026-12-14T19:24:42.131Z",
             "waitTill": null,
             "retryOf": null,
             "retrySuccessId": null,
-            "versionId": "b9a862a9-c15e-4728-bb75-2c1d5428bbc7",
+            "versionId": "d50bf399-b888-4412-b2b3-1f1a9f6577e4",
             "controls": [],
-            "revision": "1a58205613db5a496a20bea746aa9b09d9924496d331913756b88bdb631784df"
+            "revision": "abb57743cb0e40970897118deb2c858aebb5125ad892abce8f171884b7594b57"
           },
           "result": {
             "state": "available",
@@ -1511,13 +1470,13 @@
                 "nodeId": "start",
                 "name": "Open dispatch batch",
                 "runs": 1,
-                "startTime": 1796706390095,
+                "startTime": 1797276282069,
                 "executionTime": 1,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 0,
-                    "startTime": 1796706390095,
+                    "startTime": 1797276282069,
                     "executionTime": 1,
                     "status": "success",
                     "outputPorts": [
@@ -1538,14 +1497,14 @@
                 "nodeId": "load",
                 "name": "Load dispatch receipts",
                 "runs": 1,
-                "startTime": 1796706390097,
-                "executionTime": 31,
+                "startTime": 1797276282070,
+                "executionTime": 32,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 1,
-                    "startTime": 1796706390097,
-                    "executionTime": 31,
+                    "startTime": 1797276282070,
+                    "executionTime": 32,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -1561,22 +1520,13 @@
                 "failed": false,
                 "preview": [
                   {
-                    "receipt": 101,
-                    "label": "North depot",
-                    "expected": 12,
-                    "scanned": 12
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 102,
-                    "label": "North depot",
-                    "expected": 8,
-                    "scanned": 8
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 103,
-                    "label": "East depot",
-                    "expected": 20,
-                    "scanned": 20
+                    "label": "East depot"
                   }
                 ]
               },
@@ -1584,14 +1534,14 @@
                 "nodeId": "dedupe",
                 "name": "Drop duplicate scans",
                 "runs": 1,
-                "startTime": 1796706390128,
-                "executionTime": 3,
+                "startTime": 1797276282102,
+                "executionTime": 4,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 2,
-                    "startTime": 1796706390128,
-                    "executionTime": 3,
+                    "startTime": 1797276282102,
+                    "executionTime": 4,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -1607,22 +1557,13 @@
                 "failed": false,
                 "preview": [
                   {
-                    "receipt": 101,
-                    "label": "North depot",
-                    "expected": 12,
-                    "scanned": 12
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 102,
-                    "label": "North depot",
-                    "expected": 8,
-                    "scanned": 8
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 103,
-                    "label": "East depot",
-                    "expected": 20,
-                    "scanned": 20
+                    "label": "East depot"
                   }
                 ]
               },
@@ -1630,14 +1571,14 @@
                 "nodeId": "match",
                 "name": "Receipt matches?",
                 "runs": 1,
-                "startTime": 1796706390131,
-                "executionTime": 15,
+                "startTime": 1797276282106,
+                "executionTime": 7,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 3,
-                    "startTime": 1796706390131,
-                    "executionTime": 15,
+                    "startTime": 1797276282106,
+                    "executionTime": 7,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -1658,22 +1599,13 @@
                 "failed": false,
                 "preview": [
                   {
-                    "receipt": 101,
-                    "label": "North depot",
-                    "expected": 12,
-                    "scanned": 12
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 102,
-                    "label": "North depot",
-                    "expected": 8,
-                    "scanned": 8
+                    "label": "North depot"
                   },
                   {
-                    "receipt": 103,
-                    "label": "East depot",
-                    "expected": 20,
-                    "scanned": 20
+                    "label": "East depot"
                   }
                 ]
               },
@@ -1681,14 +1613,14 @@
                 "nodeId": "depot",
                 "name": "Total pieces by depot",
                 "runs": 1,
-                "startTime": 1796706390146,
-                "executionTime": 3,
+                "startTime": 1797276282113,
+                "executionTime": 4,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 4,
-                    "startTime": 1796706390146,
-                    "executionTime": 3,
+                    "startTime": 1797276282113,
+                    "executionTime": 4,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -1704,19 +1636,13 @@
                 "failed": false,
                 "preview": [
                   {
-                    "label": "North depot",
-                    "receipts": 2,
-                    "pieces": 20
+                    "label": "North depot"
                   },
                   {
-                    "label": "East depot",
-                    "receipts": 2,
-                    "pieces": 26
+                    "label": "East depot"
                   },
                   {
-                    "label": "West depot",
-                    "receipts": 2,
-                    "pieces": 16
+                    "label": "West depot"
                   }
                 ]
               },
@@ -1724,14 +1650,14 @@
                 "nodeId": "csv",
                 "name": "Build release CSV",
                 "runs": 1,
-                "startTime": 1796706390149,
-                "executionTime": 2,
+                "startTime": 1797276282117,
+                "executionTime": 3,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 5,
-                    "startTime": 1796706390149,
-                    "executionTime": 2,
+                    "startTime": 1797276282117,
+                    "executionTime": 3,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -1751,13 +1677,13 @@
                 "nodeId": "release",
                 "name": "Summarize release",
                 "runs": 1,
-                "startTime": 1796706390151,
+                "startTime": 1797276282120,
                 "executionTime": 4,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 6,
-                    "startTime": 1796706390151,
+                    "startTime": 1797276282120,
                     "executionTime": 4,
                     "status": "success",
                     "outputPorts": [
@@ -1774,10 +1700,7 @@
                 "failed": false,
                 "preview": [
                   {
-                    "status": "Released",
-                    "depots": 3,
-                    "receipts": 6,
-                    "pieces": 62
+                    "status": "Released"
                   }
                 ]
               },
@@ -1785,13 +1708,13 @@
                 "nodeId": "exceptions",
                 "name": "Count short receipts",
                 "runs": 1,
-                "startTime": 1796706390155,
+                "startTime": 1797276282125,
                 "executionTime": 2,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 7,
-                    "startTime": 1796706390155,
+                    "startTime": 1797276282125,
                     "executionTime": 2,
                     "status": "success",
                     "outputPorts": [
@@ -1806,26 +1729,20 @@
                 ],
                 "outputItemCount": 1,
                 "failed": false,
-                "preview": [
-                  {
-                    "exceptions": 2,
-                    "missing": 7,
-                    "threshold": 3
-                  }
-                ]
+                "preview": []
               },
               {
                 "nodeId": "threshold",
                 "name": "Below hold threshold?",
                 "runs": 1,
-                "startTime": 1796706390157,
-                "executionTime": 4,
+                "startTime": 1797276282127,
+                "executionTime": 1,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 8,
-                    "startTime": 1796706390157,
-                    "executionTime": 4,
+                    "startTime": 1797276282127,
+                    "executionTime": 1,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -1844,26 +1761,20 @@
                 ],
                 "outputItemCount": 1,
                 "failed": false,
-                "preview": [
-                  {
-                    "exceptions": 2,
-                    "missing": 7,
-                    "threshold": 3
-                  }
-                ]
+                "preview": []
               },
               {
                 "nodeId": "recheck",
                 "name": "Prepare recheck queue",
                 "runs": 1,
-                "startTime": 1796706390161,
-                "executionTime": 3,
+                "startTime": 1797276282129,
+                "executionTime": 2,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 9,
-                    "startTime": 1796706390161,
-                    "executionTime": 3,
+                    "startTime": 1797276282129,
+                    "executionTime": 2,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -1880,8 +1791,6 @@
                 "preview": [
                   {
                     "status": "Recheck queued",
-                    "exceptions": 2,
-                    "missing": 7,
                     "summary": "Match slips against dock counts"
                   }
                 ]
@@ -2338,29 +2247,29 @@
         "state": "inactive",
         "active": false,
         "archived": false,
-        "createdAt": "2026-12-08T05:06:26.506Z",
-        "updatedAt": "2026-12-08T05:06:31.337Z",
-        "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+        "createdAt": "2026-12-14T19:24:37.223Z",
+        "updatedAt": "2026-12-14T19:24:43.311Z",
+        "versionId": "00fa6b75-55fc-4910-ab99-5030ec209758",
         "activeVersionId": null,
         "latestExecution": {
           "id": "3",
           "workflowId": "sample-shelf",
           "status": "success",
           "mode": "manual",
-          "createdAt": "2026-12-08T05:06:31.375Z",
-          "startedAt": "2026-12-08T05:06:31.376Z",
-          "stoppedAt": "2026-12-08T05:06:31.396Z",
+          "createdAt": "2026-12-14T19:24:43.360Z",
+          "startedAt": "2026-12-14T19:24:43.362Z",
+          "stoppedAt": "2026-12-14T19:24:43.384Z",
           "waitTill": null,
           "retryOf": null,
           "retrySuccessId": null,
-          "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+          "versionId": "00fa6b75-55fc-4910-ab99-5030ec209758",
           "controls": [],
-          "revision": "3a6fb098344845889aec53337e8fd34878fa3c43c3567dc813d9f64f90e6877d"
+          "revision": "d90579f6aa866baca4c78a9423988225c0d7a50687a93a4c0c8cd056f04faa8d"
         },
         "latestExecutionState": "observed",
         "controls": [],
         "scheduleOwner": "n8n",
-        "revision": "0603135253208505c82883bf98eaa4aa88b270140aaa665c543ceec461f60f8d"
+        "revision": "1a4d1b98428327bf6cd264ded24d2592bd194e9c46cf181254287588b6090dfd"
       },
       "graph": {
         "nodes": [
@@ -2473,16 +2382,16 @@
         "owner": "n8n",
         "state": "none",
         "timezone": "Etc/UTC",
-        "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+        "versionId": "00fa6b75-55fc-4910-ab99-5030ec209758",
         "triggers": []
       },
       "versions": [
         {
-          "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+          "versionId": "00fa6b75-55fc-4910-ab99-5030ec209758",
           "workflowId": "sample-shelf",
           "name": null,
-          "createdAt": "2026-12-08T05:06:26.511Z",
-          "updatedAt": "2026-12-08T05:06:26.511Z",
+          "createdAt": "2026-12-14T19:24:37.228Z",
+          "updatedAt": "2026-12-14T19:24:37.228Z",
           "graph": {
             "nodes": [
               {
@@ -2594,7 +2503,7 @@
             "owner": "n8n",
             "state": "none",
             "timezone": null,
-            "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+            "versionId": "00fa6b75-55fc-4910-ab99-5030ec209758",
             "triggers": []
           }
         }
@@ -2606,15 +2515,15 @@
             "workflowId": "sample-shelf",
             "status": "success",
             "mode": "manual",
-            "createdAt": "2026-12-08T05:06:31.375Z",
-            "startedAt": "2026-12-08T05:06:31.376Z",
-            "stoppedAt": "2026-12-08T05:06:31.396Z",
+            "createdAt": "2026-12-14T19:24:43.360Z",
+            "startedAt": "2026-12-14T19:24:43.362Z",
+            "stoppedAt": "2026-12-14T19:24:43.384Z",
             "waitTill": null,
             "retryOf": null,
             "retrySuccessId": null,
-            "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+            "versionId": "00fa6b75-55fc-4910-ab99-5030ec209758",
             "controls": [],
-            "revision": "3a6fb098344845889aec53337e8fd34878fa3c43c3567dc813d9f64f90e6877d"
+            "revision": "d90579f6aa866baca4c78a9423988225c0d7a50687a93a4c0c8cd056f04faa8d"
           },
           "result": {
             "state": "available",
@@ -2625,13 +2534,13 @@
                 "nodeId": "start",
                 "name": "Start shelf review",
                 "runs": 1,
-                "startTime": 1796706391379,
+                "startTime": 1797276283366,
                 "executionTime": 1,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 0,
-                    "startTime": 1796706391379,
+                    "startTime": 1797276283366,
                     "executionTime": 1,
                     "status": "success",
                     "outputPorts": [
@@ -2652,14 +2561,14 @@
                 "nodeId": "levels",
                 "name": "Load shelf counts",
                 "runs": 1,
-                "startTime": 1796706391380,
-                "executionTime": 3,
+                "startTime": 1797276283367,
+                "executionTime": 4,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 1,
-                    "startTime": 1796706391380,
-                    "executionTime": 3,
+                    "startTime": 1797276283367,
+                    "executionTime": 4,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -2675,22 +2584,13 @@
                 "failed": false,
                 "preview": [
                   {
-                    "aisle": 21,
-                    "label": "Fasteners",
-                    "onHand": 18,
-                    "target": 40
+                    "label": "Fasteners"
                   },
                   {
-                    "aisle": 22,
-                    "label": "Electrical",
-                    "onHand": 34,
-                    "target": 25
+                    "label": "Electrical"
                   },
                   {
-                    "aisle": 23,
-                    "label": "Packing",
-                    "onHand": 12,
-                    "target": 50
+                    "label": "Packing"
                   }
                 ]
               },
@@ -2698,14 +2598,14 @@
                 "nodeId": "low",
                 "name": "Below shelf target?",
                 "runs": 1,
-                "startTime": 1796706391383,
-                "executionTime": 5,
+                "startTime": 1797276283371,
+                "executionTime": 1,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 2,
-                    "startTime": 1796706391383,
-                    "executionTime": 5,
+                    "startTime": 1797276283371,
+                    "executionTime": 1,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -2726,22 +2626,13 @@
                 "failed": false,
                 "preview": [
                   {
-                    "aisle": 21,
-                    "label": "Fasteners",
-                    "onHand": 18,
-                    "target": 40
+                    "label": "Fasteners"
                   },
                   {
-                    "aisle": 23,
-                    "label": "Packing",
-                    "onHand": 12,
-                    "target": 50
+                    "label": "Packing"
                   },
                   {
-                    "aisle": 24,
-                    "label": "Safety",
-                    "onHand": 8,
-                    "target": 20
+                    "label": "Safety"
                   }
                 ]
               },
@@ -2749,14 +2640,14 @@
                 "nodeId": "picks",
                 "name": "Calculate restock quantities",
                 "runs": 1,
-                "startTime": 1796706391388,
-                "executionTime": 5,
+                "startTime": 1797276283372,
+                "executionTime": 7,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 3,
-                    "startTime": 1796706391388,
-                    "executionTime": 5,
+                    "startTime": 1797276283372,
+                    "executionTime": 7,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -2772,19 +2663,13 @@
                 "failed": false,
                 "preview": [
                   {
-                    "aisle": 23,
-                    "label": "Packing",
-                    "replenish": 38
+                    "label": "Packing"
                   },
                   {
-                    "aisle": 21,
-                    "label": "Fasteners",
-                    "replenish": 22
+                    "label": "Fasteners"
                   },
                   {
-                    "aisle": 24,
-                    "label": "Safety",
-                    "replenish": 12
+                    "label": "Safety"
                   }
                 ]
               },
@@ -2792,13 +2677,13 @@
                 "nodeId": "export",
                 "name": "Build restock CSV",
                 "runs": 1,
-                "startTime": 1796706391393,
+                "startTime": 1797276283379,
                 "executionTime": 1,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 4,
-                    "startTime": 1796706391393,
+                    "startTime": 1797276283379,
                     "executionTime": 1,
                     "status": "success",
                     "outputPorts": [
@@ -2819,14 +2704,14 @@
                 "nodeId": "healthy",
                 "name": "Summarize ready aisles",
                 "runs": 1,
-                "startTime": 1796706391394,
-                "executionTime": 2,
+                "startTime": 1797276283380,
+                "executionTime": 4,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 5,
-                    "startTime": 1796706391394,
-                    "executionTime": 2,
+                    "startTime": 1797276283380,
+                    "executionTime": 4,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -2842,8 +2727,7 @@
                 "failed": false,
                 "preview": [
                   {
-                    "status": "At target",
-                    "aisles": 2
+                    "status": "At target"
                   }
                 ]
               }
@@ -3107,29 +2991,29 @@
         "state": "inactive",
         "active": false,
         "archived": false,
-        "createdAt": "2026-12-08T05:06:26.509Z",
-        "updatedAt": "2026-12-08T05:06:31.992Z",
-        "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+        "createdAt": "2026-12-14T19:24:37.225Z",
+        "updatedAt": "2026-12-14T19:24:43.969Z",
+        "versionId": "eded7f37-7060-4d90-ad04-e0045ec9c494",
         "activeVersionId": null,
         "latestExecution": {
           "id": "4",
           "workflowId": "sample-ledger",
           "status": "error",
           "mode": "manual",
-          "createdAt": "2026-12-08T05:06:32.027Z",
-          "startedAt": "2026-12-08T05:06:32.029Z",
-          "stoppedAt": "2026-12-08T05:06:32.047Z",
+          "createdAt": "2026-12-14T19:24:44.011Z",
+          "startedAt": "2026-12-14T19:24:44.012Z",
+          "stoppedAt": "2026-12-14T19:24:44.033Z",
           "waitTill": null,
           "retryOf": null,
           "retrySuccessId": null,
-          "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+          "versionId": "eded7f37-7060-4d90-ad04-e0045ec9c494",
           "controls": [],
-          "revision": "6e9219d51b841e99c3780a6db13ac67d205861e0712400b17bd8b961f9cd779b"
+          "revision": "43ff776c3ac0e35f2ddb843a020ba6051ff2e368f679f07fd0c7d26e19ab5e06"
         },
         "latestExecutionState": "observed",
         "controls": [],
         "scheduleOwner": "n8n",
-        "revision": "792998d05cd979748990bf16ace2e500d28d19f12302ea3c8ac3233f8ff7fbf7"
+        "revision": "29eaa2c2955559b5ae91085e4c57dc38899030455b11f6621e658025f49c3815"
       },
       "graph": {
         "nodes": [
@@ -3242,16 +3126,16 @@
         "owner": "n8n",
         "state": "none",
         "timezone": "Etc/UTC",
-        "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+        "versionId": "eded7f37-7060-4d90-ad04-e0045ec9c494",
         "triggers": []
       },
       "versions": [
         {
-          "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+          "versionId": "eded7f37-7060-4d90-ad04-e0045ec9c494",
           "workflowId": "sample-ledger",
           "name": null,
-          "createdAt": "2026-12-08T05:06:26.512Z",
-          "updatedAt": "2026-12-08T05:06:26.512Z",
+          "createdAt": "2026-12-14T19:24:37.229Z",
+          "updatedAt": "2026-12-14T19:24:37.229Z",
           "graph": {
             "nodes": [
               {
@@ -3363,7 +3247,7 @@
             "owner": "n8n",
             "state": "none",
             "timezone": null,
-            "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+            "versionId": "eded7f37-7060-4d90-ad04-e0045ec9c494",
             "triggers": []
           }
         }
@@ -3375,15 +3259,15 @@
             "workflowId": "sample-ledger",
             "status": "error",
             "mode": "manual",
-            "createdAt": "2026-12-08T05:06:32.027Z",
-            "startedAt": "2026-12-08T05:06:32.029Z",
-            "stoppedAt": "2026-12-08T05:06:32.047Z",
+            "createdAt": "2026-12-14T19:24:44.011Z",
+            "startedAt": "2026-12-14T19:24:44.012Z",
+            "stoppedAt": "2026-12-14T19:24:44.033Z",
             "waitTill": null,
             "retryOf": null,
             "retrySuccessId": null,
-            "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+            "versionId": "eded7f37-7060-4d90-ad04-e0045ec9c494",
             "controls": [],
-            "revision": "6e9219d51b841e99c3780a6db13ac67d205861e0712400b17bd8b961f9cd779b"
+            "revision": "43ff776c3ac0e35f2ddb843a020ba6051ff2e368f679f07fd0c7d26e19ab5e06"
           },
           "result": {
             "state": "available",
@@ -3394,13 +3278,13 @@
                 "nodeId": "start",
                 "name": "Open transfer ledger",
                 "runs": 1,
-                "startTime": 1796706392031,
+                "startTime": 1797276284015,
                 "executionTime": 1,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 0,
-                    "startTime": 1796706392031,
+                    "startTime": 1797276284015,
                     "executionTime": 1,
                     "status": "success",
                     "outputPorts": [
@@ -3421,14 +3305,14 @@
                 "nodeId": "entries",
                 "name": "Load paired transfers",
                 "runs": 1,
-                "startTime": 1796706392032,
-                "executionTime": 2,
+                "startTime": 1797276284016,
+                "executionTime": 3,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 1,
-                    "startTime": 1796706392032,
-                    "executionTime": 2,
+                    "startTime": 1797276284016,
+                    "executionTime": 3,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -3442,36 +3326,20 @@
                 ],
                 "outputItemCount": 4,
                 "failed": false,
-                "preview": [
-                  {
-                    "transfer": 301,
-                    "debited": 12,
-                    "credited": 12
-                  },
-                  {
-                    "transfer": 302,
-                    "debited": 10,
-                    "credited": 10
-                  },
-                  {
-                    "transfer": 303,
-                    "debited": 6,
-                    "credited": 5
-                  }
-                ]
+                "preview": []
               },
               {
                 "nodeId": "balance",
                 "name": "Calculate net variance",
                 "runs": 1,
-                "startTime": 1796706392034,
-                "executionTime": 5,
+                "startTime": 1797276284019,
+                "executionTime": 6,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 2,
-                    "startTime": 1796706392034,
-                    "executionTime": 5,
+                    "startTime": 1797276284019,
+                    "executionTime": 6,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -3485,25 +3353,20 @@
                 ],
                 "outputItemCount": 1,
                 "failed": false,
-                "preview": [
-                  {
-                    "transfers": 4,
-                    "variance": 1
-                  }
-                ]
+                "preview": []
               },
               {
                 "nodeId": "balanced",
                 "name": "Transfers balance?",
                 "runs": 1,
-                "startTime": 1796706392039,
-                "executionTime": 3,
+                "startTime": 1797276284025,
+                "executionTime": 1,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 3,
-                    "startTime": 1796706392039,
-                    "executionTime": 3,
+                    "startTime": 1797276284025,
+                    "executionTime": 1,
                     "status": "success",
                     "outputPorts": [
                       {
@@ -3522,25 +3385,20 @@
                 ],
                 "outputItemCount": 1,
                 "failed": false,
-                "preview": [
-                  {
-                    "transfers": 4,
-                    "variance": 1
-                  }
-                ]
+                "preview": []
               },
               {
                 "nodeId": "reject",
                 "name": "Reject ledger close",
                 "runs": 1,
-                "startTime": 1796706392042,
-                "executionTime": 5,
+                "startTime": 1797276284026,
+                "executionTime": 6,
                 "attempts": [
                   {
                     "index": 0,
                     "executionIndex": 4,
-                    "startTime": 1796706392042,
-                    "executionTime": 5,
+                    "startTime": 1797276284026,
+                    "executionTime": 6,
                     "status": "error",
                     "outputPorts": [],
                     "error": {

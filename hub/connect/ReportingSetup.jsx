@@ -10,7 +10,8 @@ export default function ReportingSetup({ api, remote }) {
   const [consent, setConsent] = useState(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const {data, loading, error: loadError, refresh} = useResource(api,'/api/reporting',5000);
+  const [localOpen, setLocalOpen] = useState(false);
+  const {data, loading, error: loadError, refresh} = useResource(api,localOpen || outboundOpen ? '/api/reporting' : null,outboundOpen ? 5000 : 0);
   const report = useResource(api,preview ? view === 'summary' ? '/api/summary' : '/api/events?view=grokbot&limit=10' : null);
 
   const confirmed = Boolean(consent && consent.revision === data?.revision && consent.url === data?.url);
@@ -57,11 +58,11 @@ export default function ReportingSetup({ api, remote }) {
       {report.data && <pre aria-label="Redacted reporting preview"><code>{JSON.stringify(report.data,null,2)}</code></pre>}
       <button type="button" className="hub-button" onClick={()=>report.refresh()} disabled={report.loading}>Refresh preview</button>
     </details>
-    <details className="hub-connect-details">
+    <details className="hub-connect-details" onToggle={event=>setLocalOpen(event.currentTarget.open)}>
       <summary>Read reports locally</summary>
       <p>On the Hub host, run this from the Automation Hub checkout. The command uses the private read-only reporting credential on that host.</p>
       {data?.pullCommand && <pre><code>{data.pullCommand}</code></pre>}
-      <p>Use <code>events</code> in place of <code>summary</code> for incremental activity, or <code>grokbot</code> for the outbound projection.</p>
+      <p>Use <code>events</code> for incremental activity or <code>outbound</code> to preview the receiver feed. Reports grant no actions. Enroll an author client separately to propose and test edits.</p>
     </details>
     <details className="hub-connect-details" onToggle={event=>setOutboundOpen(event.currentTarget.open)}>
       <summary>Configure outbound delivery</summary>

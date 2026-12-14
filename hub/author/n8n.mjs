@@ -1,9 +1,31 @@
 import { fail, fingerprint, run, workflowBody } from './support.mjs';
+import { setTimeout as pause } from 'node:timers/promises';
 import { attestEngine, managedProject } from '../connect/engine.mjs';
 import { hasVerifiedScheduleVersion, n8nRelease, releaseImage } from '../n8n/release.mjs';
 
 const engineContainer = `${managedProject}-n8n-1`;
 export const verifiedImage = releaseImage(n8nRelease);
+
+// Native activation can outlive the HTTP write. Poll only its readback, never
+// the write. A pending receipt is left intact if n8n still hasn't settled.
+export async function readPublishedState(read, wait = pause) {
+  let current = await read();
+  for (const delay of [200, 400, 800, 1600]) {
+    if (current?.publicationStatus?.status !== 'in_progress') break;
+    await wait(delay);
+    current = await read();
+  }
+  const status = current?.publicationStatus;
+  if (!status) return current;
+  if (status.status === 'in_progress') {
+    fail(409, 'native_publication_pending', 'n8n is still applying the publication. Check the workflow in n8n before reconciling.');
+  }
+  if (!Object.hasOwn(status, 'liveVersionId') || !(status.liveVersionId === null ||
+      (typeof status.liveVersionId === 'string' && status.liveVersionId))) {
+    fail(409, 'native_publication_unknown', 'n8n did not identify the live version. Inspect publication in n8n.');
+  }
+  return { ...current, active: Boolean(status.liveVersionId), activeVersionId: status.liveVersionId };
+}
 
 export function authorConfig(env = process.env) {
   let url;
@@ -48,6 +70,7 @@ async function attestPublication(config) {
     const inspection = await inspectContainer(socket, config.container).catch(() => null);
     return {
       instance, identity: fingerprint({ project: managedProject, socket, volumeCreatedAt }),
+      publicationEvents: workflowId => publicationEvents(socket, instance, workflowId),
       idempotencyVerified: true, cutoverReady: inspection?.Id === instance && synchronousTriggers(inspection),
     };
   }
@@ -60,7 +83,30 @@ async function attestPublication(config) {
     inspection.Config.Labels?.['com.automation-hub.author.isolated'] !== 'true' ||
     binds.length !== 1 || binding?.HostIp !== '127.0.0.1' || binding.HostPort !== config.port ||
     inspection.Config.Image !== verifiedImage) return null;
-  return { instance: inspection.Id, identity: inspection.Id, idempotencyVerified: true, cutoverReady: synchronousTriggers(inspection) };
+  return { instance: inspection.Id, identity: inspection.Id, idempotencyVerified: true,
+    publicationEvents: workflowId => publicationEvents(socket, inspection.Id, workflowId),
+    cutoverReady: synchronousTriggers(inspection) };
+}
+
+// An inactive workflow has no publication history in the native HTTP API.
+// Read just the newest two lifecycle events inside the verified engine. No
+// editor session, provider credential, workflow body or user ID crosses here.
+export function publicationQuery(workflowId) {
+  const db = new (require('node:sqlite').DatabaseSync)('/home/node/.n8n/database.sqlite', { readOnly: true });
+  try {
+    db.exec('PRAGMA query_only=ON');
+    return db.prepare('SELECT id,event,versionId,createdAt FROM workflow_publish_history WHERE workflowId=? ORDER BY id DESC LIMIT 2')
+      .all(workflowId);
+  } finally { db.close(); }
+}
+
+async function publicationEvents(socket, instance, workflowId) {
+  if (!/^[a-f0-9]{64}$/.test(instance) || !/^[A-Za-z0-9_-]{1,36}$/.test(workflowId)) return [];
+  const query = `console.log(JSON.stringify((${publicationQuery})(process.argv[1])))`;
+  const env = Object.fromEntries(['HOME','PATH','DOCKER_CONFIG'].filter(key => process.env[key]).map(key => [key, process.env[key]]));
+  const output = await run('docker', ['--host', socket, 'exec', '--user', '1000:1000', instance,
+    'node', '--no-warnings', '--input-type=commonjs', '-e', query, '--', workflowId], { env, timeout: 5000, maxBuffer: 4096 });
+  return JSON.parse(output);
 }
 
 export async function isolatedN8n(config) {
@@ -70,6 +116,11 @@ export async function isolatedN8n(config) {
     fail(503, 'authoring_unavailable', 'The dedicated n8n publication engine could not be verified for this loopback address and data binding.');
   }
 
+  return nativeClient(config, attestation);
+}
+
+// Called only after the dedicated publication engine and data binding are attested.
+export async function nativeClient(config, attestation) {
   async function api(method, path, body, idempotencyKey) {
     let response;
     try {
@@ -79,7 +130,7 @@ export async function isolatedN8n(config) {
           ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      if (response.ok) return await response.json();
+      if (response.ok) return response.status === 204 ? null : await response.json();
     } catch {
       fail(503, 'authoring_unavailable', 'The n8n publication API did not return a valid response.');
     }
@@ -91,7 +142,11 @@ export async function isolatedN8n(config) {
   }
 
   const workflowPath = id => `workflows/${encodeURIComponent(id)}`;
-  const get = id => api('GET', workflowPath(id));
+  const get = id => readPublishedState(async () => {
+    const record = await api('GET', workflowPath(id));
+    if (record?.id !== id) fail(409, 'native_conflict', 'n8n returned a different workflow. Check the publication target.');
+    return record;
+  });
   const getOrNull = async id => {
     try { return await get(id); } catch (error) {
       if (error.code === 'native_not_found') return null;
@@ -145,9 +200,12 @@ export async function isolatedN8n(config) {
   return {
     ...attestation, credentialFingerprint: fingerprint(config.key), credentialBindingReady, credentialMetadata, additionalScopeCount,
     get, getOrNull, executions, assertDefinition,
+    stop: data.scopes.includes('execution:stop') && operations.has('stopExecution')
+      ? id => api('POST', `executions/${encodeURIComponent(id)}/stop`, {}) : null,
     create: (workflow, key) => api('POST', 'workflows', workflow, key),
     publish: (id, versionId, key) => api('POST', `${workflowPath(id)}/publish`, { versionId }, key),
     unpublish: (id, key) => api('POST', `${workflowPath(id)}/unpublish`, {}, key),
+    executionSummary: id => api('GET', `executions/${encodeURIComponent(id)}?includeData=false`),
     execution: id => api('GET', `executions/${encodeURIComponent(id)}?includeData=true`),
   };
 }

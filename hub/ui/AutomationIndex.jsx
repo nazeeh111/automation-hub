@@ -99,7 +99,11 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
       <button aria-label="Search workflows" title="Search workflows" onClick={()=>{focusAfterExpand.current=true;change({sidebarCollapsed:false});}}><Icon name="search"/></button>
       <a aria-label="Run monitor" title="Run monitor" href={automationLink('runs')}><Icon name="clock"/></a>
       {!sample && <><a aria-label="Add automation" title="Add automation" href={automationLink('authoring',{new:'1'})}><Icon name="plus"/></a>
-        <a aria-label="Needs you" title="Needs you" href={automationLink('attention')}><Icon name="inbox"/></a></>}
+        <a aria-label="Needs you" title="Needs you" href={automationLink('attention')}><Icon name="inbox"/></a>
+        <a aria-label="Studio" title="Studio" href={automationLink('authoring')}><Icon name="document"/></a>
+        <a aria-label="Worker runs" title="Worker runs" href={automationLink('workers')}><Icon name="workflow"/></a></>}
+      <a aria-label="Workflow library" title="Workflow library" href={automationLink('library')}><Icon name="hub"/></a>
+      {sample && <a aria-label="Back to live" title="Back to live" href={automationLink(null,{source:'live'})}><Icon name="back"/></a>}
       {editor && <a href={editor} target="_blank" rel="noreferrer" aria-label="Open n8n editor" title="Open n8n editor"><Icon name="external"/></a>}
       <a aria-label="Connection settings" title="Connection settings" href={automationLink('setup',{source:'live'})}><Icon name="settings"/></a>
     </nav>
@@ -134,7 +138,7 @@ export default function AutomationIndex({workflows,inventory,current,sample,pref
       {editor && <a href={editor} target="_blank" rel="noreferrer"><Icon name="external"/><span>Open n8n editor</span></a>}
       <a href={automationLink('setup',{source:'live'})} title="Connection settings"><Icon name="settings"/><span>Connection settings</span></a>
       <small>{sample?'Recorded workspace':offline ? <>n8n unavailable{inventory.data?.observedAt && <> · Last observed <Timestamp compact value={inventory.data.observedAt}/></>}</> :
-        connection==='ready'?'Connected to n8n':connection==='connecting'?'Connecting to n8n':'Local workspace'}</small>
+        connection==='ready'?'Connected to n8n':connection==='connecting'?'Connecting to n8n':'n8n not connected'}</small>
     </footer>
   </aside>;
 }

@@ -18,7 +18,7 @@ export default function CloudSetup() {
   const nativeLink = action => '/native/cloud?' + new URLSearchParams({ action, host, zone: selectedZone });
   return <details className="hub-connect-details">
     <summary>Set up continuous cloud execution</summary>
-    <p>Prepare a fresh, dedicated Ubuntu 24.04 LTS server on OVHcloud or another provider. It needs outbound HTTPS, an SSH key and a login with passwordless sudo. Verify the host fingerprint using your provider’s console and save a trusted SSH alias on your Mac.</p>
+    <p>Prepare a fresh, dedicated Ubuntu 24.04 LTS server with persistent storage. It needs outbound HTTPS, an SSH key and a login with passwordless sudo. Verify the host fingerprint using your provider’s console and save a trusted SSH alias on your Mac.</p>
     <label className="hub-connect-field">SSH config alias
       <input value={host} onChange={e => setHost(e.target.value)} placeholder="my-hub" autoCapitalize="none" spellCheck={false} />
     </label>

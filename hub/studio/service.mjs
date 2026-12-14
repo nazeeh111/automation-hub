@@ -172,6 +172,7 @@ Use their one-based order for fixture checks. An unsupported request can return 
     const args = ['exec', '--ephemeral', '--ignore-user-config', '--ignore-rules', '--sandbox', 'read-only',
       '--skip-git-repo-check', ...disabled.flatMap(feature => ['--disable', feature]),
       '-c', 'approval_policy="never"', '-c', 'web_search="disabled"', '-c', 'mcp_servers={}',
+      '-c', 'forced_login_method="chatgpt"', '-c', 'model_provider="openai"',
       '--output-schema', schemaFile, '--output-last-message', resultFile, '-'];
     try {
       await run(process.env.HUB_AUTHOR_CODEX_BIN || 'codex', args, { cwd: work, env, timeout: 180_000 },

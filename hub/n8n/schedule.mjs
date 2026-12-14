@@ -40,9 +40,12 @@ export function cleanCron(expression) {
 }
 
 function fieldsFor(rule, identity, stableJitter) {
-  if (rule.dynamic) return null;
+  if (rule.dynamic || rule.invalid) return null;
   if (rule.field === 'cronExpression') return cronFields(rule.expression);
-  if (rule.field === 'seconds') return cronFields(`*/${rule.secondsInterval ?? 30} * * * * *`);
+  if (rule.field === 'seconds') {
+    const seconds = rule.secondsInterval ?? 30;
+    return seconds > 0 && seconds < 60 ? cronFields(`*/${seconds} * * * * *`) : null;
+  }
   // The verified n8n releases use deterministic fillers. Releases that
   // select randomized values at publication cannot be inferred.
   if (!stableJitter || !identity) return null;
@@ -54,7 +57,7 @@ function fieldsFor(rule, identity, stableJitter) {
   const minutes = rule.minutesInterval ?? 5;
   // Larger calendar intervals rely on n8n's private recurrence state.
   switch (rule.field) {
-    case 'minutes': return 60 % minutes === 0 ? cronFields(`${second} */${minutes} * * * *`) : null;
+    case 'minutes': return minutes < 60 && 60 % minutes === 0 ? cronFields(`${second} */${minutes} * * * *`) : null;
     case 'hours': return (rule.hoursInterval ?? 1) === 1 ? cronFields(`${second} ${minute} * * * *`) : null;
     case 'days': return (rule.daysInterval ?? 1) === 1 ? cronFields(`${second} ${minute} ${hour} * * *`) : null;
     case 'weeks': return (rule.weeksInterval ?? 1) === 1
@@ -89,20 +92,29 @@ export function occurrences(fields, timezone, from, to, limit) {
     }))];
     const matches = new Set();
     let cutoff = Infinity;
+    let gapEnd = -Infinity;
+    const earliestOffset = Math.min(...offsets);
+    const latestOffset = Math.max(...offsets);
     for (const hour of hours) {
-      if (day + hour * HOUR + HOUR - Math.min(...offsets) <= from) continue;
-      if (day + hour * HOUR - Math.max(...offsets) > to) break;
+      const hourStart = day + hour * HOUR;
+      if (hourStart + HOUR - earliestOffset <= from) continue;
+      if (hourStart - latestOffset > to || hourStart - latestOffset >= cutoff) break;
       for (const minute of minutes) {
+        const minuteStart = hourStart + minute * 60000;
+        if (minuteStart + 60000 - earliestOffset <= from || minuteStart + 60000 <= gapEnd) continue;
+        if (minuteStart - latestOffset > to || minuteStart - latestOffset >= cutoff) break;
         for (const second of seconds) {
-          const candidate = day + hour * HOUR + minute * 60000 + second * 1000;
+          const candidate = minuteStart + second * 1000;
+          if (candidate < gapEnd) continue;
           const instants = offsets.map(offset => candidate - offset);
           if (Math.min(...instants) >= cutoff) break;
           if (offsets.length === 1) {
             if (instants[0] > from && instants[0] <= to) matches.add(instants[0]);
           } else {
             const exact = instants.filter(instant => wallTime(formatter, instant) === candidate).sort((a, b) => a - b);
-            const next = exact.find(instant => instant > from && instant <= to);
-            if (next !== undefined && (exact.length === 1 || candidate > local)) matches.add(next);
+            // A continuously active calendar trigger fires once in a repeated
+            // hour. Resolve the wall time before applying the query window.
+            if (exact[0] > from && exact[0] <= to) matches.add(exact[0]);
             // Cron coalesces scheduled times in a skipped wall-clock span
             // at the forward transition. Find that transition to the second.
             if (!exact.length) {
@@ -114,6 +126,7 @@ export function occurrences(fields, timezone, from, to, limit) {
                   if (wallTime(formatter, mid) < candidate) lo = mid;
                   else hi = mid;
                 }
+                gapEnd = wallTime(formatter, hi);
                 if (hi > from && hi <= to) matches.add(hi);
               }
             }

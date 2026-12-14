@@ -66,13 +66,13 @@ export default function McpConnection({ api, onConfigured, remote = false }) {
       </div>}
       {status?.state === 'configured' && !replace && <>
         <p>A native MCP token is configured. See Native MCP above for the observed connection status.</p>
-        <button type="button" className="hub-button" onClick={() => {
+        {status.canReplace ? <button type="button" className="hub-button" onClick={() => {
           setSaved(null);
           setReplace(true);
           void refresh();
-        }}>Replace MCP token</button>
+        }}>Replace MCP token</button> : <p>Check the managed engine and private settings to change this token.</p>}
       </>}
-      {(status?.state === 'ready' || (status?.state === 'configured' && replace)) && <form className="hub-connect-form" onSubmit={submit}>
+      {(status?.state === 'ready' || (status?.state === 'configured' && replace && status.canReplace)) && <form className="hub-connect-form" onSubmit={submit}>
         <p>Open <a href={`${status.editorUrl}/settings/mcp`} target="_blank" rel="noopener noreferrer">n8n Instance-level MCP settings</a>. Enable access, choose <strong>Connect → API key</strong>, and copy the access token.</p>
         <label className="hub-connect-field"><strong>n8n MCP access token</strong>
           <input name="mcpToken" type="password" required maxLength={8192} autoComplete="new-password" spellCheck={false} />

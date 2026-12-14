@@ -1,0 +1,54 @@
+.recording {
+  display: grid;
+  grid-template: "header header" 48px "nav main" auto "note main" 1fr / 232px minmax(0, 1fr);
+  min-height: 100vh;
+  background: var(--hub-rail);
+}
+.recording > header {
+  grid-area: header;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 16px 24px;
+  font-size: 13px;
+  color: var(--hub-muted);
+}
+.recording .hub-brand { color: var(--hub-text); }
+.recording .hub-brand .hub-icon { color: var(--hub-accent); }
+.recording > main { grid-area: main; min-width: 0; }
+.recording .hub-detail-stack { gap: 16px; }
+.recording > nav { grid-area: nav; padding: 16px 8px; }
+.recording > nav p, .recording > aside {
+  color: var(--hub-muted);
+  font-size: 13px;
+  padding: 0 12px 8px;
+}
+.recording > nav a {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  color: var(--hub-rail-ink);
+  padding: 12px;
+  border-radius: var(--hub-radius);
+  text-decoration: none;
+}
+.recording > nav a:hover { background: var(--hub-rail-hover); }
+.recording > nav a[aria-current] { background: var(--hub-rail-selected); font-weight: 600; }
+.recording > nav .hub-icon { align-self: start; margin-top: 2px; }
+.recording > nav a span:last-child { display: none; }
+.recording > aside { grid-area: note; padding: 8px 20px; }
+.recording > aside strong { color: var(--hub-text); }
+.recording > aside p { margin-top: 8px; }
+@media (max-width: 959px) {
+  .recording { display: block; }
+  .recording > header { min-height: 48px; padding: 8px 16px; gap: 4px 12px; flex-wrap: wrap; }
+  .recording > nav { display: flex; padding: 0 16px; }
+  .recording > nav a { flex: 1; justify-content: center; border-radius: 0; min-height: 44px; padding-inline: 8px; }
+  .recording > nav a[aria-current] { border-bottom: 2px solid var(--hub-accent); background: none; }
+  .recording > nav :is(p, .hub-icon), .recording > nav a span:first-of-type { display: none; }
+  .recording > nav a span:last-child { display: inline; }
+  .recording > aside { padding: 12px 16px 0; background: var(--hub-surface); }
+  .recording > aside strong, .recording > aside p:first-of-type { display: none; }
+  .recording > aside p { margin: 0; }
+  .recording > main { padding-top: 4px; }
+}

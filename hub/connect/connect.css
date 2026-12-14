@@ -1,26 +1,15 @@
 .hub-connect {
   min-width: 0;
   display: grid;
-  gap: 16px;
-  padding: 20px;
-  border: 1px solid var(--hub-line);
-  border-radius: 12px;
-  background: var(--hub-surface);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-block: 20px 4px;
+  border-top: 1px solid var(--hub-line);
 }
-
 .hub-connect-heading { display: flex; align-items: flex-start; gap: 12px; }
-.hub-connect-mark {
-  display: grid;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  place-items: center;
-  color: var(--hub-accent);
-  background: var(--hub-accent-pale);
-  border-radius: 8px;
-}
+.hub-connect-mark { display: inline-flex; padding-top: 4px; color: var(--hub-muted); }
 .hub-connect :is(p, h2, h3, h4, pre) { margin: 0; }
-.hub-connect-heading :is(h2, h3) { font-size: 18px; font-weight: 600; }
+.hub-connect-heading :is(h2, h3) { font-size: 16px; font-weight: 600; }
 .hub-connect-heading p, .hub-connect-field > span, .hub-connect-form footer > span { color: var(--hub-muted); }
 .hub-connect-address {
   display: flex;

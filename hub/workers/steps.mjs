@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,7 +87,8 @@ async function subprocess(executable, args, { cwd, env, input, signal, code }) {
     return Buffer.concat(chunks).toString('utf8');
   } catch {
     signal.throwIfAborted();
-    throw workerFailure(code, 'The fixed worker subprocess did not finish successfully.');
+    const exit = child.exitCode ? ' (exit ' + child.exitCode + ')' : '';
+    throw workerFailure(code, 'The fixed worker subprocess did not finish successfully' + exit + '.');
   } finally {
     signal.removeEventListener('abort', abort);
   }
@@ -310,6 +311,11 @@ async function codexExec({ executable, instruction, resolveAnswer }, item, { sig
   try {
     const work = join(home, 'work');
     await mkdir(work, { mode: 0o700 });
+    // npm's Codex launcher uses /usr/bin/env node. Make just this trusted
+    // runtime available without passing the operator's PATH into the worker.
+    const bin = join(home, 'bin');
+    await mkdir(bin, { mode: 0o700 });
+    await symlink(process.execPath, join(bin, 'node'));
     const output = await loopback(async (request, response) => {
       if (request.method !== 'POST' || request.url !== '/v1/responses'
           || request.headers.authorization !== `Bearer ${brokerKey}` || invoked) {
@@ -362,7 +368,7 @@ async function codexExec({ executable, instruction, resolveAnswer }, item, { sig
         '--ephemeral', '--json', '-',
       ], {
         cwd: work,
-        env: { HOME: home, CODEX_HOME: home, TMPDIR: home, PATH: '/usr/bin:/bin', WORKER_CODEX_BROKER_KEY: brokerKey },
+        env: { HOME: home, CODEX_HOME: home, TMPDIR: home, PATH: bin + ':/usr/bin:/bin', WORKER_CODEX_BROKER_KEY: brokerKey },
         input: `${instruction}\nInput data: ${JSON.stringify(item.input.text)}`,
         signal,
         code: 'CODEX_EXEC_FAILED',

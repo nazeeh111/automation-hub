@@ -40,7 +40,7 @@ html:root {
   --hub-graph-chrome: var(--hub-day, #f6f8f7) var(--hub-night, #222127);
   --hub-code: var(--hub-day, #eaf0ef) var(--hub-night, #18171d);
 
-  --hub-font: system-ui, -apple-system, sans-serif;
+  --hub-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Liberation Sans", system-ui, sans-serif;
   --hub-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
   --hub-editorial: var(--hub-font);
 

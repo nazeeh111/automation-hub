@@ -118,7 +118,8 @@ export async function startRemoteWorkerHost({
         if (target.pathname === healthPath) {
           if (request.method !== 'GET') return json(response, 405, { error: 'Method not allowed.' });
           const probe = await fetch(`${hub.origin}/api/health`, {
-            headers: { authorization: ui }, redirect: 'error', signal: AbortSignal.timeout(2_000),
+            // A readiness probe should leave the operator listener idle when it returns.
+            headers: { authorization: ui, connection: 'close' }, redirect: 'error', signal: AbortSignal.timeout(2_000),
           });
           const state = probe.ok && await probe.json();
           const ready = state?.status === 'online' && state.workerRecovery === 'ready';

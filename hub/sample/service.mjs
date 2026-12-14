@@ -87,7 +87,7 @@ export function sampleRoute({ path, method, query = new URLSearchParams() }) {
         return copy({ ...observed, executions: executions.map(run => run.execution), coverage: 'complete' });
       }
       const run = executions.find(row => row.execution.id === childId);
-      if (run) return copy({ ...observed, ...run, url: null });
+      if (run) return copy({ ...observed, ...run, instanceId: source.instanceId, url: null });
     }
   }
   throw error('SAMPLE_NOT_FOUND', 'This record is not in the sample capture.', 404);

@@ -1,8 +1,8 @@
 import React from 'react';
+import { reportedOutcomes } from './run-comparison.mjs';
 import { label, Status } from './AutomationParts.jsx';
 
-function nextTrigger(history, sample) {
-  if (sample) return 'Recording only';
+function nextTrigger(history) {
   if (!history || history.observationState === 'offline' || history.observations?.graph?.observationState === 'offline') return 'Awaiting observation';
   const { schedules, workflow } = history;
   if (workflow?.active === false || workflow?.archived) return 'Not published';
@@ -20,17 +20,6 @@ function nextTrigger(history, sample) {
   }
   if (schedules?.state === 'none') return 'No scheduled start';
   return 'Next start unknown';
-}
-
-// Only terminal nodes of the executed graph can supply a workflow-level preview.
-// A status in an intermediate row describes that row, not the run's outcome.
-function reportedOutcomes(graph, result) {
-  if (!graph || !result?.nodes || result.state !== 'available') return [];
-  const upstream = new Set(graph.edges.map(edge => edge.source));
-  const terminals = new Set(graph.nodes.filter(node => !upstream.has(node.id)).map(node => node.id));
-  return [...new Set(result.nodes.filter(node => terminals.has(node.nodeId))
-    .flatMap(node => (node.preview ?? []).map(row => row.outcome ?? row.status ?? row.summary))
-    .filter(status => typeof status === 'string' && status.trim()))];
 }
 
 export default function RunBrief({ history, data, sample, children }) {
@@ -56,7 +45,10 @@ export default function RunBrief({ history, data, sample, children }) {
         inProgress ? 'Execution in progress' :
           status ? 'No node counts available' : 'No progress reported'}</strong>
         {result?.evidenceState === 'partial' && <small>Partial execution evidence</small>}</div>
-      <div><span>Next trigger</span><div className="viz-trigger-value">{nextTrigger(history, sample)}</div></div>
+      {sample ? <div><span>Reported files</span>
+        <strong>{result?.state !== 'available' ? 'Unavailable' : result.artifacts?.length
+          ? result.artifacts.map(file => file.name || 'Unnamed file').join(', ') : 'No file metadata'}</strong>
+      </div> : <div><span>Next trigger</span><div className="viz-trigger-value">{nextTrigger(history)}</div></div>}
     </div>
     {children}
   </section>;

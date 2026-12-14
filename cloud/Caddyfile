@@ -1,0 +1,18 @@
+{$HUB_PUBLIC_HOST} {
+    @webhooks path /webhook/* /webhook-waiting/*
+    handle @webhooks {
+        reverse_proxy n8n:5678
+    }
+    @agent {
+        path /mcp-server/http
+        expression `"{$HUB_PUBLIC_MCP:0}" == "1"`
+    }
+    handle @agent {
+        reverse_proxy n8n:5678 {
+            flush_interval -1
+        }
+    }
+    handle {
+        respond 404
+    }
+}

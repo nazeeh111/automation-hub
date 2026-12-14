@@ -1,0 +1,99 @@
+{
+  "date": "2026-12-10",
+  "reproduction": [
+    "npm run build",
+    "node checks/author-proof.mjs --browser"
+  ],
+  "model": "live Codex CLI",
+  "disposablePublication": true,
+  "checks": [
+    {
+      "check": "production UI creates build, closes, reopens review, and requires explicit publication confirmation"
+    },
+    {
+      "check": "lost create and publish replies reconciled by native idempotency and version readback; expiry rejected"
+    },
+    {
+      "check": "request → Codex response → reviewed diff → isolated test → approved publication",
+      "cases": 2,
+      "assertions": [
+        {
+          "criterion": 1,
+          "expected": "ready",
+          "actual": "ready"
+        },
+        {
+          "criterion": 2,
+          "expected": 42,
+          "actual": 42
+        },
+        {
+          "criterion": 1,
+          "expected": "missing",
+          "actual": "missing"
+        },
+        {
+          "criterion": 2,
+          "expected": 42,
+          "actual": 42
+        }
+      ]
+    },
+    {
+      "check": "restart dispatches saved queued test without a UI; simulated interrupted test needs explicit retry"
+    },
+    {
+      "check": "exclusive cutover and rollback with durable reconciliation after lost native replies and delayed activation",
+      "browser": true,
+      "exclusiveCutover": [
+        {
+          "step": "pause-original",
+          "originalActive": false,
+          "replacementActive": false
+        },
+        {
+          "step": "publish",
+          "originalActive": false,
+          "replacementActive": true
+        },
+        {
+          "step": "stop-replacement",
+          "originalActive": false,
+          "replacementActive": false
+        },
+        {
+          "step": "restore-original",
+          "originalActive": true,
+          "replacementActive": false
+        }
+      ],
+      "before": {
+        "status": "ready",
+        "code": 42
+      },
+      "during": {
+        "status": "ready",
+        "code": 42,
+        "repaired": true
+      },
+      "after": {
+        "status": "ready",
+        "code": 42
+      },
+      "delayedPublish": {
+        "restoreWithheldBeforeAndAfterNativeCompletion": true,
+        "sameKeyAttempts": 4
+      }
+    },
+    {
+      "check": "outside edit preserved; stale publication and rollback refused; monitor reports drift"
+    },
+    {
+      "check": "real scheduled execution observed healthy; approved rollback unpublishes new workflow",
+      "scheduledOutput": {
+        "status": "ready",
+        "code": 42
+      }
+    }
+  ]
+}

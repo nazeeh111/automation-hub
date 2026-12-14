@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { api, configuration, fault, installedAPI, mcpTool, mcpTools, withMCP } from './client.mjs';
 import { openObservationCache } from './cache.mjs';
-import { CommandBook, commandIntent } from './commands.mjs';
+import { CommandBook, commandIntent, singleTrigger } from './commands.mjs';
 import { activeRunStatuses, execution, executionGraph, graph, id, redact, result, schedules, version, workflow } from './projection.mjs';
 import { upcoming } from './schedule.mjs';
 import { hasVerifiedScheduleVersion } from './release.mjs';
@@ -52,8 +53,11 @@ function supportsRunSchema(schema) {
 const cap = (state, list, source = null) => ({ state, [list]: [], source });
 const unavailable = list => cap('unavailable', list);
 const canRetry = status => ['error', 'crashed', 'canceled'].includes(status);
-const canStop = status => ['running', 'waiting', 'new', 'queued'].includes(status);
+export const canStop = status => ['running', 'waiting', 'new', 'queued'].includes(status);
 const noControls = record => record ? { ...record, controls: [] } : record;
+const retainedWorkflow = (row, latestExecutionState = 'unavailable') => ({
+  ...noControls(row), latestExecution: noControls(row.latestExecution), latestExecutionState,
+});
 const cachedReadErrors = new Set(['N8N_API_KEY', 'N8N_UNAVAILABLE', 'N8N_AUTH', 'N8N_LIMIT', 'N8N_RATE_LIMIT', 'N8N_REDIRECT', 'N8N_REMOTE', 'N8N_RESPONSE']);
 
 function detailObservation(saved, key, observedAt = null) {
@@ -96,6 +100,7 @@ class Provider {
     this.config = config;
     this.directory = directory;
     this.cache = openObservationCache(directory, config);
+    if (config && existsSync(resolve(directory, 'n8n-commands.sqlite'))) this.commandBook = new CommandBook(directory);
     const saved = this.cache?.get('inventory');
     this.connection = { state: configurationError ? 'unavailable' : config?.apiKey ? 'connecting' : 'unconfigured',
       baseUrl: config?.baseUrl ?? null, instanceId: config?.instanceId ?? null,
@@ -120,7 +125,7 @@ class Provider {
       }
     }
     this.sourceRetries = new Map();
-    this.workflowReads = new Map();
+    this.detailReads = new Map();
     this.scheduleIds = [];
     this.actions = new Set();
     this.coverage = saved?.coverage ?? { workflows: 'unavailable', executions: 'unavailable' };
@@ -128,9 +133,9 @@ class Provider {
   }
 
   snapshot() {
-    const workflows = [...this.workflows.values()].map(item => this.connection.state === 'ready'
-      ? item : { ...noControls(item), latestExecution: noControls(item.latestExecution), latestExecutionState: 'unavailable' });
+    const workflows = [...this.workflows.values()].map(item => this.connection.state === 'ready' ? item : retainedWorkflow(item));
     return { connection: this.connection, capabilities: this.capabilities, workflows,
+      unresolved: this.commandBook?.unresolved(this.config.instanceId) ?? [],
       coverage: this.coverage, observedAt: this.observedAt,
       observationState: this.connection.state === 'ready' ? 'observed' : this.observedAt ? 'offline' : 'unavailable' };
   }
@@ -168,13 +173,18 @@ class Provider {
     return { publishWorkflow: 'publish', activateWorkflow: 'activate', unpublishWorkflow: 'unpublish', deactivateWorkflow: 'deactivate' }[installed];
   }
 
-  withWorkflowControls(value, raw, hasInputlessTrigger) {
+  withWorkflowControls(value, raw, live) {
     value.revision = workflowFingerprint(value);
-    if (!this.config.controls || value.archived || value.active === null || this.connection.state !== 'ready') return value;
+    if (!this.config.controls || value.archived || value.active === null || value.publication === 'in_progress' ||
+        this.connection.state !== 'ready') return value;
     if (value.versionId && (!value.active || value.versionId !== value.activeVersionId) && this.publicationAction('publish')) value.controls.push('publish');
     if (value.active && value.activeVersionId && this.publicationAction('unpublish')) value.controls.push('unpublish');
-    if (hasInputlessTrigger && this.mcpRunnable && (raw.settings?.availableInMCP === true || this.mcpEligible.has(value.id))) {
-      value.controls.push('run');
+    if (this.mcpRunnable && (raw.settings?.availableInMCP === true || this.mcpEligible.has(value.id))) {
+      const triggers = runTriggers(raw, value, live);
+      if (triggers.manual.length || triggers.production.length) {
+        value.controls.push('run');
+        value.runTriggers = triggers;
+      }
     }
     return value;
   }
@@ -304,7 +314,9 @@ class Provider {
       if (!sample) continue;
       const runs = sample.runs.map(run => {
         const metadata = this.runMetadata.get(runKey(run));
-        return { ...this.withRunControls(run), workflowName: this.workflows.get(run.workflowId)?.name ?? null,
+        // The inventory already projected the latest run for each workflow.
+        if (!run.revision) this.withRunControls(run);
+        return { ...run, workflowName: this.workflows.get(run.workflowId)?.name ?? null,
           createdAt: run.createdAt ?? metadata?.createdAt ?? null, versionId: run.versionId ?? metadata?.versionId ?? null };
       });
       this.runSources.set(runSources[index], { ...sample, runs });
@@ -411,13 +423,14 @@ class Provider {
       const oldWorkflows = this.workflows;
       const oldRuns = this.runs;
       const executions = samples.at(-1);
-      const runs = executions?.runs.map(run => this.withRunControls(run)) ?? [];
       const latestByWorkflow = new Map();
-      for (const run of runs) if (!latestByWorkflow.has(run.workflowId)) latestByWorkflow.set(run.workflowId, run);
+      for (const run of executions?.runs ?? []) {
+        if (!latestByWorkflow.has(run.workflowId)) latestByWorkflow.set(run.workflowId, this.withRunControls(run));
+      }
       const workflows = new Map(list.data.map(raw => {
-        const value = this.withWorkflowControls(workflow(raw, this.config), raw, inputless(raw).length > 0);
+        const value = this.withWorkflowControls(workflow(raw, this.config), raw);
         value.latestExecution = latestByWorkflow.get(value.id) ??
-          (executions?.coverage === 'complete' ? null : oldWorkflows.get(value.id)?.latestExecution ?? null);
+          (executions?.coverage === 'complete' ? null : noControls(oldWorkflows.get(value.id)?.latestExecution ?? null));
         value.latestExecutionState = latestByWorkflow.has(value.id) ? 'observed'
           : executions?.coverage === 'complete' ? 'absent' : executions?.coverage ?? 'unavailable';
         return [value.id, value];
@@ -425,7 +438,7 @@ class Provider {
       if (list.coverage === 'partial') {
         for (const [workflowId, value] of oldWorkflows) {
           if (workflows.size >= 4000) break;
-          if (!workflows.has(workflowId)) workflows.set(workflowId, { ...value, controls: [], latestExecutionState: 'partial' });
+          if (!workflows.has(workflowId)) workflows.set(workflowId, retainedWorkflow(value, 'partial'));
         }
       }
       this.workflows = workflows;
@@ -479,23 +492,38 @@ class Provider {
     if (!this.config?.apiKey) throw fault('N8N_API_KEY', 'Configure an n8n Public API key.');
   }
 
-  async projectRecord(key, read, workflowId) {
+  projectRecord(key, read, workflowId) {
+    if (this.detailReads.has(key)) return this.detailReads.get(key);
+    // A control can retire this read and a later caller can already own its key.
+    const current = () => this.detailReads.get(key) === pending;
+    const pending = Promise.resolve().then(() => this.readRecord(key, read, workflowId, current))
+      .finally(() => { if (current()) this.detailReads.delete(key); });
+    this.detailReads.set(key, pending);
+    return pending;
+  }
+
+  async readRecord(key, read, workflowId, current) {
     try {
       if (this.rateLimitedUntil > Date.now()) throw fault('N8N_RATE_LIMIT', 'n8n observation is temporarily rate limited.', 429);
       const value = await read(key.startsWith('workflow:') ? this.cache?.get(key) : null);
+      if (!current()) throw fault('N8N_SUPERSEDED', 'The workflow changed during this read. Refresh the snapshot.', 409);
+      if (value.execution) this.rememberRunMetadata(value.execution);
+      const runs = value.execution ? [value.execution] : value.executions?.filter(run => run.observationState === 'observed');
+      const observedAt = value.execution ? value.observedAt : value.observations?.executions?.observedAt;
+      if (runs?.length && this.supersedeActiveRuns({ runs, observedAt })) this.persistRunObservations();
       this.sourceRetries.delete('detail');
       const fresh = { ...value, observedAt: value.observedAt ?? observed(), observationState: 'observed' };
       this.cache?.set(key, fresh);
       return fresh;
     } catch (error) {
+      if (!current()) throw error;
       if (error.code === 'N8N_RATE_LIMIT' && this.canPoll('detail')) this.retryAfter('detail', error);
       if (error.code === 'N8N_NOT_FOUND') this.cache?.remove(key);
       const saved = cachedReadErrors.has(error.code) && this.cache?.get(key);
       if (!saved) throw error;
       const stale = { ...saved, observationState: 'offline' };
       if (stale.workflow) {
-        stale.workflow = { ...noControls(stale.workflow), url: `${this.config.baseUrl}/workflow/${workflowId}`,
-          latestExecution: noControls(stale.workflow.latestExecution), latestExecutionState: 'unavailable' };
+        stale.workflow = { ...retainedWorkflow(stale.workflow), url: `${this.config.baseUrl}/workflow/${workflowId}` };
         const executions = mergeDetailCollection(saved, 'executions', null, 'id');
         const versions = mergeDetailCollection(saved, 'versions', null, 'versionId');
         stale.executions = executions.data;
@@ -538,32 +566,24 @@ class Provider {
     return raw;
   }
 
-  async n8nSchedules(raw, value) {
+  async liveDefinition(raw, value) {
+    if (!value.active || value.archived || value.activeVersionId === value.versionId) return raw;
+    if (!value.activeVersionId) return null;
+    return raw.activeVersion?.versionId === value.activeVersionId && Array.isArray(raw.activeVersion.nodes)
+      ? raw.activeVersion : this.rawVersion(value.id, value.activeVersionId).catch(() => null);
+  }
+
+  async n8nSchedules(raw, value, live) {
     const versionId = value.active ? value.activeVersionId : value.versionId;
     const active = value.archived ? false : value.active;
-    let definition = raw;
-    if (active && versionId && versionId !== value.versionId) {
-      definition = raw.activeVersion?.versionId === versionId && Array.isArray(raw.activeVersion.nodes) ? raw.activeVersion
-        : await this.rawVersion(value.id, versionId).catch(() => null);
-    } else if (active && value.versionId && !versionId) {
-      // Modern workflow data with no live version ID does not prove the
-      // current saved graph is the one supplying live triggers.
-      definition = null;
-    }
+    if (value.publication === 'partial') return schedules(null, { active, versionId, timezoneFallback: null });
+    let definition = live === undefined ? await this.liveDefinition(raw, value) : live;
     if (definition && definition !== raw && hasVerifiedScheduleVersion(this.config.scheduleVersion)) {
       // These verified n8n releases apply workflow timezone changes to the active graph without publishing draft nodes.
       definition = { ...definition, settings: raw.settings };
       return schedules(definition, { active, versionId, timezoneFallback: this.config.timezone });
     }
     return schedules(definition, { active, versionId, timezoneFallback: definition === raw ? this.config.timezone : null });
-  }
-
-  workflowDetail(workflowId) {
-    if (!this.workflowReads.has(workflowId)) {
-      this.workflowReads.set(workflowId, this.projectRecord(`workflow:${workflowId}`, saved => this.detail(workflowId, saved), workflowId)
-        .finally(() => this.workflowReads.delete(workflowId)));
-    }
-    return this.workflowReads.get(workflowId);
   }
 
   async detail(workflowId, saved) {
@@ -577,11 +597,8 @@ class Provider {
     if (definition.error && (!saved?.workflow || !cachedReadErrors.has(definition.error.code) || (!executionSample && !versionSample))) {
       throw definition.error;
     }
-    if (executionSample && this.supersedeActiveRuns({ runs: executionSample.data, observedAt: executionSample.observedAt })) {
-      this.persistRunObservations();
-    }
     const { raw } = definition;
-    const value = raw ? this.withWorkflowControls(workflow(raw, this.config), raw, inputless(raw).length > 0)
+    const value = raw ? workflow(raw, this.config)
       : { ...noControls(saved.workflow), url: `${this.config.baseUrl}/workflow/${workflowId}` };
     const executions = mergeDetailCollection(saved, 'executions', executionSample, 'id');
     const versions = mergeDetailCollection(saved, 'versions', versionSample, 'versionId');
@@ -589,12 +606,17 @@ class Provider {
     value.latestExecutionState = value.latestExecution?.observationState === 'observed' ? 'observed'
       : executions.coverage === 'complete' ? 'absent' : executions.coverage;
     const snapshot = graph(raw);
-    const projected = raw ? await this.n8nSchedules(raw, value) : { ...saved.schedules };
+    const live = raw ? await this.liveDefinition(raw, value) : null;
+    if (snapshot) this.withWorkflowControls(value, raw, live);
+    const retained = !snapshot && saved?.graph && (!raw || (value.versionId &&
+      value.versionId === (saved.graphVersionId ?? saved.workflow?.versionId))) ? saved : null;
+    const projected = raw ? await this.n8nSchedules(raw, value, live) : { ...saved.schedules };
     projected.upcoming = raw ? this.projectSchedule(projected, value) : { state: 'unavailable', reason: 'offline', entries: [] };
-    return { workflow: value, graph: snapshot ?? saved?.graph ?? null, schedules: projected,
+    return { workflow: value, graph: snapshot ?? retained?.graph ?? null, schedules: projected,
+      graphVersionId: snapshot ? value.versionId : retained?.graphVersionId ?? retained?.workflow?.versionId ?? null,
       executions: executions.data, versions: versions.data,
       observedAt: [definition.observedAt, executionSample?.observedAt, versionSample?.observedAt].filter(Boolean).sort().at(-1),
-      observations: { graph: detailObservation(saved, 'graph', snapshot ? definition.observedAt : null),
+      observations: { graph: detailObservation(retained, 'graph', snapshot ? definition.observedAt : null),
         executions: executions.observation, versions: versions.observation },
       coverage: { executions: executions.coverage, versions: versions.coverage } };
   }
@@ -617,8 +639,6 @@ class Provider {
     });
     const run = this.checkedRun(raw, workflowId, executionId);
     const observedAt = observed();
-    if (this.supersedeActiveRuns({ runs: [run], observedAt })) this.persistRunObservations();
-    this.rememberRunMetadata(run);
     const snapshot = executionGraph(raw);
     const evidence = result(raw);
     if (evidenceReason && evidence.evidenceState === 'unavailable') evidence.evidenceReason = evidenceReason;
@@ -684,6 +704,8 @@ class Provider {
       const raw = await this.rawWorkflow(workflowId);
       const value = workflow(raw, this.config);
       if (value.archived || value.active === null) throw fault('N8N_STATE', 'This workflow does not currently support that control.');
+      if (!executionId && value.publication === 'in_progress') throw fault('N8N_STATE', 'Wait for n8n to finish publishing this workflow.');
+      if (!executionId && !graph(raw)) throw fault('N8N_STATE', 'The current graph is unavailable. Refresh it before confirming this action.');
       if (executionId) {
         const current = this.checkedRun(await api(this.config, `${runPath(executionId)}?includeData=false`), workflowId, executionId);
         if (!current.controls.includes(action)) throw fault('N8N_STATE', 'This execution does not currently support that control.');
@@ -720,6 +742,8 @@ class Provider {
       await this.refresh();
       return accepted;
     } finally {
+      this.detailReads.delete(`workflow:${workflowId}`);
+      if (executionId) this.detailReads.delete(`execution:${workflowId}:${executionId}`);
       this.actions.delete(workflowId);
     }
   }
@@ -736,7 +760,8 @@ class Provider {
       executionId = await send();
     } catch {
       const receipt = this.commandBook.finish(command, 'needs_reconciliation');
-      this.emit({ key: `command:${command.commandId}:uncertain`, type: 'control', status: 'uncertain', workflowId: command.workflowId });
+      this.emit({ key: `command:${command.commandId}:uncertain`, type: 'control', status: 'uncertain',
+        workflowId: command.workflowId, requestId: command.commandId });
       return receipt;
     }
     const receipt = this.commandBook.finish(command, 'accepted', executionId);
@@ -748,39 +773,75 @@ class Provider {
   async executeWorkflow(raw, value, command) {
     const executionMode = command.mode;
     if (executionMode === 'production' && !value.active) throw fault('N8N_STATE', 'Publish this workflow before requesting a production run.');
-    return withMCP(this.config, async rpc => {
-      const tools = await mcpTools(rpc);
-      if (!supportsRunSchema(tools.get('execute_workflow')) || !tools.has('get_workflow_details')) {
-        throw fault('N8N_MCP', 'The installed n8n instance has no supported native run tool.');
-      }
-      const details = await mcpTool(rpc, 'get_workflow_details', { workflowId: value.id });
-      if (details?.workflow?.id !== value.id || details.workflow.canExecute !== true) {
-        throw fault('N8N_MCP_ACCESS', 'Native MCP execution is not available for this workflow.');
-      }
-      let definition = raw;
-      if (executionMode === 'production' && value.activeVersionId !== value.versionId) {
-        definition = value.activeVersionId && await this.rawVersion(value.id, value.activeVersionId);
-      }
-      const eligible = inputless(definition).filter(node => executionMode === 'manual' || node.type !== manualTrigger);
-      const chosen = command.trigger === null && eligible.length === 1 ? eligible[0]
-        : eligible.find(node => node.name === command.trigger);
-      if (!chosen) throw fault('N8N_RUN_TRIGGER', 'Select a supported inputless n8n trigger.');
-      if (details.workflow.versionId !== value.versionId || (executionMode === 'production' &&
-          details.workflow.activeVersionId !== value.activeVersionId)) this.checkRevision(command, null);
-      return this.dispatch(command, async () => {
-        const started = await mcpTool(rpc, 'execute_workflow', { workflowId: value.id, executionMode, triggerNodeName: chosen.name });
-        const executionId = id(started?.executionId);
-        if (started?.status !== 'started' || !executionId) throw fault('N8N_RUN_DECLINED', 'n8n did not report a started execution.');
-        return executionId;
-      });
+    const live = executionMode === 'production' ? await this.liveDefinition(raw, value) : null;
+    return withRunTool(this.config, raw, value, live, executionMode, command.trigger, (chosen, count, send) =>
+      this.dispatch(count === 1 ? singleTrigger(command, chosen) : command, send));
+  }
+}
+
+async function withRunTool(config, raw, value, live, executionMode, trigger, dispatch) {
+  return withMCP(config, async rpc => {
+    const tools = await mcpTools(rpc);
+    if (!supportsRunSchema(tools.get('execute_workflow')) || !tools.has('get_workflow_details')) {
+      throw fault('N8N_MCP', 'The installed n8n instance has no supported native run tool.');
+    }
+    const details = await mcpTool(rpc, 'get_workflow_details', { workflowId: value.id });
+    if (details?.workflow?.id !== value.id || details.workflow.canExecute !== true) {
+      throw fault('N8N_MCP_ACCESS', 'Native MCP execution is not available for this workflow.');
+    }
+    const eligible = runTriggers(raw, value, live)[executionMode];
+    const chosen = trigger === null && eligible.length === 1 ? eligible[0]
+      : eligible.find(name => name === trigger);
+    if (!chosen) throw fault('N8N_RUN_TRIGGER', 'Select a supported inputless n8n trigger.');
+    if (details.workflow.versionId !== value.versionId || (executionMode === 'production' &&
+        workflow(details.workflow, config).activeVersionId !== value.activeVersionId)) {
+      throw fault('N8N_VERSION', 'The selected workflow version changed before execution.');
+    }
+    return dispatch(chosen, eligible.length, async () => {
+      const started = await mcpTool(rpc, 'execute_workflow', { workflowId: value.id, executionMode, triggerNodeName: chosen });
+      const executionId = id(started?.executionId);
+      if (started?.status !== 'started' || !executionId) throw fault('N8N_RUN_DECLINED', 'n8n did not report a started execution.');
+      return executionId;
     });
+  });
+}
+
+// The controls use the same engine, trigger checks and per-workflow exclusion as the operator.
+export function withProductionRun(config, raw, trigger, dispatch) {
+  const value = workflow(raw, config);
+  if (!value.active || !value.versionId || value.activeVersionId !== value.versionId) {
+    throw fault('N8N_VERSION', 'Select the published version before starting a run.');
+  }
+  return withRunTool(config, raw, value, null, 'production', trigger, dispatch);
+}
+
+export async function withWorkflowControl(directory, workflowId, operate, executionId) {
+  const provider = service(directory);
+  if (provider.actions.has(workflowId)) throw fault('N8N_BUSY', 'Another control is in progress.');
+  provider.actions.add(workflowId);
+  try { return await operate(); }
+  finally {
+    provider.detailReads.delete(`workflow:${workflowId}`);
+    if (executionId) provider.detailReads.delete(`execution:${workflowId}:${executionId}`);
+    provider.actions.delete(workflowId);
+    void provider.refresh();
   }
 }
 
 function inputless(row) {
   return Array.isArray(row?.nodes) ? row.nodes.filter(node =>
-    node.disabled !== true && (node.type === manualTrigger || node.type === scheduleTrigger) &&
-    typeof node.name === 'string' && node.name.length <= 250) : [];
+    node?.disabled !== true && (node?.type === manualTrigger || node?.type === scheduleTrigger) &&
+    typeof node.name === 'string' && node.name.length > 0 && node.name.length <= 250) : [];
+}
+
+export function runTriggers(raw, value, live) {
+  const published = value.activeVersionId === value.versionId ? raw :
+    (live ?? (raw?.activeVersion?.versionId === value.activeVersionId ? raw.activeVersion : null));
+  return {
+    manual: inputless(raw).map(node => node.name),
+    production: value.active && value.activeVersionId
+      ? inputless(published).filter(node => node.type === scheduleTrigger).map(node => node.name) : [],
+  };
 }
 
 const workflowFingerprint = row => hash([row.name, row.tags, row.state, row.versionId, row.activeVersionId, row.updatedAt]);
@@ -808,6 +869,7 @@ export function startObserver({ directory, emit }) {
     if (provider.closed) return;
     clearInterval(timer);
     provider.closed = true;
+    provider.detailReads.clear();
     await provider.refreshing;
     provider.commandBook?.close();
     provider.cache?.close();
@@ -829,11 +891,14 @@ export async function n8nRoute({ method, path, body, directory, query, emit, rol
   else if (method === 'POST' && parts.length === 1 && section === 'refresh') value = await provider.refresh();
   else if (section === 'workflows' && id(workflowId)) {
     if (method === 'GET' && parts.length === 2) {
-      value = await provider.workflowDetail(workflowId);
+      value = await provider.projectRecord(`workflow:${workflowId}`, saved => provider.detail(workflowId, saved), workflowId);
+      if (provider.commandBook) value = { ...value, unresolved: provider.commandBook.unresolved(provider.config.instanceId, workflowId) };
     }
     if (method === 'GET' && parts.length === 4 && id(childId)) {
       if (child === 'versions') value = await provider.projectRecord(`version:${workflowId}:${childId}`, () => provider.versionDetail(workflowId, childId), workflowId);
       if (child === 'executions') value = await provider.projectRecord(`execution:${workflowId}:${childId}`, () => provider.runDetail(workflowId, childId), workflowId);
+      if (value?.execution) value = { ...value, instanceId: provider.config.instanceId };
+      if (value?.execution && provider.commandBook) value = { ...value, unresolved: provider.commandBook.unresolved(provider.config.instanceId, workflowId, childId) };
     }
     if (method === 'POST' && parts.length === 4 && child === 'actions' && ['publish', 'unpublish', 'run'].includes(childId)) {
       value = await provider.action(workflowId, null, childId, body);
@@ -841,6 +906,13 @@ export async function n8nRoute({ method, path, body, directory, query, emit, rol
     if (method === 'POST' && parts.length === 6 && child === 'executions' && id(childId) &&
         executionActions === 'actions' && ['stop', 'retry'].includes(executionAction)) {
       value = await provider.action(workflowId, childId, executionAction, body);
+    }
+    if (method === 'POST' && ((parts.length === 4 && child === 'actions' && childId === 'review') ||
+        (parts.length === 6 && child === 'executions' && id(childId) && executionActions === 'actions' && executionAction === 'review'))) {
+      if (role !== 'ui' || !provider.commandBook) throw fault('N8N_COMMAND', 'No operator receipt available.', 409);
+      value = provider.commandBook.review(provider.config.instanceId, workflowId, child === 'executions' ? childId : null, body);
+      provider.emit({ key: `command:${value.commandId}:reviewed`, type: 'control', status: 'resolved',
+        workflowId, requestId: value.commandId });
     }
   }
   return redact(value, provider.config ?? {});

@@ -44,7 +44,7 @@ export default function AgentConnection({ baseUrl, managedRemote = false, gatewa
     {endpoint && <>
       <label className="hub-connect-field">Client
         <select aria-label="Client" value={client} onChange={event => { setClient(event.target.value); setNotice(''); }}>
-          <option value="generic">GrokBot or another HTTP MCP client</option>
+          <option value="generic">HTTP MCP client</option>
           <option value="codex">Codex</option>
         </select>
       </label>

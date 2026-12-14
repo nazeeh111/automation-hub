@@ -36,6 +36,9 @@ export async function enrolledProviders(directory) {
           !bindings || typeof bindings !== 'object' || Array.isArray(bindings) ||
           Object.entries(bindings).some(([workflow, binding]) => !workflows.includes(workflow) ||
             !binding || typeof binding.instance !== 'string' || !/^[a-f0-9]{64}$/.test(binding.instance) ||
+            (binding.control !== undefined && (
+              typeof binding.control?.id !== 'string' || !/^[a-f0-9-]{36}$/.test(binding.control.id) ||
+              typeof binding.control?.definition !== 'string' || !/^[a-f0-9]{64}$/.test(binding.control.definition))) ||
             typeof binding.versionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(binding.versionId))) {
         throw new Error('Invalid author provider enrollment.');
       }
@@ -69,12 +72,13 @@ export function workflowGrants(providers, workflowId, instance, versionId) {
     providers: entries.map(provider => {
       const granted = provider.workflows.has(workflowId);
       const binding = Object.hasOwn(provider.bindings, workflowId) ? provider.bindings[workflowId] : null;
-      return { id: provider.id, granted, current: granted && binding?.instance === instance && binding.versionId === versionId };
+      const current = granted && binding?.instance === instance && binding.versionId === versionId;
+      return { id: provider.id, granted, current, ...(current && binding.control && { controls: true }) };
     }),
   };
 }
 
-export async function updateWorkflowGrant(directory, { workflowId, providerId, granted, expectedRevision, attest }) {
+export async function updateWorkflowGrant(directory, { workflowId, providerId, granted, expectedRevision, controls = false, attest }) {
   const lockPath = join(directory, 'author-providers.lock');
   const draft = join(directory, `author-providers-${randomUUID()}.tmp`);
   let lock;
@@ -86,7 +90,7 @@ export async function updateWorkflowGrant(directory, { workflowId, providerId, g
   }
   try {
     const providers = await enrolledProviders(directory);
-    const { instance, versionId } = await attest();
+    const { instance, versionId, definition } = await attest();
     const current = workflowGrants(providers, workflowId, instance, versionId);
     if (current.revision !== expectedRevision) {
       fail(409, 'provider_grants_stale', 'Provider access changed. Refresh and review the current workflow.');
@@ -97,8 +101,16 @@ export async function updateWorkflowGrant(directory, { workflowId, providerId, g
       if (provider.workflows.size >= 100 && !provider.workflows.has(workflowId)) {
         fail(409, 'provider_grants_full', 'This provider has reached its workflow grant limit.');
       }
+      const binding = { instance, versionId };
+      if (controls) {
+        const prior = current.providers.find(item => item.id === providerId);
+        if (!prior?.current || prior.controls || !definition) {
+          fail(409, 'provider_controls_not_ready', 'Grant the current published version before allowing live controls.');
+        }
+        binding.control = { id: randomUUID(), definition };
+      }
       provider.workflows.add(workflowId);
-      Object.defineProperty(provider.bindings, workflowId, { value: { instance, versionId }, enumerable: true,
+      Object.defineProperty(provider.bindings, workflowId, { value: binding, enumerable: true,
         configurable: true, writable: true });
     } else {
       provider.workflows.delete(workflowId);

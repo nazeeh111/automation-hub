@@ -2,12 +2,14 @@ import { spawnSync } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import {
   closeSync, constants, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync,
-  readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
+  readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { backupHub } from '../maintenance/hub.mjs';
+import { replaceService, requireIdle, serviceReady } from './replacement.mjs';
 
 const mac = dirname(fileURLToPath(import.meta.url));
 const project = dirname(mac);
@@ -35,9 +37,15 @@ function loaded() {
   return spawnSync('/bin/launchctl', ['print', target], { stdio: 'ignore' }).status === 0;
 }
 
-async function bootout() {
+async function bootout(accepted, optional = false) {
+  if (optional && !loaded()) return;
   run('/bin/launchctl', ['bootout', target]);
-  const deadline = Date.now() + 5000;
+  accepted?.();
+  await finishStop(optional ? 30000 : 5000);
+}
+
+async function finishStop(timeout = 30000) {
+  const deadline = Date.now() + timeout;
   while (loaded() && Date.now() < deadline) await setTimeout(150);
   if (loaded()) throw new Error(`LaunchAgent is still unloading: ${target}`);
 }
@@ -118,7 +126,8 @@ function trustedExecutable(path) {
 
 function serviceTools() {
   const search = ['/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin',
-    '/Applications/Docker.app/Contents/Resources/bin', dirname(process.execPath)];
+    '/Applications/Docker.app/Contents/Resources/bin', '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin',
+    '/Applications/Codex.app/Contents/Resources', dirname(process.execPath)];
   const path = [...new Set(search)].filter(directory => {
     if (!existsSync(directory)) return false;
     const entry = statSync(directory);
@@ -200,20 +209,21 @@ function stageBundle(bundle, settings) {
   <key>HubNodeDirectory</key><string>${xml(dirname(process.execPath))}</string>
   <key>HubDataDirectory</key><string>${xml(settings.dataDirectory)}</string>
   <key>HubN8NEditorPort</key><integer>${settings.editorPort}</integer>`);
-  const iconset = join(dirname(bundle), 'AutomationHubNext.iconset');
-  mkdirSync(iconset);
-  run('/usr/bin/swift', [join(mac, 'Icon.swift'), iconset]);
-  run('/usr/bin/iconutil', ['-c', 'icns', iconset, '-o', join(resources, 'AutomationHubNext.icns')]);
+  cpSync(join(mac, 'AutomationHubNext.icns'), join(resources, 'AutomationHubNext.icns'));
   run('/usr/bin/swiftc', [
     '-O', '-target', `${process.arch === 'arm64' ? 'arm64' : 'x86_64'}-apple-macos13.0`,
     '-o', join(executables, 'AutomationHubNext'),
     join(mac, 'Endpoint.swift'), join(mac, 'main.swift'),
   ]);
   cpSync(join(project, 'hub'), join(resources, 'hub'), {
-    recursive: true, filter: source => basename(source) !== 'node_modules',
+    recursive: true, filter: source => {
+      const file = lstatSync(source);
+      if (file.isDirectory()) return basename(source) !== 'node_modules' && !basename(source).startsWith('.');
+      return file.isFile() && (/\.(?:mjs|cjs|md)$/.test(source) || source === join(project, 'hub', 'sample', 'evidence.json'));
+    },
   });
   cpSync(join(project, 'dist'), join(resources, 'dist'), { recursive: true });
-  cpSync(join(mac, 'service-environment.mjs'), join(resources, 'service-environment.mjs'));
+  cpSync(join(mac, 'service-environment.mjs'), join(resources, 'mac', 'service-environment.mjs'));
   for (const file of ['package.json', 'package-lock.json', 'LICENSE']) {
     cpSync(join(project, file), join(resources, file));
   }
@@ -245,7 +255,7 @@ function stageAgent(path, settings) {
   <key>ProgramArguments</key><array>
     <string>${xml(process.execPath)}</string>
     <string>--import</string>
-    <string>${xml(pathToFileURL(join(resources, 'service-environment.mjs')).href)}</string>
+    <string>${xml(pathToFileURL(join(resources, 'mac', 'service-environment.mjs')).href)}</string>
     <string>${xml(join(resources, 'hub', 'service.mjs'))}</string>
   </array>
   <key>WorkingDirectory</key><string>${xml(resources)}</string>
@@ -280,23 +290,37 @@ function stageIn(parent) {
   return mkdtempSync(join(parent, '.automation-hub-next-'));
 }
 
+// An optional cleanup warning must never replace the actual build or
+// rollback error. Only private stages created by this process are removed.
+function cleanStage(directory) {
+  try { rmSync(directory, { recursive: true, force: true }); }
+  catch { console.warn(`Could not remove the temporary build directory at ${directory}`); }
+}
+
 function build() {
   const settings = configuration();
   mkdirSync(buildRoot, { recursive: true });
-  const stage = stageIn(buildRoot);
-  try {
-    const bundle = join(stage, `${name}.app`);
-    const destination = join(buildRoot, `${name}.app`);
-    buildWeb();
-    stageBundle(bundle, settings);
-    publish(bundle, destination, requireManaged(destination, 'CFBundleIdentifier', identifier));
-    console.log(destination);
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
+  const destination = join(buildRoot, `${name}.app`);
+  const existed = requireManaged(destination, 'CFBundleIdentifier', identifier);
+  buildWeb();
+  // Reserve a fresh output exclusively. When replacing a prior signed build,
+  // keep it available until its replacement has passed signature verification.
+  if (!existed) {
+    mkdirSync(destination, { mode: 0o700 });
+    try { stageBundle(destination, settings); }
+    catch (error) { cleanStage(destination); throw error; }
+  } else {
+    const stage = stageIn(buildRoot);
+    try {
+      const bundle = join(stage, `${name}.app`);
+      stageBundle(bundle, settings);
+      publish(bundle, destination, true);
+    } finally { cleanStage(stage); }
   }
+  console.log(destination);
 }
 
-async function waitForService({ dataDirectory, port }) {
+async function waitForService({ dataDirectory, port }, { beforeStop = false } = {}) {
   const deadline = Date.now() + 15_000;
   do {
     try {
@@ -311,15 +335,16 @@ async function waitForService({ dataDirectory, port }) {
       const token = readFileSync(tokenFile, 'utf8').trim();
       if (!/^[A-Za-z0-9_-]{32,256}$/.test(token)) throw new Error();
       const challenge = randomBytes(32).toString('hex');
-      const options = () => ({ redirect: 'error', signal: AbortSignal.timeout(1000) });
+      const options = () => ({ redirect: 'error', headers: { connection: 'close' }, signal: AbortSignal.timeout(1000) });
       const identity = await fetch(`${origin}/api/identity?challenge=${challenge}`, options());
       const expected = createHmac('sha256', token).update(`hub-v1:${origin}:${challenge}`).digest('hex');
       if (!identity.ok || (await identity.json()).proof !== expected) throw new Error();
-      const health = await fetch(`${origin}/api/health`, {
-        ...options(), headers: { Authorization: `Bearer ${token}` },
+      const health = await fetch(`${origin}/api/health?view=upgrade`, {
+        ...options(), headers: { connection: 'close', Authorization: `Bearer ${token}` },
       });
-      if (health.ok && (await health.json()).status === 'online') return;
-    } catch {
+      if (health.ok && serviceReady(await health.json(), { beforeStop })) return;
+    } catch (error) {
+      if (error.code === 'HUB_BUSY') throw error;
       // The independent process may still be opening its private state.
     }
     await setTimeout(250);
@@ -331,25 +356,46 @@ function installedValue(path, key) {
   return run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).replace(/\n$/, '');
 }
 
+async function snapshot(directory, options) {
+  const folder = directory + ' Backups';
+  privateDirectory(folder);
+  const destination = join(folder, 'hub-' + new Date().toISOString().replaceAll(':', '-'));
+  await backupHub(directory, destination, options);
+  console.log(`Verified private Hub backup: ${destination}`);
+}
+
+async function backupInstalled() {
+  if (!requireManaged(installedPlist, 'Label', label)) throw new Error('Install Automation Hub first.');
+  const dataDirectory = installedValue(installedPlist, 'EnvironmentVariables.HUB_DATA_DIR');
+  const port = installedValue(installedPlist, 'EnvironmentVariables.HUB_PORT');
+  const running = loaded();
+  if (running) await bootout();
+  try {
+    await snapshot(dataDirectory);
+  } finally {
+    if (running) {
+      await bootstrap();
+      await waitForService({ dataDirectory, port });
+    }
+  }
+}
+
 async function install() {
   const hadBundle = requireManaged(installedBundle, 'CFBundleIdentifier', identifier);
   const hadPlist = requireManaged(installedPlist, 'Label', label);
-  const settings = configuration({
+  const previous = {
     dataDirectory: hadPlist ? installedValue(installedPlist, 'EnvironmentVariables.HUB_DATA_DIR') :
       hadBundle ? installedValue(infoPath(installedBundle), 'HubDataDirectory') : undefined,
     port: hadPlist ? installedValue(installedPlist, 'EnvironmentVariables.HUB_PORT') : undefined,
     editorPort: hadBundle ? installedValue(infoPath(installedBundle), 'HubN8NEditorPort') : undefined,
-  });
+  };
+  const settings = configuration(previous);
   const wasLoaded = loaded();
   if (wasLoaded && !hadPlist) throw new Error(`LaunchAgent label already in use: ${target}`);
   privateDirectory(settings.dataDirectory);
-  prepareLogs(settings.dataDirectory);
   buildWeb();
   const bundleStage = stageIn(applications);
   let agentStage;
-  let stopped = false;
-  let undoBundle;
-  let undoAgent;
   let keepStaging = false;
   try {
     agentStage = stageIn(agents);
@@ -357,30 +403,35 @@ async function install() {
     const agent = join(agentStage, `${label}.plist`);
     stageBundle(bundle, settings);
     stageAgent(agent, settings);
-    if (wasLoaded) {
-      await bootout();
-      stopped = true;
-    }
-    undoBundle = publish(bundle, installedBundle, hadBundle);
-    undoAgent = publish(agent, installedPlist, hadPlist);
-    await bootstrap();
-    await waitForService(settings);
+    await replaceService({
+      running: wasLoaded,
+      async beforeStop() {
+        await waitForService(previous, { beforeStop: true });
+        requireIdle(previous.dataDirectory);
+      },
+      stop: bootout, finishStop,
+      async snapshot() {
+        // Protect retained data and restores without a lease before the swap.
+        if (readdirSync(settings.dataDirectory).length) {
+          await snapshot(settings.dataDirectory, { initializeLease: true });
+        }
+        prepareLogs(settings.dataDirectory);
+      },
+      publishBundle: () => publish(bundle, installedBundle, hadBundle),
+      publishAgent: () => publish(agent, installedPlist, hadPlist),
+      start: bootstrap,
+      verify: () => waitForService(settings),
+      verifyPrevious: () => waitForService(previous),
+      preserve() {
+        keepStaging = true;
+        return [bundleStage, agentStage].join(', ');
+      },
+    });
     console.log(installedBundle);
-  } catch (error) {
-    try {
-      if (undoAgent && loaded()) await bootout();
-      undoAgent?.();
-      undoBundle?.();
-      if (stopped) await bootstrap();
-    } catch (rollbackError) {
-      keepStaging = true;
-      throw new Error(`${error.message}\nRollback failed: ${rollbackError.message}\nStaged files: ${bundleStage}, ${agentStage}`);
-    }
-    throw error;
   } finally {
     if (!keepStaging) {
-      rmSync(bundleStage, { recursive: true, force: true });
-      if (agentStage) rmSync(agentStage, { recursive: true, force: true });
+      cleanStage(bundleStage);
+      if (agentStage) cleanStage(agentStage);
     }
   }
 }
@@ -418,9 +469,10 @@ try {
     throw new Error('Run the app tools as your regular user in macOS.');
   }
   const [command = 'open', ...args] = process.argv.slice(2);
-  if (args.length) throw new Error('Usage: mac/hub {build|install|open|stop}');
+  if (args.length) throw new Error('Usage: mac/hub {build|install|open|stop|backup}');
   switch (command) {
     case 'build': build(); break;
+    case 'backup': await withInstallationLock(backupInstalled); break;
     case 'install': await withInstallationLock(install); break;
     case 'open': await withInstallationLock(openApp); break;
     case 'stop':
@@ -428,7 +480,7 @@ try {
         if (requireManaged(installedPlist, 'Label', label) && loaded()) await bootout();
       });
       break;
-    default: throw new Error('Usage: mac/hub {build|install|open|stop}');
+    default: throw new Error('Usage: mac/hub {build|install|open|stop|backup}');
   }
 } catch (error) {
   console.error(`Automation Hub Next: ${error.message}`);

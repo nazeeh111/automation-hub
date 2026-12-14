@@ -6,11 +6,87 @@ import { Empty, Failure, Loading, Status, Timestamp, useResource } from './Autom
 import { authoringRecipes } from './authoring-recipes.mjs';
 import { automationLink } from './routes.mjs';
 import { recipeFilename, recipeWorkflowJson } from '../recipes/workflows.mjs';
+import { codexProposal, desktopChat, sameAssignment, pendingAssignment, reserveAssignment, releaseReservation, confirmAssignment } from './codex-brief.mjs';
 
 const activeBuild = operation => ['queued', 'running', 'canceling'].includes(operation?.state);
 const newBuild = () => ({ operationId: crypto.randomUUID() });
 
-function RequestForm({ busy, capabilities, runtimeNotice, onSubmit, onCancel, workflowId, sourceInstance, baseVersion, brief }) {
+const desktopRoute = '/api/author/codex-handoff';
+
+function CodexHandoff({ api, target, request, criteria, workflowId, baseVersion, sourceInstance, busy, onSubmit }) {
+  const [open, setOpen] = useState(false);
+  const enrollment = useResource(api, open ? desktopRoute : null);
+  const [pending, setPending] = useState(() => {
+    try { return pendingAssignment(window.localStorage, target); } catch { return null; }
+  });
+  const [fresh] = useState(() => crypto.randomUUID());
+  const [error, setError] = useState('');
+  const id = pending || fresh;
+  const proposal = codexProposal({ target, id, request, criteria, workflowId, baseVersion });
+  const ready = enrollment.data?.enrolled && !enrollment.error && !enrollment.loading;
+  async function share() {
+    setError('');
+    try {
+      setPending(reserveAssignment(window.localStorage, target, id));
+    } catch {
+      setError('Could not protect this save across reloads. Check pending requests in Studio before trying again.');
+      return;
+    }
+    const result = await onSubmit({ ...proposal, expectedEnrollment: enrollment.data.revision,
+      ...(workflowId && { instanceId: sourceInstance }) }, false, true);
+    if (result === 'codex_access_changed') {
+      // A previous lost reply still needs to be reconciled, even if this retry was rejected.
+      if (!pending) {
+        try {
+          if (releaseReservation(window.localStorage, target, id)) setPending(null);
+        } catch { setError('Check the pending request in Studio before retrying.'); }
+      }
+      await enrollment.refresh();
+    }
+  }
+  return <>
+    {pending && !busy && <p className="hub-notice" role="status">A Codex save is unconfirmed.{' '}
+      <a href={automationLink('authoring', { request: pending })}>Check request {pending}</a> before retrying.
+      Save for Codex will reuse this ID.</p>}
+    <details className="hub-disclosure" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>Use your Codex Desktop account</summary>
+      <p>Share the brief with the Codex author on this {target} Hub. Keep credentials and private payloads out of the brief.</p>
+      {enrollment.loading && <p role="status">Checking the Codex author…</p>}
+      {enrollment.error && <Failure error={enrollment.error} retry={enrollment.refresh}/>}
+      {open && !enrollment.error && enrollment.data?.enrolled === false &&
+        <p>{enrollment.data.needsIdentity ? 'Review the older Codex enrollment before sharing a new brief. Existing requests are preserved.' :
+          'Enroll the Codex author on this Hub before sharing a request.'}</p>}
+      {ready && <>
+        {workflowId && (!baseVersion || !sourceInstance) ?
+          <p>Open the workflow and choose Propose a revision to share its current version.</p> :
+          !proposal ? <p>Enter a brief and at least one acceptance criterion to share this request.</p> :
+            <>
+              <p>Save here, then review the prompt in Codex. You choose when to send it.</p>
+              <button className="hub-button" type="button" disabled={busy} onClick={share}>Save for Codex</button>
+              {error && <p role="alert">{error}</p>}
+            </>}
+      </>}
+    </details>
+  </>;
+}
+
+function DesktopRequest({ target, id, refresh, busy }) {
+  const chat = desktopChat(target, id);
+  if (!chat) return null;
+  return <section className="hub-evidence" aria-label="Codex Desktop">
+    <h3>Continue in Codex Desktop</h3>
+    <p>Select this {target} Hub’s workspace in Codex. Review and send the prompt once, then return here to check the draft and tests.</p>
+    <div className="hub-actions">
+      <a className="hub-button hub-button-primary" href={chat.href} target="_blank" rel="noreferrer">Open in Codex Desktop</a>
+      <button type="button" className="hub-button" disabled={busy} onClick={() => refresh()}>Refresh progress</button>
+    </div>
+    <details className="hub-disclosure"><summary>Use an existing chat</summary>
+      <label>Message for Codex<textarea readOnly rows={4} value={chat.prompt} onFocus={e => e.target.select()}/></label>
+    </details>
+  </section>;
+}
+
+function RequestForm({ desktopApi, busy, capabilities, runtimeNotice, onSubmit, onCancel, workflowId, sourceInstance, baseVersion, brief, codexTarget }) {
   const input = useRef(null);
   const [recipeId, setRecipeId] = useState('');
   const [request, setRequest] = useState(brief?.request ?? '');
@@ -92,7 +168,10 @@ function RequestForm({ busy, capabilities, runtimeNotice, onSubmit, onCancel, wo
         readOnly={Boolean(sourceInstance && workflowId)} /></label>
       <small>{sourceInstance && baseVersion ? `Selected version: ${baseVersion}` : 'Use an ID from the Studio publication engine.'}</small>
     </details>
-    {canBuild && <p className="hub-evidence-meta">Build and test sends your request and criteria to Codex. Describe private behavior without pasting secrets or live payloads.</p>}
+    {codexTarget && <CodexHandoff key={codexTarget} api={desktopApi} busy={busy} onSubmit={onSubmit}
+      sourceInstance={sourceInstance} target={codexTarget} request={request} criteria={lines}
+      workflowId={targetId.trim()} baseVersion={baseVersion}/>}
+    {canBuild && <p className="hub-evidence-meta">Build and test uses the Hub host’s Codex login. Keep secrets and live payloads out of your request.</p>}
     {!canBuild && runtimeNotice}
     {localBuild && <p className="hub-evidence-meta">Build and test uses local fixtures. To publish later, set up a publication engine, then bind and retest the draft.</p>}
     <div className="hub-actions">
@@ -244,25 +323,26 @@ function BuildReceipts({ detail }) {
   </section>;
 }
 
-function RequestDetail({ api, id, capabilities, back, onChanged }) {
+function RequestDetail({ api, id, codexTarget, capabilities, back, onChanged }) {
   const route = `/api/author/${encodeURIComponent(id)}`;
-  const { data, loading, error, refresh } = useResource(api, route);
+  const { data, loading, error, refresh } = useResource(api, route, request => activeBuild(request?.operation) || request?.diagnostic ? 1200 : 0);
   const [pending, setPending] = useState('');
   const [failure, setFailure] = useState('');
   const [confirmation, setConfirmation] = useState(null);
   const [repair, setRepair] = useState(false);
   const detail = data;
   const building = activeBuild(detail?.operation);
+  const desktop = detail?.provider === 'codex' && detail.assignedBy === 'operator' && codexTarget;
+  useEffect(() => {
+    if (!desktop) return;
+    try { confirmAssignment(window.localStorage, codexTarget, detail); } catch { /* Keep the studio receipt accessible. */ }
+    const read = () => refresh({ quiet: true });
+    window.addEventListener('focus', read);
+    return () => window.removeEventListener('focus', read);
+  }, [desktop, detail?.id, refresh]);
   const command = useRef(null);
   const heading = useRef(null);
   useEffect(() => { heading.current?.focus(); }, []);
-  useEffect(() => {
-    if (!building) return;
-    const poll = window.setInterval(() => {
-      if (!document.hidden) refresh({ quiet: true });
-    }, 1200);
-    return () => window.clearInterval(poll);
-  }, [building, refresh]);
 
   async function action(operation, body) {
     setFailure('');
@@ -303,7 +383,7 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
     setConfirmation({ operation, revision, ...fields });
   }
 
-  const canEdit = detail && !building && ['requested', 'drafted', 'tested', 'test_failed'].includes(detail.status);
+  const canEdit = detail && !building && !detail.diagnostic && ['requested', 'drafted', 'tested', 'test_failed'].includes(detail.status);
   const retryable = ['failed', 'canceled', 'interrupted'].includes(detail?.operation?.state);
   const evidenceRetest = detail?.evidenceRetest;
   const testedDraft = canEdit && !evidenceRetest && detail.test?.passed === true && detail.test.revision === detail.draft?.revision;
@@ -323,7 +403,7 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
   const strategy = dualRun ? 'dual-run-sibling' : sibling ? 'sibling' : null;
   const cutover = detail?.draft?.cutover;
   const recovery = detail?.status === 'recovery_required' ? detail.recovery : null;
-  const rebuilding = Boolean(loading || error || pending);
+  const rebuilding = Boolean(loading || error || pending || detail?.diagnostic);
   const buildDisabled = rebuilding || !capabilities?.configured;
   const canBuildLocally = localDraft ? capabilities?.studioReady :
     !detail?.draft && !detail?.workflowId && !detail?.parentId && capabilities?.localDraftReady;
@@ -337,7 +417,7 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
       <button type="button" className="hub-button hub-button-plain" onClick={back}>All requests</button>
       <h1 className="hub-detail-title" tabIndex={-1} ref={heading}>{title || 'Automation request'}</h1>
       {detail && <div className="hub-evidence-meta"><Status value={detail.status} /><Timestamp value={detail.updatedAt} />
-        {detail.provider && <span>Submitted by {detail.provider}</span>}
+        {detail.provider && <span>{detail.assignedBy === 'operator' ? 'Shared with' : 'Submitted by'} {detail.provider}</span>}
         <a href={automationLink('authoring',{new:'1',from:id})}>Reuse brief</a></div>}
       {detail && title !== detail.request && <details className="hub-disclosure"><summary>Original request</summary>
         <p className="hub-request-text">{detail.request}</p></details>}
@@ -359,6 +439,11 @@ function RequestDetail({ api, id, capabilities, back, onChanged }) {
           <ol className="hub-criteria">{detail.criteria.map((criterion, index) => <li key={index}>{index < detail.codexCriteriaCount && <small>AI-proposed · </small>}{criterion}</li>)}</ol>
         </>}
       </section>}
+      {detail.diagnostic && <p role="status">{detail.diagnostic === 'test' ? 'Testing the current draft…' : 'Preparing the draft…'}</p>}
+      {desktop && canEdit && !staged && !recovery && !testedDraft && !error &&
+        (detail.assignmentActive ?
+          <DesktopRequest target={codexTarget} id={detail.id} refresh={refresh} busy={rebuilding}/> :
+          <p className="hub-notice">Codex access changed. Review the enrollment and workflow grant before continuing.</p>)}
       <BuildReceipts detail={detail} />
       <DraftEvidence detail={detail} />
       {localDraft && <p className="hub-notice">
@@ -572,7 +657,7 @@ function RequestLibrary({ api, openCreate, select }) {
   </>;
 }
 
-export default function Authoring({ api, openNew = false, requestId, workflowId, sourceInstance, baseVersion, from }) {
+export default function Authoring({ api, openNew = false, requestId, workflowId, sourceInstance, baseVersion, from, codexTarget }) {
   const { data, loading, error, refresh } = useResource(api, openNew || requestId ? '/api/author?view=capabilities' : null);
   const capabilities = data?.capabilities;
   const [busy, setBusy] = useState(false);
@@ -580,25 +665,34 @@ export default function Authoring({ api, openNew = false, requestId, workflowId,
   const command = useRef(null);
   const list = () => { window.location.hash = automationLink('authoring'); };
   const select = id => { window.location.hash = automationLink('authoring', { request: id }); };
-  async function create(body, build) {
+  async function create(body, build, desktop = false) {
     setFailure('');
     if (!body.request) {
       setFailure('Describe what the workflow should do.');
       return;
     }
-    const fingerprint = JSON.stringify([body, build]);
+    const fingerprint = JSON.stringify([body, build, desktop]);
     if (command.current?.fingerprint !== fingerprint) {
-      command.current = { fingerprint, body: { ...body, id: crypto.randomUUID(), ...(build && { build: newBuild() }) } };
+      command.current = { fingerprint, body: desktop ? body : { ...body, id: crypto.randomUUID(), ...(build && { build: newBuild() }) } };
     }
     const input = command.current.body;
     setBusy(true);
     try {
-      const detail = await api('/api/author', { method: 'POST', body: input });
+      const detail = await api(desktop ? desktopRoute : '/api/author', { method: 'POST', body: input });
+      if (desktop && (detail?.id !== input.id || detail.provider !== 'codex' || detail.assignedBy !== 'operator')) {
+        throw Error('The Codex assignment could not be confirmed. Check the request before retrying.');
+      }
       command.current = null;
       select(detail.id);
     } catch (error) {
+      if (desktop && error.status === 409 && error.code === 'codex_access_changed') {
+        command.current = null;
+        setFailure(error.message);
+        return error.code;
+      }
       const accepted = !error.status && await api(`/api/author/${input.id}`).catch(() => null);
-      if (accepted?.id && (!build || accepted.operation?.id === input.build.operationId)) {
+      if (accepted?.id === input.id && (!desktop || sameAssignment(accepted, input)) &&
+          (!build || accepted.operation?.id === input.build.operationId)) {
         command.current = null;
         select(accepted.id);
       } else setFailure(error.message);
@@ -615,10 +709,10 @@ export default function Authoring({ api, openNew = false, requestId, workflowId,
   ) : null;
   const openCreate = () => { setFailure(''); window.location.hash = automationLink('authoring', { new: '1' }); };
   return <section className="hub-auto hub-auto-section" aria-label="Authoring">
-    {requestId ? <RequestDetail key={requestId} id={requestId} api={api} capabilities={capabilities} back={list}
+    {requestId ? <RequestDetail codexTarget={codexTarget} key={requestId} id={requestId} api={api} capabilities={capabilities} back={list}
       onChanged={select} /> : openNew ? <>
-      {from ? <ReusedBrief key={from} api={api} id={from} onSubmit={create} onCancel={list} busy={busy} capabilities={capabilities} runtimeNotice={runtimeNotice}/> :
-        <RequestForm key={`${workflowId ?? ''}:${sourceInstance ?? ''}:${baseVersion ?? ''}`} workflowId={workflowId}
+      {from ? <ReusedBrief desktopApi={api} key={from} api={api} id={from} codexTarget={codexTarget} onSubmit={create} onCancel={list} busy={busy} capabilities={capabilities} runtimeNotice={runtimeNotice}/> :
+        <RequestForm desktopApi={api} codexTarget={codexTarget} key={`${workflowId ?? ''}:${sourceInstance ?? ''}:${baseVersion ?? ''}`} workflowId={workflowId}
         sourceInstance={sourceInstance} baseVersion={baseVersion} onSubmit={create}
         onCancel={list} busy={busy} capabilities={capabilities} runtimeNotice={runtimeNotice} />}
       {failure && <Failure error={failure} />}

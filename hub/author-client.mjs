@@ -7,7 +7,8 @@ import { providerIdPattern, providerRolePrefix } from './author/providers.mjs';
 
 const usage = `Usage: node hub/author-client.mjs <provider> <command> [id]
   catalog | describe <node-type> [definition-part]
-  list | grants | workflow <native-id> | inspect <request-id>
+  list [next-cursor] | grants | workflow <native-id> | inspect <request-id>
+  controls <native-id> [execution-id] | control <native-id>
   create | draft <request-id> | test <request-id> | monitor <request-id> | repair <request-id>
 Mutation commands read one JSON object from stdin.
 HUB_AUTHOR_TOKEN_FILE overrides the default private credential file in
@@ -20,6 +21,8 @@ const commands = {
   list: { path: '?view=library' },
   grants: { path: '?view=grants' },
   workflow: { path: '/workflows/', id: true },
+  controls: { path: '/controls/', id: true },
+  control: { path: '/controls/', id: true, write: true },
   inspect: { path: '/', id: true },
   create: { path: '', write: true },
   draft: { path: '/', id: true, action: 'draft', write: true },
@@ -49,11 +52,15 @@ async function main([id, command, target, ...extra]) {
   const operation = Object.hasOwn(commands, command) && commands[command];
   if (!providerIdPattern.test(id) || !operation) throw new Error(usage);
   const describe = command === 'describe';
-  if (describe) {
+  const paging = command === 'list' && target !== undefined;
+  const lookup = command === 'controls' && extra.length === 1 && /^[A-Za-z0-9_-]{1,128}$/.test(extra[0]);
+  if (paging) {
+    if (extra.length || !/^[A-Za-z0-9_][A-Za-z0-9_-]{0,1023}$/.test(target)) throw new Error(usage);
+  } else if (describe) {
     if (!/^n8n-nodes-base\.[a-zA-Z0-9]+$/.test(target ?? '') || extra.length > 1) throw new Error(usage);
   } else {
     const validTarget = operation.id ? /^[A-Za-z0-9_-]{1,36}$/.test(target ?? '') : target === undefined;
-    if (!validTarget || extra.length) throw new Error(usage);
+    if (!validTarget || (extra.length && !lookup)) throw new Error(usage);
   }
   const tokenPath = resolve(process.env.HUB_AUTHOR_TOKEN_FILE ||
     join(conventionalAuthorDirectory(), id + '.token'));
@@ -73,8 +80,10 @@ async function main([id, command, target, ...extra]) {
       !timingSafeEqual(expected, Buffer.from(identity.proof, 'hex'))) {
     throw new Error('Local service identity did not match the enrolled provider.');
   }
-  const detail = describe ? '&' + new URLSearchParams({ type: target, ...(extra.length ? { part: extra[0] } : {}) }) : target ?? '';
-  const path = '/api/author' + operation.path + detail + (operation.action ? '/' + operation.action : '');
+  const detail = paging ? '&' + new URLSearchParams({ cursor: target }) :
+    describe ? '&' + new URLSearchParams({ type: target, ...(extra.length ? { part: extra[0] } : {}) }) : target ?? '';
+  const path = '/api/author' + operation.path + detail + (operation.action ? '/' + operation.action : '') +
+    (lookup ? '?' + new URLSearchParams({ executionId: extra[0] }) : '');
   const response = await fetch(origin + path, {
     method: operation.write ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(900_000),
     headers: { Authorization: `Bearer ${token}`, ...(body && { 'Content-Type': 'application/json' }) }, body,

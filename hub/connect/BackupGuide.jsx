@@ -5,10 +5,13 @@ export default function BackupGuide({ remote }) {
   return <section className="hub-connect" aria-label="Backup and restore">
     <div className="hub-connect-heading">
       <span className="hub-connect-mark"><Icon name="device" /></span>
-      <div><h2>Backup and restore</h2><p>Manual recovery guide. The Hub does not report whether a snapshot exists or has been verified.</p></div>
+      <div><h2>Backup and restore</h2><p>Back up Hub state and the n8n engine separately. Keep both copies private.</p></div>
     </div>
     <details className="hub-connect-details">
       <summary>Back up and rehearse a Hub restore</summary>
+      {!remote && <><p>The installer verifies a Hub snapshot before upgrading an existing installation. To make one now, finish active Studio and worker steps, quit the window and run this in the Hub checkout.</p>
+        <pre><code>bash mac/hub backup</code></pre>
+        <p>The command prints the verified snapshot path and brings a running Hub service back online. n8n continues to own your schedules.</p></>}
       <p>The Hub snapshot covers durable local state, including settings, retained observations, authoring and worker records, and role tokens. Back up n8n and the code checkout separately.</p>
       <p>{remote ? <>Stop the remote Hub service (for the example unit, <code>automation-hub-remote</code>) and close other clients before capture.</>
         : <>Quit the window, run <code>bash mac/hub stop</code>, and close other clients before capture.</>} From the checkout, use the configured <code>HUB_DATA_DIR</code> as the source and new paths under owner-only storage as destinations.</p>

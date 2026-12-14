@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { controlRoute, approvedDefinition, recoverControlEvents } from './controls.mjs';
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { configuration as observerConfig } from '../n8n/client.mjs';
@@ -19,6 +20,24 @@ const actions = new Set(['build', 'cancel', 'draft', 'test', 'stage', 'verify-bi
 const replayWindow = 11 * 60 * 60 * 1000;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 const locks = new Map();
+const operatorViews = new Map();
+function discardViews(root) {
+  const views = operatorViews.get(root);
+  if (views?.managed) views.read = null;
+  else operatorViews.delete(root);
+}
+// These synchronous-to-the-client operations never enter the build queue.
+// Observe them separately so a second click cannot enqueue a duplicate test.
+const diagnostics = new Map();
+async function runRequest(root, id, action, run) {
+  const key = join(root, id);
+  if (!['draft', 'test'].includes(action)) return serial(key, run);
+  if (diagnostics.has(key)) conflict('A draft or test is already in progress. Refresh its evidence before retrying.');
+  diagnostics.set(key, action);
+  discardViews(root);
+  try { return await serial(key, run); }
+  finally { diagnostics.delete(key); discardViews(root); }
+}
 const now = () => new Date().toISOString();
 const same = (left, right) => canonical(left) === canonical(right);
 const publicationSetupIncomplete = () =>
@@ -55,11 +74,16 @@ function persistence(directory, emit) {
         .map(name => get(name.slice(0, -5))));
       return requests.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
     },
+    async library() {
+      if (!operatorViews.get(directory)?.managed) return (await this.list()).map(libraryRow);
+      return (await readOperatorViews(directory)).library;
+    },
     async save(record) {
       record.updatedAt = now();
       const temporary = join(directory, `${record.id}.${randomUUID()}.tmp`);
       await writeFile(temporary, JSON.stringify(record), { mode: 0o600 });
       await rename(temporary, path(record.id));
+      discardViews(directory);
       const operation = currentOperation(record);
       const operationStatus = { queued: 'queued', running: 'running', canceling: 'running',
         succeeded: 'tested', failed: 'failed', canceled: 'canceled', interrupted: 'uncertain' }[operation?.state];
@@ -69,12 +93,56 @@ function persistence(directory, emit) {
         record.publication?.revision, record.rollback?.revision, record.monitor?.checkedAt, operation?.id,
         operation?.state, operation?.phase].join(':');
       if (status && !record.pending) {
-        try { emit?.({ key, status: record.rollback ? 'restored' : record.publication ? 'published' : status }); } catch {
+        try { emit?.({ key, requestId: record.id, status: record.rollback ? 'restored' : record.publication ? 'published' : status }); } catch {
           // A detached build can finish while the Hub is closing its event feed.
         }
       }
     },
   };
+}
+
+// The running Hub owns the directory lease. Share only the operator projections
+// until a save, diagnostic change or shutdown. Standalone library reads stay fresh.
+async function readOperatorViews(root) {
+  const views = operatorViews.get(root) ?? {};
+  if (!views.read) {
+    const read = persistence(root).list().then(records => {
+      const rows = [];
+      for (const record of records) {
+        const operation = currentOperation(record);
+        let status;
+        const diagnostic = diagnostics.get(join(root, record.id));
+        if (record.pending) status = 'recovery_required';
+        else if (diagnostic) status = diagnostic === 'test' ? 'testing' : 'building';
+        else if (activeOperation(operation)) status = operation.phase === 'test' ? 'testing' : 'building';
+        else if (record.publication || record.rollback) continue;
+        else if (record.status === 'test_failed') status = 'test_failed';
+        else if (['failed', 'interrupted'].includes(operation?.state)) status = operation.state;
+        else if (record.credentialStage && !record.bindingReviews?.length) status = 'credentials';
+        else if (record.status === 'tested') status = 'tested';
+        else continue;
+        rows.push({ id: record.id, title: (record.draft?.workflow?.name || record.request.split('\n', 1)[0]).slice(0, 140),
+          status, updatedAt: record.updatedAt ?? record.createdAt });
+      }
+      rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return {
+        activity: { requests: rows.slice(0, 100), truncated: rows.length > 100 },
+        library: views.managed ? records.map(libraryRow) : null,
+      };
+    });
+    views.read = read;
+    operatorViews.set(root, views);
+    read.catch(() => { if (operatorViews.get(root)?.read === read) discardViews(root); });
+  }
+  const read = views.read;
+  const result = await read;
+  // A save may have committed while the directory was being read.
+  if (operatorViews.get(root) === views && views.read !== read) return readOperatorViews(root);
+  return result;
+}
+
+export async function studioActivity(directory) {
+  return (await readOperatorViews(resolve(directory, 'author'))).activity;
 }
 
 function detail(record, operation = currentOperation(record)) {
@@ -167,6 +235,18 @@ async function detailWithPublicationLink(record, config, nativeFor) {
   return { ...result, publication: { ...result.publication, instanceId } };
 }
 
+function libraryRow(record) {
+  const operation = currentOperation(record);
+  return {
+    id: record.id, request: record.request, title: record.draft?.workflow?.name ?? null,
+    ...(record.provider && { provider: record.provider }),
+    status: record.pending ? 'recovery_required' : record.status, createdAt: record.createdAt,
+    checkedAt: record.monitor?.checkedAt ?? record.test?.testedAt ?? null,
+    publishedWorkflowId: record.publication?.workflowId ?? null,
+    operation: operation ? { id: operation.id, state: operation.state, phase: operation.phase } : null,
+  };
+}
+
 async function library(store, query, currentProvider) {
   const limitText = query.get('limit') ?? '30';
   const limit = Number(limitText);
@@ -185,7 +265,7 @@ async function library(store, query, currentProvider) {
         !uuid.test(cursor[1]) || cursor[2] !== search) throw new Error();
     } catch { fail(400, 'invalid_library_cursor', 'Use the cursor from the same library search.'); }
   }
-  let visible = await store.list();
+  let visible = currentProvider ? await store.list() : await store.library();
   if (currentProvider) {
     const records = new Map(visible.map(record => [record.id, record]));
     const roots = await Promise.all(visible.map(record => providerRequestRoot(record, id => records.get(id))));
@@ -194,22 +274,12 @@ async function library(store, query, currentProvider) {
   }
   const matching = visible.filter(record => {
     if (cursor && (record.createdAt > cursor[0] || (record.createdAt === cursor[0] && record.id >= cursor[1]))) return false;
-    const title = record.draft?.workflow.name ?? '';
+    const title = (currentProvider ? record.draft?.workflow.name : record.title) ?? '';
     return !search || title.toLowerCase().includes(search) || record.request.toLowerCase().includes(search);
   }).slice(0, limit + 1);
   const page = matching.slice(0, limit);
   const last = page.at(-1);
-  const requests = page.map(record => {
-    const operation = currentOperation(record);
-    return {
-      id: record.id, request: record.request, title: record.draft?.workflow.name ?? null,
-      ...(record.provider && { provider: record.provider }),
-      status: record.pending ? 'recovery_required' : record.status, createdAt: record.createdAt,
-      checkedAt: record.monitor?.checkedAt ?? record.test?.testedAt ?? null,
-      publishedWorkflowId: record.publication?.workflowId ?? null,
-      operation: operation ? { id: operation.id, state: operation.state, phase: operation.phase } : null,
-    };
-  });
+  const requests = currentProvider ? page.map(libraryRow) : structuredClone(page);
   const nextCursor = matching.length > limit
     ? Buffer.from(JSON.stringify([last.createdAt, last.id, search])).toString('base64url') : null;
   return { requests, nextCursor };
@@ -556,6 +626,14 @@ async function checkBase(record, native) {
   return current;
 }
 
+const triggerFailure = current => ['failed', 'partial'].includes(current?.publicationStatus?.status);
+
+function checkActivation(current) {
+  if (triggerFailure(current)) {
+    fail(409, 'native_trigger_error', 'n8n could not activate all triggers. Inspect the workflow in n8n before reconciling.');
+  }
+}
+
 async function completePublication(record, native, store, recovering = false) {
   const operation = record.pending;
   const definition = record.draft.workflow;
@@ -594,6 +672,7 @@ async function completePublication(record, native, store, recovering = false) {
     await store.save(record);
   }
   let current = await read();
+  checkActivation(current);
   if (current.versionId !== operation.nativeVersionId) conflict('The n8n draft changed after it was created.');
   const readOnlyRecovery = recovering && operation.phase === 'publish' && current.active &&
     current.activeVersionId === operation.nativeVersionId && (!operation.original || operation.publishAcknowledged === true);
@@ -663,6 +742,7 @@ async function completePublication(record, native, store, recovering = false) {
       await store.save(record);
     }
     current = operation.original ? await readReplacement(record, native, operation) : await read();
+    checkActivation(current);
     if (!current.active || current.activeVersionId !== operation.nativeVersionId || current.versionId !== operation.nativeVersionId) {
       conflict('n8n did not report the reviewed version as published.');
     }
@@ -853,7 +933,7 @@ async function monitor(record, native, store) {
       : inactive(workflow) ? 'inactive' : 'active';
   }
   const binding = record.bindingReviews?.find(review => review.revision === record.publication.bindingRevision);
-  const drifted = !current || nativeRevision(current) !== revision || (originalState !== undefined && originalState !== 'inactive') ||
+  const drifted = !current || triggerFailure(current) || nativeRevision(current) !== revision || (originalState !== undefined && originalState !== 'inactive') ||
     (record.publication.bindingRevision != null && boundNativeRevision(current) !== binding?.definitionRevision);
   const lastFinished = executions.find(run => failedExecution(run) || run.status === 'success');
   const health = drifted ? 'drifted' : !lastFinished ? 'no_executions' :
@@ -953,12 +1033,24 @@ export function createAuthor(injectedStudio, getNative = isolatedN8n) {
     },
   });
   return {
+    studioActivity,
     startAuthor: async ({ directory, emit }) => {
+      await recoverControlEvents(directory, emit);
       const context = await authorContext(directory, emit);
       await runner.open(context.root, context, true);
-      return () => runner.close(context.root);
+      operatorViews.set(context.root, { managed: true });
+      return async () => {
+        try { await runner.close(context.root); } finally { operatorViews.delete(context.root); }
+      };
     },
-    authorRoute: args => route(args, { runner, loadStudio, nativeFor, draftNative, testNative, bindTarget, localDraft }),
+    async authorRoute(args) {
+      const reply = await route(args, { runner, loadStudio, nativeFor, draftNative, testNative, bindTarget, localDraft });
+      if (args.method === 'GET' && reply?.id && args.path === collection + '/' + reply.id) {
+        const diagnostic = diagnostics.get(resolve(args.directory, 'author', reply.id));
+        if (diagnostic) return { ...reply, diagnostic };
+      }
+      return reply;
+    },
   };
 }
 
@@ -998,7 +1090,8 @@ async function providerRequestRoot(record, findRequest) {
 }
 
 function providerRequestGrant(provider, root) {
-  return root?.provider === provider.id && (root.providerEnrollmentId ?? null) === (provider.enrollmentId ?? null) &&
+  return root?.provider === provider.id && (root.assignedBy !== 'operator' || Boolean(root.providerEnrollmentId)) &&
+    (root.providerEnrollmentId ?? null) === (provider.enrollmentId ?? null) &&
     (!root.workflowId || (typeof root.providerSource?.versionId === 'string' &&
     providerGrant(provider, root.workflowId, { identity: root.instance }, root.providerSource.versionId)));
 }
@@ -1007,8 +1100,11 @@ async function providerGrantRoute({ method, body, query, directory }, nativeFor)
   if (!['GET', 'POST'].includes(method)) fail(405, 'method_not_allowed', 'Use GET or POST for provider access.');
   const fields = ['workflowId', 'instanceId', 'versionId'];
   const values = method === 'GET' ? Object.fromEntries(query) : body;
-  requireProviderFields(values, method === 'GET' ? fields : [...fields, 'providerId', 'granted', 'expectedRevision']);
-  const { workflowId, instanceId, versionId, providerId, granted, expectedRevision } = values;
+  requireProviderFields(values, method === 'GET' ? fields : [...fields, 'providerId', 'granted', 'expectedRevision', 'controls']);
+  const { workflowId, instanceId, versionId, providerId, granted, expectedRevision, controls = false } = values;
+  if (typeof controls !== 'boolean' || (controls && granted !== true)) {
+    fail(400, 'invalid_provider_request', 'Live controls require a separate grant on the current version.');
+  }
   if (typeof workflowId !== 'string' || !workflowIdPattern.test(workflowId) ||
       typeof instanceId !== 'string' || !/^n8n-[a-f0-9]{24}$/.test(instanceId) ||
       typeof versionId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(versionId)) {
@@ -1024,7 +1120,8 @@ async function providerGrantRoute({ method, body, query, directory }, nativeFor)
     if (target?.id !== workflowId || providerVersion(target) !== versionId) {
       conflict('The current native version changed. Refresh and review the workflow.');
     }
-    return { instance: native.identity, versionId };
+    const definition = controls ? approvedDefinition(target, native, publicationObserver(config)) : null;
+    return { instance: native.identity, versionId, definition };
   };
   if (method === 'GET') {
     const { instance } = await attest();
@@ -1034,7 +1131,7 @@ async function providerGrantRoute({ method, body, query, directory }, nativeFor)
       typeof granted !== 'boolean' || typeof expectedRevision !== 'string' || !/^[a-f0-9]{64}$/.test(expectedRevision)) {
     fail(400, 'invalid_provider_request', 'Choose an enrolled provider and review current access.');
   }
-  return updateWorkflowGrant(directory, { workflowId, providerId, granted, expectedRevision, attest });
+  return updateWorkflowGrant(directory, { workflowId, providerId, granted, expectedRevision, controls, attest });
 }
 
 const providerVersion = target => {
@@ -1044,9 +1141,34 @@ const providerVersion = target => {
   return target.versionId;
 };
 
-async function providerRoute({ method, path, body, directory, query, emit, provider: currentProvider },
+async function providerRoute({ method, path, body, directory, query, emit, provider: currentProvider, assigned = false },
   { runner, loadStudio, nativeFor, draftNative, testNative }) {
   const provider = await currentProvider();
+  const operation = /^[/]controls[/]([A-Za-z0-9_-]{1,36})$/.exec(path.slice(collection.length));
+  if (operation && ['GET', 'POST'].includes(method)) {
+    const workflowId = operation[1];
+    providerWorkflow(provider, workflowId);
+    if (!provider.bindings[workflowId].control) {
+      fail(403, 'provider_controls_denied', 'Live controls require a separate operator grant for this version.');
+    }
+    const config = authorConfig();
+    const native = await nativeFor({}, config);
+    const access = async () => {
+      const latest = await currentProvider();
+      providerWorkflow(latest, workflowId, native, provider.bindings[workflowId].versionId);
+      if (latest.id !== provider.id || latest.enrollmentId !== provider.enrollmentId ||
+          !same(latest.bindings[workflowId], provider.bindings[workflowId])) {
+        fail(403, 'provider_controls_denied', 'Live control access changed. Inspect current grants.');
+      }
+    };
+    await access();
+    const lookup = query.get('executionId');
+    if ([...query].length && (method !== 'GET' || [...query].length !== 1 || !lookup || !/^[A-Za-z0-9_-]{1,128}$/.test(lookup))) {
+      fail(400, 'provider_control_invalid', 'Inspect a single execution ID.');
+    }
+    return controlRoute({ directory, workflowId, native, observer: publicationObserver(config), lookup,
+      binding: provider.bindings[workflowId], access, emit, body: method === 'POST' ? body : undefined });
+  }
   const checkGrant = async (workflowId, native, versionId) =>
     providerWorkflow(await currentProvider(), workflowId, native, versionId);
   const context = await authorContext(directory, emit);
@@ -1069,8 +1191,15 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
       return result;
     }
     if (view === 'grants') {
+      const config = authorConfig();
+      const observer = publicationObserver(config);
+      const native = observer ? await nativeFor({}, config).catch(() => null) : null;
+      const capabilities = { controlsEnabled: Boolean(observer?.controls), boundEngine: Boolean(native?.identity && native.idempotencyVerified),
+        mcpConfigured: Boolean(observer?.mcpToken), stopConfigured: Boolean(native?.stop) };
       const current = await currentProvider();
-      return { provider: current.id, workflowIds: [...current.workflows].filter(id => providerGrant(current, id)) };
+      const workflowIds = [...current.workflows].filter(id => providerGrant(current, id));
+      const controlIds = workflowIds.filter(id => current.bindings[id].control);
+      return { provider: current.id, workflowIds, controlProtocol: 'hub-controls-v1', controlIds, capabilities };
     }
     if (view === 'library') return library(store, query, currentProvider);
     fail(400, 'invalid_author_view', 'Use the provider library, grants or catalog view.');
@@ -1097,6 +1226,7 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
     const record = requestRecord(body);
     record.provider = provider.id;
     record.providerEnrollmentId = provider.enrollmentId;
+    if (assigned) record.assignedBy = 'operator';
     if (record.workflowId) {
       providerWorkflow(provider, record.workflowId);
       if (typeof body.nativeVersionId !== 'string' || !body.nativeVersionId) {
@@ -1109,6 +1239,7 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
       const current = await store.find(record.id);
       if (current) {
         await verifyAccess(current);
+        if (assigned && current.assignedBy !== 'operator') conflict('Use a fresh request ID for this assignment.');
         if (!same([current.request, current.criteria, current.workflowId, current.providerSource?.versionId],
           [record.request, record.criteria, record.workflowId, body.nativeVersionId])) {
           fail(409, 'request_id_conflict', 'This request ID already belongs to different authoring requirements.');
@@ -1139,8 +1270,10 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
   }
   if (method === 'GET') return reply(await verifyAccess(await store.get(id)));
 
+  // Check provider access before returning any per-request busy state.
+  if (action === 'draft' || action === 'test') await verifyAccess(await store.get(id));
   await runner.open(root, context);
-  return lock(id, async () => {
+  return runRequest(root, id, action, async () => {
     const record = await verifyAccess(await store.get(id));
     if (record.pending || activeOperation(currentOperation(record))) conflict('Resolve the active operation first.');
     if (action === 'monitor' || action === 'repair') {
@@ -1210,6 +1343,47 @@ async function providerRoute({ method, path, body, directory, query, emit, provi
   });
 }
 
+// An operator can share one brief with the already enrolled Codex author.
+// This never issues a credential or changes any provider or workflow grants.
+async function desktopHandoff({ method, body, directory, emit }, services) {
+  const enrollment = async () => {
+    const entry = (await enrolledProviders(directory)).get('provider:codex');
+    if (!entry) return null;
+    const { id, enrollmentId, bindings, workflows, grantsRevision } = entry;
+    if (!enrollmentId) return { needsIdentity: true };
+    const revision = fingerprint(['desktop-author-v1', enrollmentId, grantsRevision, [...workflows], bindings]);
+    return { revision, provider: { id, enrollmentId, bindings, workflows } };
+  };
+  if (method === 'GET') {
+    const current = await enrollment();
+    if (current?.needsIdentity) return { enrolled: false, needsIdentity: true };
+    return current ? { enrolled: true, revision: current.revision } : { enrolled: false };
+  }
+  if (method !== 'POST') fail(405, 'method_not_allowed', 'Use GET or POST for Desktop requests.');
+  requireProviderFields(body, ['expectedEnrollment', 'instanceId', 'id', 'request', 'criteria', 'workflowId', 'nativeVersionId']);
+  const { expectedEnrollment, instanceId, ...proposal } = body;
+  const provider = async (preflight = false) => {
+    const current = await enrollment();
+    if (!current?.revision || current.revision !== expectedEnrollment) {
+      // Only this initial rejection proves the write was never attempted.
+      if (preflight === true) fail(409, 'codex_access_changed',
+        'Codex access changed. Review the updated connection before saving again.');
+      conflict('The Codex enrollment or its grants changed. Check the author connection again.');
+    }
+    return current.provider;
+  };
+  await provider(true);
+  if (proposal.workflowId ? !instanceId || publicationObserver(authorConfig())?.instanceId !== instanceId :
+      instanceId !== undefined) {
+    conflict('Open the current workflow on the verified Studio engine to share a revision.');
+  }
+  // Reuse the provider create path so source version, request replay and
+  // enrollment checks are identical to those of the scoped author client.
+  const saved = await providerRoute({ method, path: collection, body: proposal, directory, emit,
+    provider, assigned: true }, services);
+  return { id: saved.id, provider: 'codex', assignedBy: 'operator' };
+}
+
 async function route({ method, path, body, directory, query = new URLSearchParams(), emit, role, provider },
   { runner, loadStudio, nativeFor, draftNative, testNative, bindTarget, localDraft }) {
   if (path !== collection && !path.startsWith(`${collection}/`)) return undefined;
@@ -1218,6 +1392,10 @@ async function route({ method, path, body, directory, query = new URLSearchParam
       { runner, loadStudio, nativeFor, draftNative, testNative });
   }
   if (role && role !== 'ui') fail(403, 'authoring_forbidden', 'Authoring requires a private Hub session.');
+  if (path === `${collection}/codex-handoff`) {
+    if (role !== 'ui') fail(403, 'authoring_forbidden', 'Only the operator can share briefs with Codex.');
+    return desktopHandoff({ method, body, directory, emit }, { runner, loadStudio, nativeFor, draftNative, testNative });
+  }
   if (path === `${collection}/provider-grants`) {
     if (role !== 'ui') fail(403, 'authoring_forbidden', 'Provider access requires the operator UI role.');
     return providerGrantRoute({ method, body, query, directory }, nativeFor);
@@ -1243,7 +1421,13 @@ async function route({ method, path, body, directory, query = new URLSearchParam
   if (view === 'library') return library(store, query);
   const config = authorConfig();
   if (method === 'GET') {
-    if (id) return detailWithPublicationLink(await store.get(id), config, nativeFor);
+    if (id) {
+      const record = await store.get(id);
+      const result = await detailWithPublicationLink(record, config, nativeFor);
+      if (record.assignedBy !== 'operator' || record.provider !== 'codex') return result;
+      const current = (await enrolledProviders(directory)).get('provider:codex');
+      return { ...result, assignmentActive: Boolean(current && providerRequestGrant(current, record)) };
+    }
     const capabilities = { configured: false, studioReady: false, localDraftReady: false, publicationReady: false,
       cutoverReady: false, credentialBindingReady: false, isolated: true, publicationTarget: config?.target ?? null };
     try {
@@ -1252,7 +1436,12 @@ async function route({ method, path, body, directory, query = new URLSearchParam
       capabilities.publicationReady = true;
       capabilities.cutoverReady = native.cutoverReady === true;
       capabilities.credentialBindingReady = native.credentialBindingReady === true;
-      if (Number.isInteger(native.additionalScopeCount)) capabilities.additionalScopeCount = native.additionalScopeCount;
+      const observer = publicationObserver(config);
+      capabilities.controlAccess = observer?.controls ? (native.stop ? 'enabled' : 'without-stop') : 'disabled';
+      if (Number.isInteger(native.additionalScopeCount)) {
+        // Only an enabled, usable Stop permission is part of the requested setup.
+        capabilities.additionalScopeCount = Math.max(0, native.additionalScopeCount - Number(capabilities.controlAccess === 'enabled'));
+      }
     } catch (error) {
       capabilities.publicationReason = error.status ? error.message : 'Could not verify the publication engine.';
     }
@@ -1272,6 +1461,7 @@ async function route({ method, path, body, directory, query = new URLSearchParam
     const proposed = requestRecord(body, null, true);
     const result = await lock(proposed.id, async () => {
       const current = await store.find(proposed.id);
+      if (current?.provider) conflict('This request belongs to an author client. Open its existing request to continue.');
       if (current && (current.parentId !== null || !same(
         [current.request, current.codexCriteriaCount ? [] : current.criteria, current.workflowId, current.observedWorkflow ?? null],
         [proposed.request, proposed.criteria, proposed.workflowId, proposed.observedWorkflow ?? null],
@@ -1295,7 +1485,7 @@ async function route({ method, path, body, directory, query = new URLSearchParam
     runner.kick();
     return result;
   }
-  return lock(id, async () => {
+  return runRequest(root, id, action, async () => {
     const record = await store.get(id);
     if (action === 'cancel') return detail(record, await cancelBuild(record, body, store));
     if (action === 'draft' && record.provider) conflict('The provider submits revisions for this request.');

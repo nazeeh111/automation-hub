@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Failure, Loading, Status, useResource } from '../ui/AutomationParts.jsx';
-import PublicationKey from './PublicationKey.jsx';
+import ManagedKey from './ManagedKey.jsx';
 import Icon from '../ui/Icon.jsx';
 import { automationLink } from '../ui/routes.mjs';
 
@@ -31,6 +31,12 @@ function AuthoringChecks({ api, remote }) {
           {result.publicationReason || result.reason || 'Check the dedicated loopback engine and separate Author key.'}
         </>}</dd>
       </div>
+      {result.publicationReady && result.controlAccess && <div>
+        <dt>Provider controls</dt>
+        <dd>{result.controlAccess === 'disabled' ? <>Off. To use live controls, enable <code>HUB_N8N_CONTROLS=1</code> on the connected Hub and restart it.</> :
+          <>Each published version needs approval in <strong>Provider access</strong>. {result.controlAccess === 'enabled'
+            ? 'The Studio key supports Stop.' : <>Stop requires <code>execution:stop</code> on the Studio key.</>}</>}</dd>
+      </div>}
       {result.publicationReady && typeof result.cutoverReady === 'boolean' && <div>
         <dt>Replace a published workflow</dt>
         <dd>{result.cutoverReady ? 'Synchronous trigger cutover available' :
@@ -63,6 +69,6 @@ export default function StudioSetup({ api, remote = false }) {
       <p>New requests without an existing workflow target can build and test before the publication connection is set up. To publish a local draft later, select <strong>Bind and retest for publication</strong> in its request detail and review the new revision.</p>
       <a className="hub-button" href={automationLink('authoring')}>Open Studio <Icon name="arrow" /></a>
     </details>
-    <PublicationKey api={api} remote={remote} />
+    <ManagedKey api={api} remote={remote} publication />
   </section>;
 }

@@ -1,0 +1,30 @@
+{
+  "proof": "isolated worker journeys",
+  "image": "docker.n8n.io/n8nio/n8n:2.49.8",
+  "runId": "journey-1",
+  "origin": {
+    "workflowId": "tatGoTkUmjvsekGS",
+    "executionId": "1",
+    "publishedVersionId": "987b5f32-0ccc-4058-9e4a-ff5ba01c9678",
+    "executedVersionId": "987b5f32-0ccc-4058-9e4a-ff5ba01c9678",
+    "observed": "waiting"
+  },
+  "application": {
+    "workflowId": "9btTIQuMpcPwfYJn",
+    "executionId": "2",
+    "publishedVersionId": "5d34402a-ab0a-43a3-afe8-4de0057e5e77",
+    "executedVersionId": "5d34402a-ab0a-43a3-afe8-4de0057e5e77",
+    "receiptId": "aeef2c5a-dd41-4cc4-91e6-3d72179f29b1",
+    "attempt": 2,
+    "reconciled": true
+  },
+  "document": {
+    "workflowId": "mK9Lu86JpMQD3YbL",
+    "executionId": "3",
+    "publishedVersionId": "365b1b52-8b84-4ec7-909f-f97650e016af",
+    "executedVersionId": "365b1b52-8b84-4ec7-909f-f97650e016af",
+    "filename": "intake-summary.txt",
+    "sha256": "4ad6daf3638197a0e5b0ed9d14bcaf3b2715dfea6d33f6aabb4f00a978333fdf",
+    "attempt": 2
+  }
+}

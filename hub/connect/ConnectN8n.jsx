@@ -6,7 +6,7 @@ import { useRestartStatus } from './useRestartStatus.mjs';
 import './connect.css';
 
 const saveErrors = {
-  connect_credentials: 'Paste the read key itself, without spaces or surrounding text.',
+  connect_credentials: 'Paste a separate n8n read key, without spaces or surrounding text.',
   connect_read_key: 'n8n didn’t accept the read key. Check that it came from this editor and hasn’t expired.',
   connect_read_scopes: 'The read key needs exactly the four permissions shown below its field.',
   publication_separate_key: 'The same key is configured for publication. Create a separate read-only key for the library.',
@@ -108,8 +108,8 @@ export default function ConnectN8n({ api, onConnected, onConfigured, remote = fa
       savePending.current = false;
       setSaving(false);
     }
+    form.reset();
     if (receipt) {
-      form.reset();
       setStatus(receipt);
       onConnected?.(receipt);
     }

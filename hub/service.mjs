@@ -110,8 +110,10 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
       deployment:modules.deployment?.deploymentRoute ?? localDeploymentRoute};
     const preconnections = new Set();
     let draining = false;
+    let activeWrites = 0;
     server = createServer(async (req,res)=>{
       preconnections.delete(req.socket);
+      let tracked = false;
       res.setHeader('Cache-Control','no-store');
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('X-Content-Type-Options','nosniff');
@@ -166,10 +168,23 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
         } : undefined;
         if (provider && path!=='/api/author' && !path.startsWith('/api/author/'))
           reject(403,'Author provider endpoint required.');
-        if (method==='GET' && path==='/api/health') return json(200,{status:'online',version:'1',workerRecovery});
+        if (method==='GET' && path==='/api/health') return json(200,{status:'online',version:'1',workerRecovery,
+          ...(url.searchParams.get('view')==='upgrade' && {activeWrites})});
+        // Continue counting even if the client disconnects before its native
+        // operation has finished. No private request information is returned.
+        if (method!=='GET' && method!=='HEAD') { activeWrites++; tracked=true; }
         const source = path.split('/')[2];
         const args = {method,path,role,provider,directory,workerRecovery,query:url.searchParams,body:await readBody(req),
           emit:event=>ledger.emit(source,event)};
+        if (path === '/api/attention' && method === 'GET' && role === 'ui') {
+          const [workers, studio] = await Promise.allSettled([
+            routes.workers?.({ ...args, path:'/api/workers/needs-you', query:new URLSearchParams('limit=100') }),
+            modules.author?.studioActivity?.(directory),
+          ]);
+          return json(200, { items:workers.value?.items ?? [], nextCursor:workers.value?.nextCursor ?? null,
+            workerError:workers.status === 'rejected', studioError:studio.status === 'rejected',
+            requests:studio.value?.requests ?? [], truncated:studio.value?.truncated ?? false });
+        }
         const enrollment = path==='/api/connect/author-providers';
         const result = enrollment
           ? (providerTokenDirectory && modules.author?.authorRoute ? await authorEnrollmentRoute({ ...args,
@@ -195,7 +210,7 @@ export async function startHub({directory=process.env.HUB_DATA_DIR || defaults,
         json(publicError?status:500,{error:publicError?error.message:'The local operation could not finish.',
           ...(publicError && typeof error.code==='string' ? {code:error.code} : {}),
           ...(startRate ? {retryAt:error.retryAt,retryAfterSeconds:error.retryAfterSeconds} : {})});
-      }
+      } finally { if (tracked) activeWrites--; }
     });
     server.on('connection', socket=>{
       if (draining) {
