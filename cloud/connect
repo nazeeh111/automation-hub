@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Install only files tracked in the selected checkout's committed release.
+set -euo pipefail
+usage() { echo 'Use cloud/connect {setup|install|verify|open} SSH_HOST_ALIAS [IANA_TIMEZONE]' >&2; exit 2; }
+action=${1:-}
+host=${2:-}
+[[ $# -ge 2 && $# -le 3 && $host =~ ^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || usage
+ssh_cmd=(ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o ForwardAgent=no)
+case "$action" in
+  setup)
+    "$0" install "$host" "${3:-Etc/UTC}"
+    exec "$0" open "$host"
+    ;;
+  install)
+    zone=${3:-Etc/UTC}
+    [[ $zone =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || usage
+    cd "$(dirname "$0")/.."
+    if [[ ${HUB_SIGNED_CLOUD_BUNDLE:-} == 1 && $PWD == *.app/Contents/Resources ]]; then
+      archive="$PWD/cloud/release.tar"
+      /usr/bin/codesign --verify --strict "$PWD/../.."
+      commit=$(git get-tar-commit-id < "$archive")
+      [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid bundled release archive.' >&2; exit 1; }
+      release_stream() { cat "$archive"; }
+    else
+      root=$(pwd -P)
+      checkout=$(git rev-parse --show-toplevel 2>/dev/null) || checkout=
+      if [[ -z "$checkout" || $(cd "$checkout" && pwd -P) != "$root" ]]; then
+        echo 'Cloud install needs the Automation Hub Git checkout. Clone the release using the command in README.md.' >&2
+        exit 1
+      fi
+      commit=$(git rev-parse --verify HEAD)
+      release_stream() { git archive "$commit"; }
+    fi
+    release_stream | "${ssh_cmd[@]}" "$host" "sudo -n bash -ceu 'umask 077; stage=\$(mktemp -d); trap \"rm -rf -- \\\"\$stage\\\"\" EXIT; tar --no-same-owner -x -C \"\$stage\"; bash \"\$stage/cloud/install-ubuntu\" \"\$stage\" $commit $zone'"
+    ;;
+  verify)
+    [[ $# == 2 ]] || usage
+    "${ssh_cmd[@]}" "$host" 'sudo -n /opt/automation-hub/cloud/verify'
+    ;;
+  open)
+    [[ $# == 2 ]] || usage
+    echo 'Opening the cloud Hub. Keep this terminal open. The n8n editor is at http://127.0.0.1:15678.'
+    # Keep these forwards owned by this session even for a multiplexed host alias.
+    exec node --input-type=module - "${ssh_cmd[@]}" -T -o ControlPath=none -o ExitOnForwardFailure=yes \
+      -L 127.0.0.1:4322:127.0.0.1:4322 -L 127.0.0.1:15678:127.0.0.1:15678 "$host" \
+      'sudo -n -u automation-hub cat /var/lib/automation-hub-remote/ui.token && echo && exec cat >/dev/null' <<'NODE'
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const [command, ...args] = process.argv.slice(2);
+// Keep stdin open while forwarding. Closing SSH also releases the remote cat.
+const ssh = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"] });
+let received = false;
+let browser;
+let directory;
+let stopping = false;
+function stop(status, message) {
+  if (stopping) return;
+  stopping = true;
+  process.exitCode = status;
+  if (message) console.error(message);
+  ssh.kill();
+  browser?.kill();
+}
+for (const [signal, status] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]]) {
+  process.on(signal, () => stop(status));
+}
+ssh.on("error", () => stop(1, "Could not start SSH for the cloud Hub."));
+ssh.on("close", (status) => {
+  if (!stopping) {
+    if (!received && !status) stop(1, "SSH closed before returning a cloud Hub session.");
+    else stop(status ?? 1);
+  }
+});
+process.on("exit", () => {
+  if (directory) rmSync(directory, { recursive: true, force: true });
+});
+createInterface({ input: ssh.stdout }).once("line", (token) => {
+  if (stopping) return;
+  if (!/^[0-9a-f]{64}$/.test(token)) {
+    stop(1, "The cloud Hub returned an invalid session. Verify the remote installation.");
+    return;
+  }
+  received = true;
+  const url = "http://127.0.0.1:4322/#session=" + token;
+  const browserFailed = () => stop(1, "Could not open the cloud Hub in your browser. Check the default browser and try again.");
+  try {
+    if (process.platform === "darwin") {
+      browser = spawn("/usr/bin/osascript", { stdio: ["pipe", "ignore", "ignore"] });
+      browser.stdin.on("error", browserFailed);
+      browser.stdin.end("open location " + JSON.stringify(url));
+    } else {
+      // Desktop launchers pass their arguments to other processes. Give them
+      // a private local redirect file so the session stays out of arguments.
+      directory = mkdtempSync(join(tmpdir(), "automation-hub-open-"));
+      const path = join(directory, "open.html");
+      writeFileSync(path, '<meta http-equiv="refresh" content="0; url=' + url + '">', { mode: 0o600 });
+      browser = spawn("xdg-open", [path], { stdio: "ignore" });
+    }
+    browser.on("error", browserFailed);
+    browser.on("exit", (code) => { if (code !== 0) browserFailed(); });
+  } catch {
+    browserFailed();
+  }
+});
+NODE
+    ;;
+  *) usage ;;
+esac

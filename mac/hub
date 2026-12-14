@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+
+# Finder does not read interactive shell configuration.
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+supported_node() {
+  "$1" -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 24 || (major === 24 && minor >= 14) ? 0 : 1)' 2>/dev/null
+}
+
+node_path="$(command -v node || true)"
+if [[ -z "$node_path" ]] || ! supported_node "$node_path"; then
+  node_path=""
+  for candidate in /opt/homebrew/bin/node /usr/local/bin/node \
+    "${NVM_DIR:-$HOME/.nvm}"/versions/node/v*/bin/node "$HOME"/.volta/bin/node; do
+    if [[ -x "$candidate" ]] && supported_node "$candidate"; then
+      node_path="$candidate"
+    fi
+  done
+fi
+if [[ -z "$node_path" ]]; then
+  echo "Install Node.js 24.14 or newer, then see mac/README.md." >&2
+  exit 1
+fi
+export PATH="$(dirname "$node_path"):$PATH"
+exec "$node_path" "$(dirname "$0")/manage.mjs" "${@:-open}"

@@ -1,0 +1,32 @@
+{
+  "name": "automation-hub",
+  "version": "1.2.2",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.14"
+  },
+  "scripts": {
+    "start": "node hub/service.mjs",
+    "build": "vite build",
+    "test": "node --test --test-concurrency=2 checks/*.test.mjs",
+    "check": "npm test && npm run build",
+    "acceptance": "node checks/acceptance.mjs",
+    "test:e2e": "npm run build && node checks/first-use.mjs && node checks/connect-ui.mjs && node --test checks/ui-repro.mjs checks/graph-browser.mjs checks/authoring-recipes-browser.mjs checks/criterion-evidence-browser.mjs",
+    "browser:install": "playwright install chromium",
+    "app:build": "bash mac/hub build",
+    "app:install": "bash mac/hub install",
+    "app:open": "bash mac/hub open",
+    "service:stop": "bash mac/hub stop"
+  },
+  "dependencies": {
+    "playwright": "1.65.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0",
+    "vite": "8.3.8"
+  },
+  "license": "MIT"
+}

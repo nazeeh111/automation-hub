@@ -1,0 +1,3796 @@
+{
+  "schemaVersion": 1,
+  "observedAt": "2026-12-08T05:06:32.626Z",
+  "defaultWorkflowId": "sample-dispatch",
+  "defaultExecutionId": "1",
+  "source": {
+    "instanceId": "sample:warehouse-operations",
+    "image": "docker.n8n.io/n8nio/n8n:2.49.8",
+    "version": "2.49.8",
+    "imageId": "sha256:3d3bfb245ba83549f1cacd24b7798daae1364008162d32efa40b5adfe5a8646e",
+    "repositoryDigests": [
+      "docker.n8n.io/n8nio/n8n@sha256:9a83f64039070a846723cdf7d95b85db9ad1e6fadb38cad1ca12eceb04e04f33"
+    ],
+    "platform": "linux/arm64",
+    "projectionSha256": "101e20939b11dcd1631490de563d4bbe9a581b95fcbacf7b9a4fa742a3a52d00",
+    "responses": [
+      {
+        "path": "/api/v1/workflows/sample-dispatch?excludePinnedData=true",
+        "observedAt": "2026-12-08T05:06:29.963Z",
+        "sha256": "c7a8fe54c8986d75c44d88d06a9242120f21c5220816f4ca7fdc013d1bdd9fca"
+      },
+      {
+        "path": "/api/v1/executions/1?includeData=true",
+        "observedAt": "2026-12-08T05:06:30.640Z",
+        "sha256": "94599a501f27fa90fbe839f6d042e4e10d9cda3f4e55bf8f8a0087cf1441e076"
+      },
+      {
+        "path": "/api/v1/workflows/sample-dispatch?excludePinnedData=true",
+        "observedAt": "2026-12-08T05:06:30.671Z",
+        "sha256": "b72a39153eada557e3b95d8d82c8352fc0c11f342412f4e1aaf1ed4e4b4dcc34"
+      },
+      {
+        "path": "/api/v1/executions/2?includeData=true",
+        "observedAt": "2026-12-08T05:06:31.266Z",
+        "sha256": "dca6a0917858592912d9e03f85eced89885e76e20a455a3a0a3358e9115e3976"
+      },
+      {
+        "path": "/api/v1/workflows/sample-dispatch?excludePinnedData=true",
+        "observedAt": "2026-12-08T05:06:31.277Z",
+        "sha256": "b72a39153eada557e3b95d8d82c8352fc0c11f342412f4e1aaf1ed4e4b4dcc34"
+      },
+      {
+        "path": "/api/v1/workflows/sample-dispatch/history",
+        "observedAt": "2026-12-08T05:06:31.285Z",
+        "sha256": "5577e938453fbc57e4cad864f1e221840c9aa34ac9ced686c8609245a7dcf1ff"
+      },
+      {
+        "path": "/api/v1/workflows/sample-dispatch/versions/b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+        "observedAt": "2026-12-08T05:06:31.293Z",
+        "sha256": "618495c5c2a55d0204986ffd5bddb8c5b40be4d75be52a4933503a2c2bcfe39b"
+      },
+      {
+        "path": "/api/v1/workflows/sample-dispatch/versions/b9a862a9-c15e-4728-bb75-2c1d5428bbc7",
+        "observedAt": "2026-12-08T05:06:31.304Z",
+        "sha256": "31490e9e761b360166fbef7943e44c103ae0af833d26ea3e4ba36828b7df757b"
+      },
+      {
+        "path": "/api/v1/executions?workflowId=sample-dispatch&includeData=false",
+        "observedAt": "2026-12-08T05:06:31.311Z",
+        "sha256": "5d5880e73e680251720cb92f53cc02f367f9f77554e31409ae8c6ff0536da2f0"
+      },
+      {
+        "path": "/api/v1/workflows/sample-shelf?excludePinnedData=true",
+        "observedAt": "2026-12-08T05:06:31.347Z",
+        "sha256": "0b3143b3e9ff16c8158f0e3a3402949656bd05a2e7f84f6dbd7bebb4a4ced381"
+      },
+      {
+        "path": "/api/v1/executions/3?includeData=true",
+        "observedAt": "2026-12-08T05:06:31.934Z",
+        "sha256": "556e1556b02ae29dcea3f2537634b9dd0e6bd77c7e6200d41c89d946f9811687"
+      },
+      {
+        "path": "/api/v1/workflows/sample-shelf?excludePinnedData=true",
+        "observedAt": "2026-12-08T05:06:31.947Z",
+        "sha256": "0b3143b3e9ff16c8158f0e3a3402949656bd05a2e7f84f6dbd7bebb4a4ced381"
+      },
+      {
+        "path": "/api/v1/workflows/sample-shelf/history",
+        "observedAt": "2026-12-08T05:06:31.955Z",
+        "sha256": "6c5a81fc9ef40552839ae90345ed0471b9567ac625733a2f63d126eeba28360f"
+      },
+      {
+        "path": "/api/v1/workflows/sample-shelf/versions/dd1a4951-6be7-422c-bf28-cbced00be1bb",
+        "observedAt": "2026-12-08T05:06:31.963Z",
+        "sha256": "8ec20eafa246338f64c2274dd031254fed75779a8666c3f8c9514caddadbc93e"
+      },
+      {
+        "path": "/api/v1/executions?workflowId=sample-shelf&includeData=false",
+        "observedAt": "2026-12-08T05:06:31.970Z",
+        "sha256": "60bb22efded7bd1c40546a8e635bb31f929478e5099d3b77f9a4bef43f4855cb"
+      },
+      {
+        "path": "/api/v1/workflows/sample-ledger?excludePinnedData=true",
+        "observedAt": "2026-12-08T05:06:32.000Z",
+        "sha256": "d97e4132d0648e6910dd3f0484270c6890ba0cd08f4f3d424736691058c34866"
+      },
+      {
+        "path": "/api/v1/executions/4?includeData=true",
+        "observedAt": "2026-12-08T05:06:32.589Z",
+        "sha256": "3f92e55f0d232870e7287ee4b3b662d0b14f541dfb648e727eb9d35256a047b0"
+      },
+      {
+        "path": "/api/v1/workflows/sample-ledger?excludePinnedData=true",
+        "observedAt": "2026-12-08T05:06:32.600Z",
+        "sha256": "d97e4132d0648e6910dd3f0484270c6890ba0cd08f4f3d424736691058c34866"
+      },
+      {
+        "path": "/api/v1/workflows/sample-ledger/history",
+        "observedAt": "2026-12-08T05:06:32.608Z",
+        "sha256": "9726a5262be01157677ffdc2e57896732d5dd126bf01a3ebb26ec71e17652767"
+      },
+      {
+        "path": "/api/v1/workflows/sample-ledger/versions/a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+        "observedAt": "2026-12-08T05:06:32.619Z",
+        "sha256": "3b35b01dc3dda2b5f89e7b3a5637121640f0c5f15f205a53cddedce4394aa2af"
+      },
+      {
+        "path": "/api/v1/executions?workflowId=sample-ledger&includeData=false",
+        "observedAt": "2026-12-08T05:06:32.626Z",
+        "sha256": "81b3d22028762fbcd0bc0b36ca746587fb6d4acddc7857db9d10b6fcc5dcc743"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "workflow": {
+        "id": "sample-dispatch",
+        "name": "Reconcile dispatch receipts",
+        "tags": [
+          "dispatch"
+        ],
+        "url": null,
+        "state": "inactive",
+        "active": false,
+        "archived": false,
+        "createdAt": "2026-12-08T05:06:26.502Z",
+        "updatedAt": "2026-12-08T05:06:30.655Z",
+        "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+        "activeVersionId": null,
+        "latestExecution": {
+          "id": "2",
+          "workflowId": "sample-dispatch",
+          "status": "success",
+          "mode": "manual",
+          "createdAt": "2026-12-08T05:06:30.706Z",
+          "startedAt": "2026-12-08T05:06:30.707Z",
+          "stoppedAt": "2026-12-08T05:06:30.732Z",
+          "waitTill": null,
+          "retryOf": null,
+          "retrySuccessId": null,
+          "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+          "controls": [],
+          "revision": "db16c39f09414089e913c963986abb340061e8e8f8749aa264af10a0eae201b6"
+        },
+        "latestExecutionState": "observed",
+        "controls": [],
+        "scheduleOwner": "n8n",
+        "revision": "7b6c0a5e2729010901dce5d87c8d326745dcd5d106e7c00d4ad8e3e04273b1ef"
+      },
+      "graph": {
+        "nodes": [
+          {
+            "id": "start",
+            "name": "Open dispatch batch",
+            "type": "n8n-nodes-base.manualTrigger",
+            "typeVersion": 1,
+            "position": [
+              0,
+              0
+            ],
+            "disabled": false
+          },
+          {
+            "id": "load",
+            "name": "Load dispatch receipts",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              240,
+              0
+            ],
+            "disabled": false
+          },
+          {
+            "id": "dedupe",
+            "name": "Drop duplicate scans",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              480,
+              0
+            ],
+            "disabled": false
+          },
+          {
+            "id": "match",
+            "name": "Receipt matches?",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 2,
+            "position": [
+              720,
+              0
+            ],
+            "disabled": false
+          },
+          {
+            "id": "depot",
+            "name": "Total pieces by depot",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              970,
+              -125
+            ],
+            "disabled": false
+          },
+          {
+            "id": "csv",
+            "name": "Build release CSV",
+            "type": "n8n-nodes-base.convertToFile",
+            "typeVersion": 1,
+            "position": [
+              1210,
+              -125
+            ],
+            "disabled": false
+          },
+          {
+            "id": "release",
+            "name": "Summarize release",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              1450,
+              -125
+            ],
+            "disabled": false
+          },
+          {
+            "id": "exceptions",
+            "name": "Count short receipts",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              970,
+              125
+            ],
+            "disabled": false
+          },
+          {
+            "id": "threshold",
+            "name": "Below hold threshold?",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 2,
+            "position": [
+              1210,
+              125
+            ],
+            "disabled": false
+          },
+          {
+            "id": "recheck",
+            "name": "Prepare recheck queue",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              1450,
+              70
+            ],
+            "disabled": false
+          },
+          {
+            "id": "hold",
+            "name": "Prepare dispatch hold",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              1450,
+              270
+            ],
+            "disabled": false
+          }
+        ],
+        "edges": [
+          {
+            "source": "start",
+            "target": "load",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "load",
+            "target": "dedupe",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "dedupe",
+            "target": "match",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "match",
+            "target": "depot",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "match",
+            "target": "exceptions",
+            "type": "main",
+            "sourceIndex": 1,
+            "targetIndex": 0
+          },
+          {
+            "source": "depot",
+            "target": "csv",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "csv",
+            "target": "release",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "exceptions",
+            "target": "threshold",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "threshold",
+            "target": "recheck",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "threshold",
+            "target": "hold",
+            "type": "main",
+            "sourceIndex": 1,
+            "targetIndex": 0
+          }
+        ]
+      },
+      "schedules": {
+        "owner": "n8n",
+        "state": "none",
+        "timezone": "Etc/UTC",
+        "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+        "triggers": []
+      },
+      "versions": [
+        {
+          "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+          "workflowId": "sample-dispatch",
+          "name": null,
+          "createdAt": "2026-12-08T05:06:30.657Z",
+          "updatedAt": "2026-12-08T05:06:30.657Z",
+          "graph": {
+            "nodes": [
+              {
+                "id": "start",
+                "name": "Open dispatch batch",
+                "type": "n8n-nodes-base.manualTrigger",
+                "typeVersion": 1,
+                "position": [
+                  0,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "load",
+                "name": "Load dispatch receipts",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  240,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "dedupe",
+                "name": "Drop duplicate scans",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  480,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "match",
+                "name": "Receipt matches?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  720,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "depot",
+                "name": "Total pieces by depot",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  970,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "csv",
+                "name": "Build release CSV",
+                "type": "n8n-nodes-base.convertToFile",
+                "typeVersion": 1,
+                "position": [
+                  1210,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "release",
+                "name": "Summarize release",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "exceptions",
+                "name": "Count short receipts",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  970,
+                  125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "threshold",
+                "name": "Below hold threshold?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  1210,
+                  125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "recheck",
+                "name": "Prepare recheck queue",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  70
+                ],
+                "disabled": false
+              },
+              {
+                "id": "hold",
+                "name": "Prepare dispatch hold",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  270
+                ],
+                "disabled": false
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "load",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "load",
+                "target": "dedupe",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "dedupe",
+                "target": "match",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "match",
+                "target": "depot",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "match",
+                "target": "exceptions",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              },
+              {
+                "source": "depot",
+                "target": "csv",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "csv",
+                "target": "release",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "exceptions",
+                "target": "threshold",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "threshold",
+                "target": "recheck",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "threshold",
+                "target": "hold",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              }
+            ]
+          },
+          "schedules": {
+            "owner": "n8n",
+            "state": "none",
+            "timezone": null,
+            "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+            "triggers": []
+          }
+        },
+        {
+          "versionId": "b9a862a9-c15e-4728-bb75-2c1d5428bbc7",
+          "workflowId": "sample-dispatch",
+          "name": null,
+          "createdAt": "2026-12-08T05:06:26.511Z",
+          "updatedAt": "2026-12-08T05:06:26.511Z",
+          "graph": {
+            "nodes": [
+              {
+                "id": "start",
+                "name": "Open dispatch batch",
+                "type": "n8n-nodes-base.manualTrigger",
+                "typeVersion": 1,
+                "position": [
+                  0,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "load",
+                "name": "Load dispatch receipts",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  240,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "dedupe",
+                "name": "Drop duplicate scans",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  480,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "match",
+                "name": "Receipt matches?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  720,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "depot",
+                "name": "Total pieces by depot",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  970,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "csv",
+                "name": "Build release CSV",
+                "type": "n8n-nodes-base.convertToFile",
+                "typeVersion": 1,
+                "position": [
+                  1210,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "release",
+                "name": "Summarize release",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "exceptions",
+                "name": "Count short receipts",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  970,
+                  125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "threshold",
+                "name": "Below hold threshold?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  1210,
+                  125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "recheck",
+                "name": "Prepare recheck queue",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  70
+                ],
+                "disabled": false
+              },
+              {
+                "id": "hold",
+                "name": "Prepare dispatch hold",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  270
+                ],
+                "disabled": false
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "load",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "load",
+                "target": "dedupe",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "dedupe",
+                "target": "match",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "match",
+                "target": "depot",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "match",
+                "target": "exceptions",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              },
+              {
+                "source": "depot",
+                "target": "csv",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "csv",
+                "target": "release",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "exceptions",
+                "target": "threshold",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "threshold",
+                "target": "recheck",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "threshold",
+                "target": "hold",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              }
+            ]
+          },
+          "schedules": {
+            "owner": "n8n",
+            "state": "none",
+            "timezone": null,
+            "versionId": "b9a862a9-c15e-4728-bb75-2c1d5428bbc7",
+            "triggers": []
+          }
+        }
+      ],
+      "executions": [
+        {
+          "execution": {
+            "id": "2",
+            "workflowId": "sample-dispatch",
+            "status": "success",
+            "mode": "manual",
+            "createdAt": "2026-12-08T05:06:30.706Z",
+            "startedAt": "2026-12-08T05:06:30.707Z",
+            "stoppedAt": "2026-12-08T05:06:30.732Z",
+            "waitTill": null,
+            "retryOf": null,
+            "retrySuccessId": null,
+            "versionId": "b2529ca9-fd1c-4579-a1b9-d4292640b65a",
+            "controls": [],
+            "revision": "db16c39f09414089e913c963986abb340061e8e8f8749aa264af10a0eae201b6"
+          },
+          "result": {
+            "state": "available",
+            "evidenceState": "available",
+            "evidenceReason": null,
+            "nodes": [
+              {
+                "nodeId": "start",
+                "name": "Open dispatch batch",
+                "runs": 1,
+                "startTime": 1796706390711,
+                "executionTime": 0,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 0,
+                    "startTime": 1796706390711,
+                    "executionTime": 0,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": []
+              },
+              {
+                "nodeId": "load",
+                "name": "Load dispatch receipts",
+                "runs": 1,
+                "startTime": 1796706390711,
+                "executionTime": 10,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 1,
+                    "startTime": 1796706390711,
+                    "executionTime": 10,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 7
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 7,
+                "failed": false,
+                "preview": [
+                  {
+                    "receipt": 201,
+                    "label": "North depot",
+                    "expected": 14,
+                    "scanned": 11
+                  },
+                  {
+                    "receipt": 202,
+                    "label": "North depot",
+                    "expected": 8,
+                    "scanned": 0
+                  },
+                  {
+                    "receipt": 203,
+                    "label": "East depot",
+                    "expected": 17,
+                    "scanned": 9
+                  }
+                ]
+              },
+              {
+                "nodeId": "dedupe",
+                "name": "Drop duplicate scans",
+                "runs": 1,
+                "startTime": 1796706390721,
+                "executionTime": 4,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 2,
+                    "startTime": 1796706390721,
+                    "executionTime": 4,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 6
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 6,
+                "failed": false,
+                "preview": [
+                  {
+                    "receipt": 201,
+                    "label": "North depot",
+                    "expected": 14,
+                    "scanned": 11
+                  },
+                  {
+                    "receipt": 202,
+                    "label": "North depot",
+                    "expected": 8,
+                    "scanned": 0
+                  },
+                  {
+                    "receipt": 203,
+                    "label": "East depot",
+                    "expected": 17,
+                    "scanned": 9
+                  }
+                ]
+              },
+              {
+                "nodeId": "match",
+                "name": "Receipt matches?",
+                "runs": 1,
+                "startTime": 1796706390725,
+                "executionTime": 2,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 3,
+                    "startTime": 1796706390725,
+                    "executionTime": 2,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 0
+                      },
+                      {
+                        "type": "main",
+                        "index": 1,
+                        "count": 6
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 6,
+                "failed": false,
+                "preview": [
+                  {
+                    "receipt": 201,
+                    "label": "North depot",
+                    "expected": 14,
+                    "scanned": 11
+                  },
+                  {
+                    "receipt": 202,
+                    "label": "North depot",
+                    "expected": 8,
+                    "scanned": 0
+                  },
+                  {
+                    "receipt": 203,
+                    "label": "East depot",
+                    "expected": 17,
+                    "scanned": 9
+                  }
+                ]
+              },
+              {
+                "nodeId": "exceptions",
+                "name": "Count short receipts",
+                "runs": 1,
+                "startTime": 1796706390727,
+                "executionTime": 2,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 4,
+                    "startTime": 1796706390727,
+                    "executionTime": 2,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": [
+                  {
+                    "exceptions": 6,
+                    "missing": 26,
+                    "threshold": 3
+                  }
+                ]
+              },
+              {
+                "nodeId": "threshold",
+                "name": "Below hold threshold?",
+                "runs": 1,
+                "startTime": 1796706390729,
+                "executionTime": 0,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 5,
+                    "startTime": 1796706390729,
+                    "executionTime": 0,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 0
+                      },
+                      {
+                        "type": "main",
+                        "index": 1,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": [
+                  {
+                    "exceptions": 6,
+                    "missing": 26,
+                    "threshold": 3
+                  }
+                ]
+              },
+              {
+                "nodeId": "hold",
+                "name": "Prepare dispatch hold",
+                "runs": 1,
+                "startTime": 1796706390729,
+                "executionTime": 3,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 6,
+                    "startTime": 1796706390729,
+                    "executionTime": 3,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": [
+                  {
+                    "status": "Held",
+                    "exceptions": 6,
+                    "missing": 26,
+                    "summary": "Pause release pending a full recount"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "load",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "load",
+                "target": "dedupe",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "dedupe",
+                "target": "match",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "match",
+                "target": "exceptions",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              },
+              {
+                "source": "exceptions",
+                "target": "threshold",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "threshold",
+                "target": "hold",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              }
+            ],
+            "artifacts": [],
+            "error": null
+          },
+          "graph": {
+            "nodes": [
+              {
+                "id": "start",
+                "name": "Open dispatch batch",
+                "type": "n8n-nodes-base.manualTrigger",
+                "typeVersion": 1,
+                "position": [
+                  0,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "load",
+                "name": "Load dispatch receipts",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  240,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "dedupe",
+                "name": "Drop duplicate scans",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  480,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "match",
+                "name": "Receipt matches?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  720,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "depot",
+                "name": "Total pieces by depot",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  970,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "csv",
+                "name": "Build release CSV",
+                "type": "n8n-nodes-base.convertToFile",
+                "typeVersion": 1,
+                "position": [
+                  1210,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "release",
+                "name": "Summarize release",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "exceptions",
+                "name": "Count short receipts",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  970,
+                  125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "threshold",
+                "name": "Below hold threshold?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  1210,
+                  125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "recheck",
+                "name": "Prepare recheck queue",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  70
+                ],
+                "disabled": false
+              },
+              {
+                "id": "hold",
+                "name": "Prepare dispatch hold",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  270
+                ],
+                "disabled": false
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "load",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "load",
+                "target": "dedupe",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "dedupe",
+                "target": "match",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "match",
+                "target": "depot",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "match",
+                "target": "exceptions",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              },
+              {
+                "source": "depot",
+                "target": "csv",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "csv",
+                "target": "release",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "exceptions",
+                "target": "threshold",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "threshold",
+                "target": "recheck",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "threshold",
+                "target": "hold",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              }
+            ]
+          },
+          "graphSource": "execution",
+          "trace": {
+            "nodes": [
+              {
+                "nodeId": "start",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              },
+              {
+                "nodeId": "load",
+                "runs": 1,
+                "portItems": [
+                  7
+                ]
+              },
+              {
+                "nodeId": "dedupe",
+                "runs": 1,
+                "portItems": [
+                  6
+                ]
+              },
+              {
+                "nodeId": "match",
+                "runs": 1,
+                "portItems": [
+                  0,
+                  6
+                ]
+              },
+              {
+                "nodeId": "depot",
+                "runs": 0,
+                "portItems": []
+              },
+              {
+                "nodeId": "csv",
+                "runs": 0,
+                "portItems": []
+              },
+              {
+                "nodeId": "release",
+                "runs": 0,
+                "portItems": []
+              },
+              {
+                "nodeId": "exceptions",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              },
+              {
+                "nodeId": "threshold",
+                "runs": 1,
+                "portItems": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "nodeId": "recheck",
+                "runs": 0,
+                "portItems": []
+              },
+              {
+                "nodeId": "hold",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "load",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "load",
+                "target": "dedupe",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "dedupe",
+                "target": "match",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "match",
+                "target": "depot",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": false
+              },
+              {
+                "source": "match",
+                "target": "exceptions",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "depot",
+                "target": "csv",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": false
+              },
+              {
+                "source": "csv",
+                "target": "release",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": false
+              },
+              {
+                "source": "exceptions",
+                "target": "threshold",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "threshold",
+                "target": "recheck",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": false
+              },
+              {
+                "source": "threshold",
+                "target": "hold",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0,
+                "traversed": true
+              }
+            ]
+          }
+        },
+        {
+          "execution": {
+            "id": "1",
+            "workflowId": "sample-dispatch",
+            "status": "success",
+            "mode": "manual",
+            "createdAt": "2026-12-08T05:06:30.081Z",
+            "startedAt": "2026-12-08T05:06:30.085Z",
+            "stoppedAt": "2026-12-08T05:06:30.164Z",
+            "waitTill": null,
+            "retryOf": null,
+            "retrySuccessId": null,
+            "versionId": "b9a862a9-c15e-4728-bb75-2c1d5428bbc7",
+            "controls": [],
+            "revision": "1a58205613db5a496a20bea746aa9b09d9924496d331913756b88bdb631784df"
+          },
+          "result": {
+            "state": "available",
+            "evidenceState": "available",
+            "evidenceReason": null,
+            "nodes": [
+              {
+                "nodeId": "start",
+                "name": "Open dispatch batch",
+                "runs": 1,
+                "startTime": 1796706390095,
+                "executionTime": 1,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 0,
+                    "startTime": 1796706390095,
+                    "executionTime": 1,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": []
+              },
+              {
+                "nodeId": "load",
+                "name": "Load dispatch receipts",
+                "runs": 1,
+                "startTime": 1796706390097,
+                "executionTime": 31,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 1,
+                    "startTime": 1796706390097,
+                    "executionTime": 31,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 10
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 10,
+                "failed": false,
+                "preview": [
+                  {
+                    "receipt": 101,
+                    "label": "North depot",
+                    "expected": 12,
+                    "scanned": 12
+                  },
+                  {
+                    "receipt": 102,
+                    "label": "North depot",
+                    "expected": 8,
+                    "scanned": 8
+                  },
+                  {
+                    "receipt": 103,
+                    "label": "East depot",
+                    "expected": 20,
+                    "scanned": 20
+                  }
+                ]
+              },
+              {
+                "nodeId": "dedupe",
+                "name": "Drop duplicate scans",
+                "runs": 1,
+                "startTime": 1796706390128,
+                "executionTime": 3,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 2,
+                    "startTime": 1796706390128,
+                    "executionTime": 3,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 8
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 8,
+                "failed": false,
+                "preview": [
+                  {
+                    "receipt": 101,
+                    "label": "North depot",
+                    "expected": 12,
+                    "scanned": 12
+                  },
+                  {
+                    "receipt": 102,
+                    "label": "North depot",
+                    "expected": 8,
+                    "scanned": 8
+                  },
+                  {
+                    "receipt": 103,
+                    "label": "East depot",
+                    "expected": 20,
+                    "scanned": 20
+                  }
+                ]
+              },
+              {
+                "nodeId": "match",
+                "name": "Receipt matches?",
+                "runs": 1,
+                "startTime": 1796706390131,
+                "executionTime": 15,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 3,
+                    "startTime": 1796706390131,
+                    "executionTime": 15,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 6
+                      },
+                      {
+                        "type": "main",
+                        "index": 1,
+                        "count": 2
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 8,
+                "failed": false,
+                "preview": [
+                  {
+                    "receipt": 101,
+                    "label": "North depot",
+                    "expected": 12,
+                    "scanned": 12
+                  },
+                  {
+                    "receipt": 102,
+                    "label": "North depot",
+                    "expected": 8,
+                    "scanned": 8
+                  },
+                  {
+                    "receipt": 103,
+                    "label": "East depot",
+                    "expected": 20,
+                    "scanned": 20
+                  }
+                ]
+              },
+              {
+                "nodeId": "depot",
+                "name": "Total pieces by depot",
+                "runs": 1,
+                "startTime": 1796706390146,
+                "executionTime": 3,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 4,
+                    "startTime": 1796706390146,
+                    "executionTime": 3,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 3
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 3,
+                "failed": false,
+                "preview": [
+                  {
+                    "label": "North depot",
+                    "receipts": 2,
+                    "pieces": 20
+                  },
+                  {
+                    "label": "East depot",
+                    "receipts": 2,
+                    "pieces": 26
+                  },
+                  {
+                    "label": "West depot",
+                    "receipts": 2,
+                    "pieces": 16
+                  }
+                ]
+              },
+              {
+                "nodeId": "csv",
+                "name": "Build release CSV",
+                "runs": 1,
+                "startTime": 1796706390149,
+                "executionTime": 2,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 5,
+                    "startTime": 1796706390149,
+                    "executionTime": 2,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": []
+              },
+              {
+                "nodeId": "release",
+                "name": "Summarize release",
+                "runs": 1,
+                "startTime": 1796706390151,
+                "executionTime": 4,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 6,
+                    "startTime": 1796706390151,
+                    "executionTime": 4,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": [
+                  {
+                    "status": "Released",
+                    "depots": 3,
+                    "receipts": 6,
+                    "pieces": 62
+                  }
+                ]
+              },
+              {
+                "nodeId": "exceptions",
+                "name": "Count short receipts",
+                "runs": 1,
+                "startTime": 1796706390155,
+                "executionTime": 2,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 7,
+                    "startTime": 1796706390155,
+                    "executionTime": 2,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": [
+                  {
+                    "exceptions": 2,
+                    "missing": 7,
+                    "threshold": 3
+                  }
+                ]
+              },
+              {
+                "nodeId": "threshold",
+                "name": "Below hold threshold?",
+                "runs": 1,
+                "startTime": 1796706390157,
+                "executionTime": 4,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 8,
+                    "startTime": 1796706390157,
+                    "executionTime": 4,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      },
+                      {
+                        "type": "main",
+                        "index": 1,
+                        "count": 0
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": [
+                  {
+                    "exceptions": 2,
+                    "missing": 7,
+                    "threshold": 3
+                  }
+                ]
+              },
+              {
+                "nodeId": "recheck",
+                "name": "Prepare recheck queue",
+                "runs": 1,
+                "startTime": 1796706390161,
+                "executionTime": 3,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 9,
+                    "startTime": 1796706390161,
+                    "executionTime": 3,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": [
+                  {
+                    "status": "Recheck queued",
+                    "exceptions": 2,
+                    "missing": 7,
+                    "summary": "Match slips against dock counts"
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "load",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "load",
+                "target": "dedupe",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "dedupe",
+                "target": "match",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "match",
+                "target": "depot",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "depot",
+                "target": "csv",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "csv",
+                "target": "release",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "match",
+                "target": "exceptions",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              },
+              {
+                "source": "exceptions",
+                "target": "threshold",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "threshold",
+                "target": "recheck",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              }
+            ],
+            "artifacts": [
+              {
+                "nodeName": "Build release CSV",
+                "name": "dispatch-release.csv",
+                "mimeType": "text/csv",
+                "size": "73 B",
+                "extension": "csv"
+              }
+            ],
+            "error": null
+          },
+          "graph": {
+            "nodes": [
+              {
+                "id": "start",
+                "name": "Open dispatch batch",
+                "type": "n8n-nodes-base.manualTrigger",
+                "typeVersion": 1,
+                "position": [
+                  0,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "load",
+                "name": "Load dispatch receipts",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  240,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "dedupe",
+                "name": "Drop duplicate scans",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  480,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "match",
+                "name": "Receipt matches?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  720,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "depot",
+                "name": "Total pieces by depot",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  970,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "csv",
+                "name": "Build release CSV",
+                "type": "n8n-nodes-base.convertToFile",
+                "typeVersion": 1,
+                "position": [
+                  1210,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "release",
+                "name": "Summarize release",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  -125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "exceptions",
+                "name": "Count short receipts",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  970,
+                  125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "threshold",
+                "name": "Below hold threshold?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  1210,
+                  125
+                ],
+                "disabled": false
+              },
+              {
+                "id": "recheck",
+                "name": "Prepare recheck queue",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  70
+                ],
+                "disabled": false
+              },
+              {
+                "id": "hold",
+                "name": "Prepare dispatch hold",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  1450,
+                  270
+                ],
+                "disabled": false
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "load",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "load",
+                "target": "dedupe",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "dedupe",
+                "target": "match",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "match",
+                "target": "depot",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "match",
+                "target": "exceptions",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              },
+              {
+                "source": "depot",
+                "target": "csv",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "csv",
+                "target": "release",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "exceptions",
+                "target": "threshold",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "threshold",
+                "target": "recheck",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "threshold",
+                "target": "hold",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              }
+            ]
+          },
+          "graphSource": "execution",
+          "trace": {
+            "nodes": [
+              {
+                "nodeId": "start",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              },
+              {
+                "nodeId": "load",
+                "runs": 1,
+                "portItems": [
+                  10
+                ]
+              },
+              {
+                "nodeId": "dedupe",
+                "runs": 1,
+                "portItems": [
+                  8
+                ]
+              },
+              {
+                "nodeId": "match",
+                "runs": 1,
+                "portItems": [
+                  6,
+                  2
+                ]
+              },
+              {
+                "nodeId": "depot",
+                "runs": 1,
+                "portItems": [
+                  3
+                ]
+              },
+              {
+                "nodeId": "csv",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              },
+              {
+                "nodeId": "release",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              },
+              {
+                "nodeId": "exceptions",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              },
+              {
+                "nodeId": "threshold",
+                "runs": 1,
+                "portItems": [
+                  1,
+                  0
+                ]
+              },
+              {
+                "nodeId": "recheck",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              },
+              {
+                "nodeId": "hold",
+                "runs": 0,
+                "portItems": []
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "load",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "load",
+                "target": "dedupe",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "dedupe",
+                "target": "match",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "match",
+                "target": "depot",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "match",
+                "target": "exceptions",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "depot",
+                "target": "csv",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "csv",
+                "target": "release",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "exceptions",
+                "target": "threshold",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "threshold",
+                "target": "recheck",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "threshold",
+                "target": "hold",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0,
+                "traversed": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "workflow": {
+        "id": "sample-shelf",
+        "name": "Build shelf replenishment list",
+        "tags": [
+          "inventory"
+        ],
+        "url": null,
+        "state": "inactive",
+        "active": false,
+        "archived": false,
+        "createdAt": "2026-12-08T05:06:26.506Z",
+        "updatedAt": "2026-12-08T05:06:31.337Z",
+        "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+        "activeVersionId": null,
+        "latestExecution": {
+          "id": "3",
+          "workflowId": "sample-shelf",
+          "status": "success",
+          "mode": "manual",
+          "createdAt": "2026-12-08T05:06:31.375Z",
+          "startedAt": "2026-12-08T05:06:31.376Z",
+          "stoppedAt": "2026-12-08T05:06:31.396Z",
+          "waitTill": null,
+          "retryOf": null,
+          "retrySuccessId": null,
+          "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+          "controls": [],
+          "revision": "3a6fb098344845889aec53337e8fd34878fa3c43c3567dc813d9f64f90e6877d"
+        },
+        "latestExecutionState": "observed",
+        "controls": [],
+        "scheduleOwner": "n8n",
+        "revision": "0603135253208505c82883bf98eaa4aa88b270140aaa665c543ceec461f60f8d"
+      },
+      "graph": {
+        "nodes": [
+          {
+            "id": "start",
+            "name": "Start shelf review",
+            "type": "n8n-nodes-base.manualTrigger",
+            "typeVersion": 1,
+            "position": [
+              0,
+              0
+            ],
+            "disabled": false
+          },
+          {
+            "id": "levels",
+            "name": "Load shelf counts",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              240,
+              0
+            ],
+            "disabled": false
+          },
+          {
+            "id": "low",
+            "name": "Below shelf target?",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 2,
+            "position": [
+              480,
+              0
+            ],
+            "disabled": false
+          },
+          {
+            "id": "picks",
+            "name": "Calculate restock quantities",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              740,
+              -90
+            ],
+            "disabled": false
+          },
+          {
+            "id": "export",
+            "name": "Build restock CSV",
+            "type": "n8n-nodes-base.convertToFile",
+            "typeVersion": 1,
+            "position": [
+              1000,
+              -90
+            ],
+            "disabled": false
+          },
+          {
+            "id": "healthy",
+            "name": "Summarize ready aisles",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              740,
+              110
+            ],
+            "disabled": false
+          }
+        ],
+        "edges": [
+          {
+            "source": "start",
+            "target": "levels",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "levels",
+            "target": "low",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "low",
+            "target": "picks",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "low",
+            "target": "healthy",
+            "type": "main",
+            "sourceIndex": 1,
+            "targetIndex": 0
+          },
+          {
+            "source": "picks",
+            "target": "export",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          }
+        ]
+      },
+      "schedules": {
+        "owner": "n8n",
+        "state": "none",
+        "timezone": "Etc/UTC",
+        "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+        "triggers": []
+      },
+      "versions": [
+        {
+          "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+          "workflowId": "sample-shelf",
+          "name": null,
+          "createdAt": "2026-12-08T05:06:26.511Z",
+          "updatedAt": "2026-12-08T05:06:26.511Z",
+          "graph": {
+            "nodes": [
+              {
+                "id": "start",
+                "name": "Start shelf review",
+                "type": "n8n-nodes-base.manualTrigger",
+                "typeVersion": 1,
+                "position": [
+                  0,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "levels",
+                "name": "Load shelf counts",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  240,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "low",
+                "name": "Below shelf target?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  480,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "picks",
+                "name": "Calculate restock quantities",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  740,
+                  -90
+                ],
+                "disabled": false
+              },
+              {
+                "id": "export",
+                "name": "Build restock CSV",
+                "type": "n8n-nodes-base.convertToFile",
+                "typeVersion": 1,
+                "position": [
+                  1000,
+                  -90
+                ],
+                "disabled": false
+              },
+              {
+                "id": "healthy",
+                "name": "Summarize ready aisles",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  740,
+                  110
+                ],
+                "disabled": false
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "levels",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "levels",
+                "target": "low",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "low",
+                "target": "picks",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "low",
+                "target": "healthy",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              },
+              {
+                "source": "picks",
+                "target": "export",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              }
+            ]
+          },
+          "schedules": {
+            "owner": "n8n",
+            "state": "none",
+            "timezone": null,
+            "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+            "triggers": []
+          }
+        }
+      ],
+      "executions": [
+        {
+          "execution": {
+            "id": "3",
+            "workflowId": "sample-shelf",
+            "status": "success",
+            "mode": "manual",
+            "createdAt": "2026-12-08T05:06:31.375Z",
+            "startedAt": "2026-12-08T05:06:31.376Z",
+            "stoppedAt": "2026-12-08T05:06:31.396Z",
+            "waitTill": null,
+            "retryOf": null,
+            "retrySuccessId": null,
+            "versionId": "dd1a4951-6be7-422c-bf28-cbced00be1bb",
+            "controls": [],
+            "revision": "3a6fb098344845889aec53337e8fd34878fa3c43c3567dc813d9f64f90e6877d"
+          },
+          "result": {
+            "state": "available",
+            "evidenceState": "available",
+            "evidenceReason": null,
+            "nodes": [
+              {
+                "nodeId": "start",
+                "name": "Start shelf review",
+                "runs": 1,
+                "startTime": 1796706391379,
+                "executionTime": 1,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 0,
+                    "startTime": 1796706391379,
+                    "executionTime": 1,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": []
+              },
+              {
+                "nodeId": "levels",
+                "name": "Load shelf counts",
+                "runs": 1,
+                "startTime": 1796706391380,
+                "executionTime": 3,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 1,
+                    "startTime": 1796706391380,
+                    "executionTime": 3,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 5
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 5,
+                "failed": false,
+                "preview": [
+                  {
+                    "aisle": 21,
+                    "label": "Fasteners",
+                    "onHand": 18,
+                    "target": 40
+                  },
+                  {
+                    "aisle": 22,
+                    "label": "Electrical",
+                    "onHand": 34,
+                    "target": 25
+                  },
+                  {
+                    "aisle": 23,
+                    "label": "Packing",
+                    "onHand": 12,
+                    "target": 50
+                  }
+                ]
+              },
+              {
+                "nodeId": "low",
+                "name": "Below shelf target?",
+                "runs": 1,
+                "startTime": 1796706391383,
+                "executionTime": 5,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 2,
+                    "startTime": 1796706391383,
+                    "executionTime": 5,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 3
+                      },
+                      {
+                        "type": "main",
+                        "index": 1,
+                        "count": 2
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 5,
+                "failed": false,
+                "preview": [
+                  {
+                    "aisle": 21,
+                    "label": "Fasteners",
+                    "onHand": 18,
+                    "target": 40
+                  },
+                  {
+                    "aisle": 23,
+                    "label": "Packing",
+                    "onHand": 12,
+                    "target": 50
+                  },
+                  {
+                    "aisle": 24,
+                    "label": "Safety",
+                    "onHand": 8,
+                    "target": 20
+                  }
+                ]
+              },
+              {
+                "nodeId": "picks",
+                "name": "Calculate restock quantities",
+                "runs": 1,
+                "startTime": 1796706391388,
+                "executionTime": 5,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 3,
+                    "startTime": 1796706391388,
+                    "executionTime": 5,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 3
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 3,
+                "failed": false,
+                "preview": [
+                  {
+                    "aisle": 23,
+                    "label": "Packing",
+                    "replenish": 38
+                  },
+                  {
+                    "aisle": 21,
+                    "label": "Fasteners",
+                    "replenish": 22
+                  },
+                  {
+                    "aisle": 24,
+                    "label": "Safety",
+                    "replenish": 12
+                  }
+                ]
+              },
+              {
+                "nodeId": "export",
+                "name": "Build restock CSV",
+                "runs": 1,
+                "startTime": 1796706391393,
+                "executionTime": 1,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 4,
+                    "startTime": 1796706391393,
+                    "executionTime": 1,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": []
+              },
+              {
+                "nodeId": "healthy",
+                "name": "Summarize ready aisles",
+                "runs": 1,
+                "startTime": 1796706391394,
+                "executionTime": 2,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 5,
+                    "startTime": 1796706391394,
+                    "executionTime": 2,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": [
+                  {
+                    "status": "At target",
+                    "aisles": 2
+                  }
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "levels",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "levels",
+                "target": "low",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "low",
+                "target": "picks",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "picks",
+                "target": "export",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "low",
+                "target": "healthy",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              }
+            ],
+            "artifacts": [
+              {
+                "nodeName": "Build restock CSV",
+                "name": "shelf-restock.csv",
+                "mimeType": "text/csv",
+                "size": "67 B",
+                "extension": "csv"
+              }
+            ],
+            "error": null
+          },
+          "graph": {
+            "nodes": [
+              {
+                "id": "start",
+                "name": "Start shelf review",
+                "type": "n8n-nodes-base.manualTrigger",
+                "typeVersion": 1,
+                "position": [
+                  0,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "levels",
+                "name": "Load shelf counts",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  240,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "low",
+                "name": "Below shelf target?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  480,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "picks",
+                "name": "Calculate restock quantities",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  740,
+                  -90
+                ],
+                "disabled": false
+              },
+              {
+                "id": "export",
+                "name": "Build restock CSV",
+                "type": "n8n-nodes-base.convertToFile",
+                "typeVersion": 1,
+                "position": [
+                  1000,
+                  -90
+                ],
+                "disabled": false
+              },
+              {
+                "id": "healthy",
+                "name": "Summarize ready aisles",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  740,
+                  110
+                ],
+                "disabled": false
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "levels",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "levels",
+                "target": "low",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "low",
+                "target": "picks",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "low",
+                "target": "healthy",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              },
+              {
+                "source": "picks",
+                "target": "export",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              }
+            ]
+          },
+          "graphSource": "execution",
+          "trace": {
+            "nodes": [
+              {
+                "nodeId": "start",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              },
+              {
+                "nodeId": "levels",
+                "runs": 1,
+                "portItems": [
+                  5
+                ]
+              },
+              {
+                "nodeId": "low",
+                "runs": 1,
+                "portItems": [
+                  3,
+                  2
+                ]
+              },
+              {
+                "nodeId": "picks",
+                "runs": 1,
+                "portItems": [
+                  3
+                ]
+              },
+              {
+                "nodeId": "export",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              },
+              {
+                "nodeId": "healthy",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "levels",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "levels",
+                "target": "low",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "low",
+                "target": "picks",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "low",
+                "target": "healthy",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "picks",
+                "target": "export",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "workflow": {
+        "id": "sample-ledger",
+        "name": "Audit transfer ledger",
+        "tags": [
+          "controls"
+        ],
+        "url": null,
+        "state": "inactive",
+        "active": false,
+        "archived": false,
+        "createdAt": "2026-12-08T05:06:26.509Z",
+        "updatedAt": "2026-12-08T05:06:31.992Z",
+        "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+        "activeVersionId": null,
+        "latestExecution": {
+          "id": "4",
+          "workflowId": "sample-ledger",
+          "status": "error",
+          "mode": "manual",
+          "createdAt": "2026-12-08T05:06:32.027Z",
+          "startedAt": "2026-12-08T05:06:32.029Z",
+          "stoppedAt": "2026-12-08T05:06:32.047Z",
+          "waitTill": null,
+          "retryOf": null,
+          "retrySuccessId": null,
+          "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+          "controls": [],
+          "revision": "6e9219d51b841e99c3780a6db13ac67d205861e0712400b17bd8b961f9cd779b"
+        },
+        "latestExecutionState": "observed",
+        "controls": [],
+        "scheduleOwner": "n8n",
+        "revision": "792998d05cd979748990bf16ace2e500d28d19f12302ea3c8ac3233f8ff7fbf7"
+      },
+      "graph": {
+        "nodes": [
+          {
+            "id": "start",
+            "name": "Open transfer ledger",
+            "type": "n8n-nodes-base.manualTrigger",
+            "typeVersion": 1,
+            "position": [
+              0,
+              0
+            ],
+            "disabled": false
+          },
+          {
+            "id": "entries",
+            "name": "Load paired transfers",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              240,
+              0
+            ],
+            "disabled": false
+          },
+          {
+            "id": "balance",
+            "name": "Calculate net variance",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              480,
+              0
+            ],
+            "disabled": false
+          },
+          {
+            "id": "balanced",
+            "name": "Transfers balance?",
+            "type": "n8n-nodes-base.if",
+            "typeVersion": 2,
+            "position": [
+              720,
+              0
+            ],
+            "disabled": false
+          },
+          {
+            "id": "close",
+            "name": "Prepare ledger close",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+              970,
+              -90
+            ],
+            "disabled": false
+          },
+          {
+            "id": "reject",
+            "name": "Reject ledger close",
+            "type": "n8n-nodes-base.stopAndError",
+            "typeVersion": 1,
+            "position": [
+              970,
+              110
+            ],
+            "disabled": false
+          }
+        ],
+        "edges": [
+          {
+            "source": "start",
+            "target": "entries",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "entries",
+            "target": "balance",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "balance",
+            "target": "balanced",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "balanced",
+            "target": "close",
+            "type": "main",
+            "sourceIndex": 0,
+            "targetIndex": 0
+          },
+          {
+            "source": "balanced",
+            "target": "reject",
+            "type": "main",
+            "sourceIndex": 1,
+            "targetIndex": 0
+          }
+        ]
+      },
+      "schedules": {
+        "owner": "n8n",
+        "state": "none",
+        "timezone": "Etc/UTC",
+        "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+        "triggers": []
+      },
+      "versions": [
+        {
+          "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+          "workflowId": "sample-ledger",
+          "name": null,
+          "createdAt": "2026-12-08T05:06:26.512Z",
+          "updatedAt": "2026-12-08T05:06:26.512Z",
+          "graph": {
+            "nodes": [
+              {
+                "id": "start",
+                "name": "Open transfer ledger",
+                "type": "n8n-nodes-base.manualTrigger",
+                "typeVersion": 1,
+                "position": [
+                  0,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "entries",
+                "name": "Load paired transfers",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  240,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "balance",
+                "name": "Calculate net variance",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  480,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "balanced",
+                "name": "Transfers balance?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  720,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "close",
+                "name": "Prepare ledger close",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  970,
+                  -90
+                ],
+                "disabled": false
+              },
+              {
+                "id": "reject",
+                "name": "Reject ledger close",
+                "type": "n8n-nodes-base.stopAndError",
+                "typeVersion": 1,
+                "position": [
+                  970,
+                  110
+                ],
+                "disabled": false
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "entries",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "entries",
+                "target": "balance",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "balance",
+                "target": "balanced",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "balanced",
+                "target": "close",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "balanced",
+                "target": "reject",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              }
+            ]
+          },
+          "schedules": {
+            "owner": "n8n",
+            "state": "none",
+            "timezone": null,
+            "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+            "triggers": []
+          }
+        }
+      ],
+      "executions": [
+        {
+          "execution": {
+            "id": "4",
+            "workflowId": "sample-ledger",
+            "status": "error",
+            "mode": "manual",
+            "createdAt": "2026-12-08T05:06:32.027Z",
+            "startedAt": "2026-12-08T05:06:32.029Z",
+            "stoppedAt": "2026-12-08T05:06:32.047Z",
+            "waitTill": null,
+            "retryOf": null,
+            "retrySuccessId": null,
+            "versionId": "a4b6455b-1dfb-41b4-aada-5a5e3110fd78",
+            "controls": [],
+            "revision": "6e9219d51b841e99c3780a6db13ac67d205861e0712400b17bd8b961f9cd779b"
+          },
+          "result": {
+            "state": "available",
+            "evidenceState": "available",
+            "evidenceReason": null,
+            "nodes": [
+              {
+                "nodeId": "start",
+                "name": "Open transfer ledger",
+                "runs": 1,
+                "startTime": 1796706392031,
+                "executionTime": 1,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 0,
+                    "startTime": 1796706392031,
+                    "executionTime": 1,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": []
+              },
+              {
+                "nodeId": "entries",
+                "name": "Load paired transfers",
+                "runs": 1,
+                "startTime": 1796706392032,
+                "executionTime": 2,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 1,
+                    "startTime": 1796706392032,
+                    "executionTime": 2,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 4
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 4,
+                "failed": false,
+                "preview": [
+                  {
+                    "transfer": 301,
+                    "debited": 12,
+                    "credited": 12
+                  },
+                  {
+                    "transfer": 302,
+                    "debited": 10,
+                    "credited": 10
+                  },
+                  {
+                    "transfer": 303,
+                    "debited": 6,
+                    "credited": 5
+                  }
+                ]
+              },
+              {
+                "nodeId": "balance",
+                "name": "Calculate net variance",
+                "runs": 1,
+                "startTime": 1796706392034,
+                "executionTime": 5,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 2,
+                    "startTime": 1796706392034,
+                    "executionTime": 5,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": [
+                  {
+                    "transfers": 4,
+                    "variance": 1
+                  }
+                ]
+              },
+              {
+                "nodeId": "balanced",
+                "name": "Transfers balance?",
+                "runs": 1,
+                "startTime": 1796706392039,
+                "executionTime": 3,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 3,
+                    "startTime": 1796706392039,
+                    "executionTime": 3,
+                    "status": "success",
+                    "outputPorts": [
+                      {
+                        "type": "main",
+                        "index": 0,
+                        "count": 0
+                      },
+                      {
+                        "type": "main",
+                        "index": 1,
+                        "count": 1
+                      }
+                    ],
+                    "error": null
+                  }
+                ],
+                "outputItemCount": 1,
+                "failed": false,
+                "preview": [
+                  {
+                    "transfers": 4,
+                    "variance": 1
+                  }
+                ]
+              },
+              {
+                "nodeId": "reject",
+                "name": "Reject ledger close",
+                "runs": 1,
+                "startTime": 1796706392042,
+                "executionTime": 5,
+                "attempts": [
+                  {
+                    "index": 0,
+                    "executionIndex": 4,
+                    "startTime": 1796706392042,
+                    "executionTime": 5,
+                    "status": "error",
+                    "outputPorts": [],
+                    "error": {
+                      "kind": "NodeOperationError",
+                      "httpStatus": null,
+                      "nodeName": "Reject ledger close",
+                      "message": "Transfer debits and credits do not balance.",
+                      "messageOmitted": false
+                    }
+                  }
+                ],
+                "outputItemCount": null,
+                "failed": true,
+                "preview": []
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "entries",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "entries",
+                "target": "balance",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "balance",
+                "target": "balanced",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "balanced",
+                "target": "reject",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              }
+            ],
+            "artifacts": [],
+            "error": {
+              "kind": "NodeOperationError",
+              "httpStatus": null,
+              "nodeName": "Reject ledger close",
+              "message": "Transfer debits and credits do not balance.",
+              "messageOmitted": false
+            }
+          },
+          "graph": {
+            "nodes": [
+              {
+                "id": "start",
+                "name": "Open transfer ledger",
+                "type": "n8n-nodes-base.manualTrigger",
+                "typeVersion": 1,
+                "position": [
+                  0,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "entries",
+                "name": "Load paired transfers",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  240,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "balance",
+                "name": "Calculate net variance",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  480,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "balanced",
+                "name": "Transfers balance?",
+                "type": "n8n-nodes-base.if",
+                "typeVersion": 2,
+                "position": [
+                  720,
+                  0
+                ],
+                "disabled": false
+              },
+              {
+                "id": "close",
+                "name": "Prepare ledger close",
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [
+                  970,
+                  -90
+                ],
+                "disabled": false
+              },
+              {
+                "id": "reject",
+                "name": "Reject ledger close",
+                "type": "n8n-nodes-base.stopAndError",
+                "typeVersion": 1,
+                "position": [
+                  970,
+                  110
+                ],
+                "disabled": false
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "entries",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "entries",
+                "target": "balance",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "balance",
+                "target": "balanced",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "balanced",
+                "target": "close",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0
+              },
+              {
+                "source": "balanced",
+                "target": "reject",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0
+              }
+            ]
+          },
+          "graphSource": "execution",
+          "trace": {
+            "nodes": [
+              {
+                "nodeId": "start",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              },
+              {
+                "nodeId": "entries",
+                "runs": 1,
+                "portItems": [
+                  4
+                ]
+              },
+              {
+                "nodeId": "balance",
+                "runs": 1,
+                "portItems": [
+                  1
+                ]
+              },
+              {
+                "nodeId": "balanced",
+                "runs": 1,
+                "portItems": [
+                  0,
+                  1
+                ]
+              },
+              {
+                "nodeId": "close",
+                "runs": 0,
+                "portItems": []
+              },
+              {
+                "nodeId": "reject",
+                "runs": 1,
+                "portItems": []
+              }
+            ],
+            "edges": [
+              {
+                "source": "start",
+                "target": "entries",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "entries",
+                "target": "balance",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "balance",
+                "target": "balanced",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": true
+              },
+              {
+                "source": "balanced",
+                "target": "close",
+                "type": "main",
+                "sourceIndex": 0,
+                "targetIndex": 0,
+                "traversed": false
+              },
+              {
+                "source": "balanced",
+                "target": "reject",
+                "type": "main",
+                "sourceIndex": 1,
+                "targetIndex": 0,
+                "traversed": true
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

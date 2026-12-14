@@ -1,0 +1,14 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "automation_hub_n8n": {
+        "type": "remote",
+        "url": "http://127.0.0.1:5678/mcp-server/http",
+        "protocol": "legacy",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer {env:HUB_N8N_MCP_TOKEN}" }
+      }
+    }
+  }
+}
